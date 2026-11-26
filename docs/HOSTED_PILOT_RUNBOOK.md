@@ -1,5 +1,7 @@
 # BuildLite hosted pilot runbook
 
+> Existing-environment releases follow the single [Technical Operations Manual section 8](operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) A/B/C procedure. This runbook covers new-environment onboarding, not an extra routine-release checklist. Main release `d0cb885231596dababbcc079c47e18d41c363425`, frontier 072, Render/Netlify aligned and API ready, was confirmed by the Product Owner on 26 November 2026; notice preparation remains disabled. Older checkpoints below are historical.
+
 ## 24 October 2026 release checkpoint
 
 - Git branch `buildlite-V1-1` is last confirmed pushed at `de3331a92d2f0895fcb71444512cf4f02b913469`.

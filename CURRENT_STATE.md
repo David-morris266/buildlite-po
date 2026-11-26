@@ -1,8 +1,14 @@
 # BuildLite Current State
 
+## 26 November 2026 - release procedure and Main checkpoint
+
+The [Technical Operations Manual, section 8](docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) is the single authoritative A/B/C release procedure. Routine additive migrations require current backup/recovery availability, not a fresh isolated restore and exhaustive source comparison every time.
+
+Product Owner confirms successful Main release `d0cb885231596dababbcc079c47e18d41c363425`: Render/Netlify aligned, `buildlite_pilot` frontier 072, API ready, notice preparation disabled (false/unset). No new hosted inspection performed for this documentation update. Automatic preparation and Slice 3 are not authorised. Wave C3 remains PAUSED. Earlier dated checkpoints below remain historical evidence.
+
 ## Authoritative continuity checkpoint — 28 October 2026
 
-The current planning checkpoint is governed by `docs/Continuity and handovers/BuildLite_Continuity_Handover_28_Oct_2026.md` and Master Improvement Register v0.8. The 24 October checkpoint and detailed implementation/UAT history below remain authoritative historical evidence.
+The planning checkpoint at that date is governed by `docs/Continuity and handovers/BuildLite_Continuity_Handover_28_Oct_2026.md` and Master Improvement Register v0.8. The 24 October checkpoint and detailed implementation/UAT history below remain authoritative historical evidence.
 
 - Repository `buildlite-V1-1` was last confirmed pushed at `02d985615381977b20e73ca8927b7e2b9676d93a`, 0 ahead / 0 behind at the checkpoint. Push is not deployment.
 - Main database evidence records PostgreSQL 18.6 and migration frontier 070. Exact live Render and Netlify SHAs after the latest trial were not separately captured; reverify application tiers and authority variables before release operations.

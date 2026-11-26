@@ -55,7 +55,7 @@ Automated server tests must use isolated `TEST_DATABASE_URL` / `buildlite_test`.
 - `buildlite_clone` is the active local owner/human-UAT database. It may receive reviewed schema migrations and explicit owner-authorised UAT writes; automated tests and unapproved data mutations must never target it.
 - `buildlite_test` is the disposable, guarded automated integration-test database selected through `TEST_DATABASE_URL`.
 - Timestamped `pg_dump` recovery artifacts are rollback/reference evidence only and must remain outside the repository and application runtime.
-- Production is separate customer authority and requires its own backup, staging, migration and deployment approval controls.
+- Production is separate customer authority. Follow the single risk-based release procedure in [Technical Operations Manual section 8](operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback), including target identity, approved migration scope and category-appropriate recovery assurance.
 
 ---
 
@@ -361,17 +361,7 @@ GET `/api/developments/:developmentId/revenue/settings` returns `exists: false` 
 
 ## Deploy runbook
 
-From `server/`:
-
-```bash
-npm run migrate    # apply pending SQL (001 → …). 010–015 are already on local buildlite_clone. Test Site 1 P01, P02 and P03 snapshots already exist from BL-031E/F and BL-032D UAT; do not recreate them. P04 is Draft; do not Submit or Approve & Lock it in this slice. Test Site 1 revenue settings row (version 2) is BL-032A UAT evidence; do not delete it. Do not alter the three Test Site 1 Prelims UAT rows.
-npm run seed       # default client, cost codes, brand profile, client_id backfill
-npm start          # start API (calls db.init as fallback)
-```
-
-Render: run `migrate` and `seed` before or as part of deploy. Set `NODE_ENV=production` and `DATABASE_SSL=true`.
-
-Local: set `DATABASE_SSL=false`.
+Follow the single [Technical Operations Manual section 8](operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) A/B/C procedure. Apply approved pending migrations using the existing transactional runner before matching API activation. Never seed an existing hosted database. `buildlite_clone` remains SELECT-only without explicit controlled-write authority; preserve existing Test Site 1 UAT evidence.
 
 | Variable | Local | Render |
 |----------|-------|--------|
@@ -434,4 +424,4 @@ HAVING COUNT(DISTINCT client_id) > 1;
 
 ## Rollback
 
-No automatic down migrations. Restore from `pg_dump` backup if migration fails or data is wrong. See `docs/phase0/migration-run-log.md`.
+No automatic down migrations. Inspect failed transaction state and prefer a safe fix forward. Follow Technical Operations Manual section 8.6 for compatibility assessment and controlled recovery; a failed migration does not automatically require a restore. Phase-0 logs are historical only.

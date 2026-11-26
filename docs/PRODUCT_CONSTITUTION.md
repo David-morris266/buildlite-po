@@ -1,5 +1,7 @@
 # BuildLite Product Constitution
 
+> Release policy settled 26 November 2026: [Technical Operations Manual section 8](operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) is the single A/B/C release procedure. Use proportionate migration assurance, preserve financial/security invariants and explicit action authority; historical checklists do not add routine restore gates.
+
 **Purpose:** Durable product intent and deferred-decision register for future development sessions. Read this **before planning a product slice**.
 
 **Not:** a status log, a rewrite of the external Master Documentation, or a substitute for banked code.

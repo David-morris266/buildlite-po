@@ -1,5 +1,7 @@
 # BuildLite database migrations
 
+> Hosted releases follow the single [Technical Operations Manual section 8](../../docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) procedure. Routine additive migrations use current backup/recovery availability; fresh isolated restores are for high-risk changes and periodic drills. Use the existing transactional runner once per database, never hosted seeding. Historical commands below are not deployment authority.
+
 Phase 0 introduces versioned SQL migrations. **Do not edit a migration file after it has been applied to production.**
 
 ## Order
@@ -46,30 +48,14 @@ Phase 0 introduces versioned SQL migrations. **Do not edit a migration file afte
 | `036_variation_account_authority_allocations.sql` | Explicit, signed CE/Issued-VO-line allocations and substitutions against canonical VA items. Additive and append-only; no backfill or CVR/Current Contract integration. |
 | `037_variation_account_substitution_corrections.sql` | Multiple immutable substitution facts per authority pair with exact cumulative predecessor/successor guards. Additive only; no backfill or history rewrite. |
 
-## Before applying to production
+## Hosted migration execution
 
-1. Take a `pg_dump` backup.
-2. Run Doc 20 §8 verification SQL and save results.
-3. Apply on **staging** first.
-4. For `002_tenant_keys.sql`: confirm queries 8.7 and 8.8 return **zero rows** before applying.
-5. Apply `003_reconcile_production.sql` after `001` and `002` (or after `001` if `002` was deferred).
+Follow Technical Operations Manual section 8, linked above. Identify the target and expected pending files, confirm category-appropriate backup/recovery availability, and run `npm run migrate` from the approved release under `server/`. Only one runner may operate against a database. Never seed an existing hosted database. Old phase-0 staging and verification instructions are historical, not additional release gates.
 
-## Commands
+## Tracking and recovery
 
-From `server/`:
+Applied files are recorded transactionally in `schema_migrations`. No automatic down migrations exist. On failure inspect which transactions committed, then assess fix forward or controlled recovery under manual section 8.6.
 
-```bash
-npm run migrate
-npm run seed
-```
-
-## Tracking
-
-Applied files are recorded in `schema_migrations`.
-
-## Rollback
-
-There are no automatic down migrations. Restore from backup if needed (see `docs/phase0/migration-run-log.md`).
 # 026 — Subcontract payment applications
 
 `026_subcontract_payment_applications.sql` adds tenant/package-scoped subcontractor application source facts and immutable revision/audit provenance. It does not backfill certificates, alter certificate money, calculate notices, or create payment terms.

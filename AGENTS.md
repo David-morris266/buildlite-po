@@ -24,3 +24,7 @@ Before investigating, planning, or changing BuildLite, read and obey:
 - Stop for genuine product-owner decisions, human UAT, clone writes, commit/bank, push, or deployment.
 - Within an approved slice, proceed autonomously through safe investigation, implementation, focused tests, and test-failure fixes.
 - Preserve unrelated worktree changes. Never stage unrelated dirty files, UAT material, forensic scripts, build output, or local environment files.
+
+## Release procedure
+
+For release, migration, backup or recovery work, read and follow [Technical Operations Manual, section 8](docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback). It is the single release procedure: A application-only, B routine additive migration, C high-risk/destructive migration. Do not impose a fresh isolated restore or exhaustive source comparison on every category B release. Approval must cover the intended actions and environment; existing explicit approval need not be requested again. Historical handovers and print exports do not add release gates.

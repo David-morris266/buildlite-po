@@ -1,8 +1,14 @@
 # BuildLite Project Spine
 
+## 26 November 2026 - release procedure and Main checkpoint
+
+The [Technical Operations Manual, section 8](docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) is the single authoritative A/B/C release procedure. Routine additive migrations require current backup/recovery availability, not a fresh isolated restore and exhaustive source comparison every time.
+
+Product Owner confirms successful Main release `d0cb885231596dababbcc079c47e18d41c363425`: Render/Netlify aligned, `buildlite_pilot` frontier 072, API ready, notice preparation disabled (false/unset). No new hosted inspection performed for this documentation update. Automatic preparation and Slice 3 are not authorised. Wave C3 remains PAUSED. Earlier dated checkpoints below remain historical evidence.
+
 ## 28 October 2026 programme checkpoint
 
-The current programme is governed by `docs/Continuity and handovers/BuildLite_Continuity_Handover_28_Oct_2026.md` and Master Improvement Register v0.8. This is additive to the 24 October checkpoint and the detailed persistence history below.
+The programme at that date is governed by `docs/Continuity and handovers/BuildLite_Continuity_Handover_28_Oct_2026.md` and Master Improvement Register v0.8. This is additive to the 24 October checkpoint and the detailed persistence history below.
 
 - Git `buildlite-V1-1` is last confirmed pushed at `02d9856`, 0 ahead / 0 behind at the checkpoint. Exact live Main Render/Netlify SHAs were not separately captured; push, build, download and deployment are distinct evidence.
 - Wave C1, Wave C2 and safe Plot Master update remain implemented. **Wave C3 remains PAUSED and its discovery prompt has not been sent.** C4/C5 remain queued.

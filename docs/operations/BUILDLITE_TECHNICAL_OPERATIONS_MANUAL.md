@@ -2,12 +2,12 @@
 
 | Item | Value |
 |---|---|
-| Version | 1.1 |
-| Date | 18 October 2026 |
+| Version | 1.2 |
+| Date | 26 November 2026 |
 | Repository | GitHub `David-morris266/buildlite-po` (historic name `dmcc-cvr-system`) |
 | Branch | `buildlite-V1-1` |
-| Repository state documented | HEAD `f959d6aea53502d316889bdbc09ffcb3d8f70e3e` ("Enforce CVR action authority and authenticated audit attribution"). Pushed: `origin/buildlite-V1-1` = `f959d6a` [V]. Deployed to the JB Homes API; **not** deployed to the Owner-UAT API (§12) [O] |
-| Migration frontier in repository | `068_site_start_budget_submission_boundary.sql` |
+| Release checkpoint | `d0cb885231596dababbcc079c47e18d41c363425`; Main Render and Netlify aligned [O]. Earlier source descriptions retain their dated evidence; see section 12 |
+| Migration frontier in repository | `072_payment_notice_preparation.sql` |
 | Audience | Product Owner; a software engineer taking over BuildLite |
 | Owner | Product Owner (David Morris) |
 
@@ -44,7 +44,7 @@
 
 | Label | Meaning |
 |---|---|
-| **[V]** | Verified in repository source, migrations, tests or configuration templates at the HEAD above |
+| **[V]** | Verified in repository source, migrations, tests or configuration templates at the release or dated source checkpoint stated in the relevant section |
 | **[O]** | Operational evidence reported by the Product Owner or recorded in `CURRENT_STATE.md`. It was not checked against a hosting dashboard for this edition |
 | **[I]** | Inferred from the code. Likely, but not proven |
 | **[VERIFY]** | Unknown live configuration. Must be confirmed before anyone relies on it (see §15) |
@@ -60,21 +60,11 @@ This manual covers technical operations. It does not replace these documents:
 | `CURRENT_STATE.md` | Implementation and UAT status log. The newest entries are at the top |
 | `docs/DATABASE.md` | Persistence boundary and per-table history |
 
-Where this manual and those documents disagree on an **operational** procedure, this manual is the more recent source. Raise the conflict so the older document can be corrected.
+Section 8 is the single authoritative release procedure, settled by the Product Owner on 26 November 2026. Other governing documents reference it rather than maintain separate checklists. Earlier release logs, handovers and print exports are historical evidence, not additional release gates. Product and security invariants still apply.
 
-### 0.3 Historical documents with outdated operational instructions
+### 0.3 Historical operational instructions
 
-Do **not** follow the operational parts of these documents. They describe earlier implementations [V]:
-
-| Document | Outdated statement | Current behaviour |
-|---|---|---|
-| `README.md` "Local development", "Render deploy" | Run `npm run seed`; "authentication not included"; `/health` checks tables | Never seed hosted or pilot databases (§14). Clerk + RBAC authentication is live (§6). `/health` checks the migration ledger (§10.2) |
-| `docs/DATABASE.md` "Deploy runbook" / "Overview" | Run `migrate` **and** `seed` on Render; migrations `001`–`014` | Migrate only; the frontier is `068` |
-| `server/migrations/README.md` | Lists `npm run seed`; its ordering table is out of sequence and leaves out several files | Use the `server/migrations/` directory listing itself |
-| `docs/phase0/migration-run-log.md` | Empty template with seed steps | Historical only |
-| `docs/PRODUCT_CONSTITUTION.md` §5 auth row | "Mock localStorage identity; one global active client; unauthenticated API" | Clerk identity, membership tenancy, authenticated API |
-| `client/README.md` | Vite template boilerplate | Ignore |
-| Body of `CURRENT_STATE.md`, `PROJECT_SPINE.md`, `docs/DATABASE.md` header | "NEXT: Bank BL-038E" | Superseded by the GP-PILOT entries at the top of `CURRENT_STATE.md` |
+README, DATABASE and migration documentation now refer to section 8. Older phase-0 logs, continuity checkpoints and exported manual editions are historical only: never follow their hosted seed steps or universal fresh-restore requirements. Existing environments must never be seeded as part of deployment. The current migration frontier is 072; earlier frontiers elsewhere in this manual describe dated incidents, not today's release target.
 
 ---
 
@@ -205,7 +195,7 @@ PostgreSQL 18 (Render-managed)
   4. independent review
   5. human UAT where needed
   6. controlled commit ("bank") with explicit approval
-  7. push and deploy, each with separate explicit approval
+  7. push and deploy only within explicit release authority (section 8); one approval may cover both
 - Never stage unrelated dirty files, UAT material, forensic scripts, build output or env files (`AGENTS.md`).
 - There are **no git tags** and **no CI** (`.github/` is absent) [V]. Deployments are tracked only by commit SHAs recorded in `CURRENT_STATE.md`.
 
@@ -417,7 +407,7 @@ Other domains (POs, CEs, VOs, certificates, notices, payment authority/release, 
 
 ### 7.1 Schema management [V]
 
-- **Migrations:** `server/migrations/001_…sql` to `068_…sql`, applied in filename order by `npm run migrate` (`server/scripts/migrate.js`).
+- **Migrations:** `server/migrations/001_…sql` to `072_…sql`, applied in filename order by `npm run migrate` (`server/scripts/migrate.js`).
 - **Tracking:** the table `schema_migrations(filename UNIQUE, applied_at)`. Each file runs in its own transaction, with its ledger row inserted in the same transaction. If a file fails, it is rolled back and the run stops; files already applied stay applied.
 - **Runner limitations:**
   - no database-name guard;
@@ -432,71 +422,48 @@ Other domains (POs, CEs, VOs, certificates, notices, payment authority/release, 
 
 ### 7.2 Runbook: apply migrations to a hosted database
 
-**Preconditions:**
-- **separate, explicit Product Owner approval for the schema change.** Approval to deploy code is not approval to migrate (§8.4);
-- a backup taken **today** and verified to at least **assurance level 2** (§7.4.1).
+Follow the category B or C procedure in section 8; this section supplies runner mechanics, not extra approval gates. Release approval must explicitly cover the intended environment and migration set; one approval can cover the complete controlled release.
 
-1. Check out the **exact release commit** in a clean working tree. The migration set is defined by that commit, not by the current branch head or your local folder.
-2. Set `DATABASE_URL` for this one shell session. Never write production credentials to `server/.env`.
-3. **Identify the target** (§7.3) and confirm it is the intended environment.
-4. **Compare the release commit's migrations with the target ledger, and stop on anything unexpected:**
-   1. Commit migrations: `git ls-tree --name-only <release-sha> server/migrations/ | grep '\.sql$'`.
-   2. Database ledger: `SELECT filename FROM schema_migrations ORDER BY filename;`.
-   3. Classify every difference:
-      - **Missing from the ledger, expected in this release:** these are the migrations this release applies. List them.
-      - **Missing from the ledger, not expected:** a file older than the newest applied migration, or one that belongs to an earlier release. **Stop.** The environment has drifted; investigate before going further.
-      - **In the ledger but not in the commit:** the database is ahead of this code. **Stop.** You are probably deploying an older commit than the environment last ran (see §8.6).
-5. Record the before state: `SELECT count(*), max(filename) FROM schema_migrations;`.
-6. Review each migration to be applied for destructive or data-changing statements (`DROP`, `ALTER … DROP`, `UPDATE`, `DELETE`, trigger changes).
-7. From `server/`, run `npm run migrate`. Only one operator may run it at a time.
-8. Record the after state. The ledger must now contain **exactly** the release commit's migration files, and `max(filename)` must equal the commit's newest file.
-9. Unset `DATABASE_URL`.
-10. Deploy the matching API (§8.5) and confirm `/health` reports `ready` with the expected `requiredFrontier`.
+Use the exact approved release's migration files. Confirm the intended provider database resource and database name, current frontier and expected pending files. Investigate unexpected gaps or drift; a full ledger comparison is only needed to resolve such evidence, or under the category C plan. Never print credentials or persist hosted credentials in repository environment files.
 
-**If a migration fails part-way:** stop. Do not retry blindly. Earlier files are committed. Decide whether to fix forward or to restore (§7.5).
+From the release's `server/` directory, use the existing `npm run migrate`. It applies all pending files, each transactionally with its ledger entry. Allow only one runner/operator per database. Do not seed. Confirm the expected frontier afterwards. Remove temporary shell credentials when finished; do not unset the service's configured connection.
 
-### 7.3 Database identity check (run before every operation)
+On failure, stop and inspect: the failed file rolls back, earlier successful files remain committed. Do not blindly rerun or restore. Assess a fix forward or the recovery plan in section 8.6.
+
+### 7.3 Database identity before a hosted migration or recovery write
+
+Confirm the intended Render service/database resource and the connection's database name (Main: `buildlite_pilot`, never `buildlite_clone` or `buildlite_test`). Read-only SQL:
 
 ```sql
-SELECT current_database()                  AS database,
-       inet_server_addr()                  AS server_address,
-       inet_server_port()                  AS server_port,
-       current_setting('server_version')   AS server_version,
-       current_setting('TimeZone')         AS session_timezone,
-       (SELECT count(*) FROM schema_migrations)     AS migrations_applied,
-       (SELECT max(filename) FROM schema_migrations) AS frontier,
-       (SELECT count(*) FROM clients)              AS tenants;
+SELECT current_database() AS database,
+       max(filename) AS frontier FROM schema_migrations;
 ```
 
-Compare each value with the environment register (§12). **Stop if any value is unexpected.** Never print or paste the connection string.
+Stop on a target mismatch or unexplained migration state. Never print the connection string. Server/pg_dump patch versions and session timezones are diagnostic metadata, not database identity; a version difference alone does not require another restore or count comparison. Resolve a genuine identity doubt against the intended provider resource.
 
 ### 7.4 Backups
 
-**Live backup configuration is unknown — VERIFY (§15).** The repository has no backup automation, and no restore has been recorded for Owner-UAT. Until this is resolved:
+Before a category B migration, confirm current backup/recovery availability: a usable recent provider export/snapshot or PITR coverage, its date/retention, access and restore route. Record the reference and known assurance, without claiming an unperformed restore. If unavailable or recovery access is uncertain, stop and establish it. A fresh isolated restore, exhaustive ledger comparison and source row-count reconciliation are **not** routine release prerequisites.
 
-1. **Provider backups.** Confirm in the Render dashboard, for each database, whether automatic backups and point-in-time recovery are enabled, plus their frequency, retention, and how a restore is performed. Record the answers in §12.
-2. **Manual logical backup** (before every migration, risky release or data operation):
-   ```bash
-   pg_dump --format=custom --no-owner --no-acl --file "<env>_<YYYYMMDD-HHMM>_<api-sha>.dump" "$DATABASE_URL"
-   ```
-   - Use `pg_dump` from PostgreSQL **18 or newer**; an older client cannot dump a newer server.
-   - Store the dump **outside the repository**. `.gitignore` excludes `*.dump`, but the dump still contains customer data. Use encrypted storage with restricted access [VERIFY location].
-   - Record the file name, size, environment, frontier and SHA-256 of the dump in the release log.
-3. **A backup is not valid until it has been restored** (§7.5) and verified. Always record which assurance level (§7.4.1) a backup has reached.
+Category C requires a fresh backup and verified isolated restore, plus the assessed rehearsal and recovery plan. Periodic recovery drills remain necessary independently of routine releases. Category A needs no database backup exercise when it makes no database changes.
+
+A successful isolated restore of the 26 November 13:25 Render export and matching source ledger/counts were reported by the Product Owner [O]. Ongoing provider retention/PITR settings remain unverified; this historical restore does not prove future backup availability.
+
+When a logical export is needed, use the existing provider export or compatible `pg_dump` tooling. Keep customer backups outside Git in restricted, encrypted storage; record environment, date, frontier and archive checksum. Restore using section 7.5, never over an existing database.
 
 #### 7.4.1 Backup assurance levels
 
 | Level | Name | What has been proven | How | Sufficient for |
 |---|---|---|---|---|
 | 1 | **Archive integrity / readability** | The file is complete and readable as a PostgreSQL archive. Its checksum is recorded | `pg_restore --list "<file>.dump"` succeeds and lists the expected tables; record the SHA-256 and file size | Nothing on its own. It only shows the file is not corrupt |
-| 2 | **Successful isolated restore** | The archive restores without errors into a new, empty, explicitly named database (§7.5 steps 1–3). The migration ledger and row counts match the source | §7.5 steps 1–4: restored, ledger, row counts | Minimum before any **schema change** or risky release |
+| 2 | **Successful isolated restore** | The archive restores without errors into a new, empty, explicitly named database (§7.5 steps 1–3). The migration ledger and row counts match the source | §7.5 steps 1–4: restored, ledger, row counts | Required fresh for category C; also used for periodic recovery drills, not mandatory afresh for category B |
 | 3 | **Full application and financial reconciliation** | An API runs against the restore and reports `ready`. Authenticated read-only checks pass. Timezone-normalised immutable-evidence fingerprints match the source. Key financial totals match the source | §7.5 step 4 in full, plus agreed financial checks (for example locked CVR snapshot totals, approved PO committed value, locked certificate net, ledger actuals for each tenant) | Required before relying on the backup for **recovery**, and for the restore drill before real customer data |
 
 A backup that has reached only level 1 must not be described as "verified".
 
 ### 7.5 Runbook: restore and validate
 
-Use this both for drills and for recovery.
+Use this for category C verification, periodic drills and recovery, not as a category B checklist. Level 2 requires ledger and source row-count verification; application, financial and immutable-fingerprint checks below establish level 3.
 
 1. **Choose the restore destination explicitly.** By default it is a **new, empty** database with a name that cannot be mistaken for a live one (for example `<env>_restore_<YYYYMMDD>`). Never restore over the source database. Never restore into a different environment's database.
 2. Create the destination and run the identity check (§7.3) on it. It must be empty: no `schema_migrations` table.
@@ -554,7 +521,7 @@ These lessons come from the operational recovery of the JB Homes demonstration. 
 1. **Identify the database explicitly.** Every script and operator must confirm `current_database()` (and the host) before writing, and stop on a mismatch. The JB Homes build scripts do this. `migrate.js` does **not**, so the operator must.
 2. **Name the restore destination explicitly.** State the target database name in the command or variable that performs the restore. Never rely on a default connection. Restore into a new, empty database first, then cut over.
 3. **Normalise the timezone for snapshot verification.** Fingerprints built from `to_jsonb(row)::text` include `timestamptz` values rendered in the **session** timezone. The same data hashes differently on a local session (for example Europe/London) and on a hosted session (UTC). Always `SET TIME ZONE 'UTC'` before computing or comparing evidence hashes. Otherwise an unchanged snapshot looks altered, or an altered one is hard to diagnose.
-4. **Validate the backup before trusting it.** A dump file is not proof of recovery. Restore it into a disposable database, then compare the migration ledger, row counts and timezone-normalised fingerprints with the source. Only then record the backup as good.
+4. **Validate the backup before trusting it.** A dump file is not proof of recovery. Restore it into a disposable database, then compare the migration ledger, row counts and timezone-normalised fingerprints with the source. Record the assurance actually proven (section 7.4.1); this restore procedure is not an additional routine-release gate.
 5. **Use temporary scripts for one purpose only.** The JB Homes scripts (§14.3) are historical build tools. They must not be reused or adapted as a recovery procedure for any environment.
 
 ### 7.8 Operational example 2: Owner-UAT migration-068 incident (18 October 2026)
@@ -578,7 +545,7 @@ The exact deployed commit, timeline and observed errors are not recorded in the 
 2. **Compare migrations before deploying.** Compare the exact release commit's migration files with the target ledger (§7.2 step 4). This would have shown `068` missing beforehand.
 3. **Schema changes need their own approval and a verified backup.** Deploying code that carries a migration is a schema release (§8.3), even if the intended change looked like code only.
 4. **A matching frontier does not prove a rollback is safe.** The rollback worked here because `4382970`'s code and the `067` schema were the pair that previously ran together. In general, check compatibility as described in §8.6.
-5. **Environments can now differ.** Owner-UAT (`4382970` / `067`) and JB Homes (`f959d6a` / `068`) run different code and schema. Every release must name its target environment and check that environment's own ledger.
+5. **Environments differed at this historical checkpoint.** Owner-UAT (`4382970` / `067`) and JB Homes (`f959d6a` / `068`) run different code and schema. Every release must name its target environment and check that environment's own ledger.
 
 ---
 
@@ -602,61 +569,60 @@ The exact deployed commit, timeline and observed errors are not recorded in the 
 
 **Known test debt:**
 - The five stale new-development readiness fixtures in `cvrDevelopmentBudgetIntegration.test.js` remain [O].
-- The test schema is built by `db.init()` plus selected migrations, not by `migrate.js`, so passing tests do not prove the migrated production schema [V]. Run the blank-pilot rehearsal for schema releases.
+- The test schema is built by `db.init()` plus selected migrations, not by `migrate.js`, so passing tests do not prove the migrated production schema [V]. Test actual migration application locally for category B; use representative evidence and focused regression tests. Category C requires the assessed migration rehearsal. A full blank-pilot rehearsal is not mandatory for every additive migration.
 
-### 8.3 Release types
+### 8.3 Release categories and approval
 
-| Type | Contains | Order |
+Classify the actual pending changes, not just the release title. Explicit Product Owner authority is required for commit/push and deployment, including the target and any schema changes. Existing approval covering those steps remains valid: do not repeatedly request it. Preserve unrelated work and stage only intended files.
+
+| Category | Scope | Database assurance |
 |---|---|---|
-| Frontend-only | `client/` changes, no API contract change | Build and deploy Netlify |
-| API-only | `server/` changes, no migration | Deploy Render |
-| Schema release | **Any** release commit whose migration files are not all in the target ledger. This includes "code" releases that carry a migration added by an earlier commit | Separate schema approval → verified backup → ledger comparison → migrate → deploy API → `/health` → deploy frontend (if needed) |
-| Configuration change | Env var or flag change | Change in the dashboard → redeploy that service (Netlify needs a rebuild for `VITE_*`) |
+| A - Frontend/application only | No pending database migration or data change | No backup or restore exercise |
+| B - Routine additive migration | Tested, backward-compatible expansion with no destructive rewrite or material reinterpretation of financial/tenant authority | Confirm current backup/recovery availability; no mandatory fresh isolated restore, exhaustive ledger or row-count comparison |
+| C - High-risk/destructive migration | Drops, destructive/data rewriting changes, unsafe old/new compatibility, substantial locking risk, or material financial/security authority changes | Explicit impact assessment, fresh backup, verified isolated restore, migration rehearsal and controlled recovery plan |
 
-### 8.4 Pre-release checklist
+An additive filename alone does not establish category B: review constraints, triggers, data effects and old/new application compatibility. Resolve genuine risk uncertainty before execution. Configuration-only changes use the affected application's category A checks unless they enable schema-dependent or higher-risk behaviour; activation needs explicit authority.
 
-1. Slice reviewed and committed with explicit approval. `git status` shows only intended changes.
-2. Server tests, client tests, lint and the production build all pass locally. Record the counts.
-3. For schema releases: the blank-pilot rehearsal passes, and the migrations have been reviewed for destructive statements.
-4. Push to `origin/buildlite-V1-1`, with explicit approval.
-5. Name the target environment(s) and get explicit approval for each.
-6. **Migration comparison** for each target environment: compare the exact release commit's `server/migrations/*.sql` files with that environment's `schema_migrations` ledger (§7.2 step 4).
-   - No differences: the release is not a schema release.
-   - Expected missing files only: the release **is** a schema release.
-   - **Any unexpected missing file, or a ledger entry absent from the commit: stop.** A deliberate rollback to older code is not a forward release; assess it under §8.6 instead.
-7. **For schema releases:** obtain **separate, explicit schema-change approval**, and take a backup verified to at least assurance level 2 (§7.4.1).
-8. **Compatibility check:** confirm the release's frontend and API are compatible with each other and with the target schema. This matters most when an environment is behind the repository head (§12).
-9. The release record (§12) is started: environment, API SHA, frontend SHA (only if known — never estimated), frontier before, backup reference and assurance level.
+### 8.4 Definitive release procedure
 
-### 8.5 Deploy runbooks
+**A - Frontend/application only**
+1. Run relevant tests and production build; inspect the intended diff and `git diff --check`.
+2. Commit and push the intended files with authority; record the release SHA and target.
+3. Deploy/publish the matching affected Render/Netlify application(s).
+4. Confirm API health when affected and a focused functional/visual check of the change. Record the result. Do not add unrelated database backup exercises.
 
-**Render (API):**
-1. Confirm the service is the intended environment: service name and the `DATABASE_URL` database [VERIFY how each is identified].
-2. Schema releases: complete §7.2 first.
-3. Deploy the approved commit. This may happen automatically from the branch or need a manual deploy [VERIFY].
-4. Watch the deploy log for `Production configuration is invalid` or `DB init failed`.
-5. **Do not treat "deploy live" in Render as success.** A Render deploy is marked live once the Node process starts. The API can be live and still not database-ready (§7.8).
-6. **Verify:**
-   - `GET <api>/health` returns 200 with `status: ready` **and** a `requiredFrontier` equal to the release commit's newest migration. On a 503 `migration_behind`, follow §8.6; do not leave the environment in that state;
-   - sign in and complete a read-only check of a known record (for example an existing locked CVR, or the Oakfield P01 Draft totals);
-   - for PDF-related releases, open an existing PO PDF.
+**B - Routine additive migration**
+1. Review and test the migration using the existing runner locally and focused tests/build. Confirm old API compatibility while migration runs and matching frontend/API compatibility.
+2. With release authority covering the migration and target, commit/push the intended release. Confirm correct hosted database, current frontier and expected pending migrations. Confirm current backup/recovery availability (section 7.4).
+3. Apply the approved pending files with the existing transactional runner (section 7.2), **before activating the matching API**. Coordinate provider deployment controls so pushing cannot publish a schema-dependent API first. Use approved pre-deploy execution only if configured and verified under section 8.5; otherwise use the existing manual migration procedure before releasing the new API.
+4. Deploy the matching application(s); verify expected migration frontier and API `/health` ready, followed by a focused feature check. Record SHA alignment, backup reference and results.
 
-**Netlify (frontend):**
-1. Confirm the site's `VITE_API_URL` and the authority flags (§9).
-2. Trigger a build of the approved commit [VERIFY build settings].
-3. **Verify:**
-   - the app loads and sign-in works;
-   - the browser network tab shows CVR, CE, matrix and certificate requests going to the API, not missing;
-   - no "server authority is not enabled" banner appears.
+**C - High-risk/destructive migration**
+1. Record impact, affected data/tenants, compatibility/downtime, verification criteria and recovery decision/owner. Obtain explicit approval of that plan.
+2. Take a fresh backup, verify an isolated restore (at least level 2), rehearse the migration and required financial/application checks. Never overwrite an existing database during verification.
+3. Commit/push the approved release and execute the controlled deployment/recovery plan with one migration operator. Use the existing transactional runner.
+4. Verify frontier, health, compatibility and the extended financial/tenant/evidence checks specified in the plan. Record results and recovery readiness before completion.
 
-**Record** the deployed SHAs, frontier, verification results and verifier in §12 and `CURRENT_STATE.md`.
+A failed transaction is not an instruction to restore. Preserve evidence and follow section 8.6. No production seeding, credential disclosure, unapproved feature activation or unrelated data changes in any category.
+
+### 8.5 Render / Netlify execution and pre-deploy assessment
+
+Deploy the approved SHA to the intended provider services; verify actual publication rather than assuming a push deployed. Keep authority flags and API URL bound to the correct environment. Render being live is insufficient: check `/health` for ready and the expected frontier. Check the affected frontend at normal zoom and its intended API connection. Record actual frontend/API SHAs or provider deploy IDs; never estimate them.
+
+Render documents pre-deploy commands for **paid** web services, private services and background workers. They run after build, before activation, in a separate instance without attached persistent disks; filesystem changes are not carried into the running service. Failure fails the deploy, preserving the previous successful deployment. Pre-deploy has a 30-minute limit. See [Render deploy documentation](https://render.com/docs/deploys#pre-deploy-command).
+
+**Current BuildLite plan/availability and configuration: unverified. No hosting setting changed or automatic migration execution authorised.** Before proposing activation, verify the actual service plan and pre-deploy field. Candidate command: `npm run migrate` when the service root is `server/`, otherwise `cd server && npm run migrate`. Use only the correct working directory. Approval must cover **all** pending files, because the runner applies them all. Prevent concurrent manual/other-service migration runs; the runner has no global lock. The old API must remain compatible during migration. Limit this option to approved category B releases; category C follows its controlled plan. Never place migrations in every API instance's start command.
+
+Until separately approved/configured, retain manual migrate-before-API-activation sequencing. Render pre-deploy can avoid `migration_behind` downtime only once its availability, permissions, compatibility and release controls are confirmed; it is not assumed enabled.
+
+Record release category, authority, target, SHA/deploy IDs, frontier before/after, applicable backup reference, checks and outcome in the release log and CURRENT_STATE. Do not duplicate provider checks across multiple checklists.
 
 ### 8.6 Rollback
 
 | Situation | Action |
 |---|---|
 | Frontend defect | In Netlify, republish the previous successful deploy [VERIFY procedure], or redeploy the previous commit. First check that the older frontend still works with the **current** API (see below) |
-| API deployed, `/health` 503 `migration_behind` (migration not applied) | Either apply the missing migration under §7.2 (separate approval and a verified backup), or roll the API back to the previous known-good commit for that environment. Then re-verify `/health`. Example: §7.8 |
+| API deployed, `/health` 503 `migration_behind` (migration not applied) | Either apply the missing migration under §7.2 (approved migration scope and category B/C backup requirements), or roll the API back to the previous known-good commit for that environment. Then re-verify `/health`. Example: §7.8 |
 | API defect, no migration in the release | In Render, roll back to the previous deploy or redeploy the previous commit [VERIFY procedure]. Re-verify `/health` |
 | API defect after a migration was applied | Prefer fixing forward. Rolling the API back to older code requires the compatibility assessment below. If data or schema is damaged, restore (§7.5) to the pre-release backup, then deploy the API that previously ran on that schema |
 | Configuration error | Correct the variable and redeploy |
@@ -777,7 +743,7 @@ BuildLite is **not externally pilot-ready** (`CURRENT_STATE.md`, GP-PILOT-05) [O
 | L12 | `db.init()` runs DDL on every boot; the test schema is not built by migrations | Schema drift, brief locks at start-up | Blank-pilot rehearsal for schema releases |
 | L13 | Some non-CVR development routes still accept a browser-supplied actor (`developmentRoutes.js`) | Weaker audit attribution | Future slice |
 | L14 | Denied access attempts are not audited | Limited forensic visibility | Use Clerk logs. Future slice |
-| L15 | CVR RBAC corrections (`f959d6a`) are deployed to JB Homes but **not to Owner-UAT**, which runs `4382970` [O] | Owner-UAT still allows broader CVR mutation and some browser-supplied audit actors | Deploy to Owner-UAT under §8 as a **schema release** (it requires `068`), with separate approval and a verified backup |
+| L15 | Historical October frontend/API/schema mismatch | Superseded for Main by the matched 26 November 072 checkpoint [O] | Retain incident history; future compatibility checks follow section 8 |
 | L16 | Hosted commercial-document (certificate/notice) PDF rendering has not been accepted on Owner-UAT [O] | Possible PDF failure on first use | Verify during certificate UAT using an existing document |
 | L17 | Wider Commercial Event and certificate RBAC review outstanding [O] | — | Programme register |
 
@@ -791,9 +757,13 @@ BuildLite is **not externally pilot-ready** (`CURRENT_STATE.md`, GP-PILOT-05) [O
 
 ## 12. Current deployment / release matrix
 
-### 24 October 2026 reconciled checkpoint
+### 26 November 2026 successful Main release [O]
 
-This checkpoint supersedes the 18 October matrix below for current release planning; the older matrix is retained as incident and rollback history. Facts are based on Product Owner deployment evidence recorded in the 24 October continuity set. Provider settings must still be reverified immediately before an operation.
+Product Owner reports migration 072 deployment successful: commit `d0cb885231596dababbcc079c47e18d41c363425`, Render and Netlify aligned, Main `buildlite_pilot` migration frontier **072**, API health **ready**. `BUILDLITE_NOTICE_PREPARATION_ENABLED` remains **false/unset**. This is reported operational evidence, not a new live inspection in this documentation task. No automatic preparation, issue, email or Slice 3 activation is authorised. Wave C3 remains PAUSED. Other environments retain their last dated evidence below.
+
+### 24 October 2026 historical checkpoint
+
+This historical checkpoint superseded the 18 October matrix at that time; the older matrix is retained as incident and rollback history. Facts are based on Product Owner deployment evidence recorded in the 24 October continuity set. Provider settings must still be reverified immediately before an operation.
 
 | Environment | Frontend | API | Database / migration | Confirmed state |
 |---|---|---|---|---|
@@ -830,9 +800,9 @@ Approved by:
 Frontend SHA (before → after):
 API SHA (before → after):
 Migration frontier (before → after):
-Migration comparison (release commit files vs target ledger; unexpected differences?):
-Schema-change approval (if applicable; by whom):
-Backup reference (file / provider snapshot id, SHA-256) and assurance level (1/2/3):
+Release category (A/B/C), expected pending migrations and any drift:
+Release authority covering target and migration scope (if applicable; by whom):
+Backup/recovery reference and known assurance (B/C; fresh verified restore for C):
 Verification: /health ready? frontier? read-only checks? PDFs?
 Verifier:
 Notes / follow-ups:
@@ -969,9 +939,9 @@ Each item must be answered from the provider dashboards or by the Product Owner.
 | V-D1 | Which branch, if any, auto-deploys on Render and Netlify for each environment? Manual or automatic? |
 | V-D2 | Render build/start commands, root directory, health-check path (`/health`?), and confirmation that `NODE_ENV=production` is set on every hosted API |
 | V-D3 | Exact `VITE_*` values on each Netlify site, especially CE/Matrix/Certificate/Ledger = `true` |
-| V-D4 | Owner-UAT currently deployed **frontend** SHA. (API `4382970`, frontier `067` and `/health` ready reported 18 Oct [O]) |
-| V-D6 | Is the pending Owner-UAT Revenue frontend correction compatible with the Owner-UAT API at `4382970`? The correction commit `a50ede3` also changes `server/services/revenueSettingsValidation.js`, which `4382970` does not contain |
-| V-D7 | When and how will Owner-UAT be brought to `068` / `f959d6a`? This needs separate schema approval and a verified backup |
+| V-D4 | Resolved for Main: frontend/API alignment at `d0cb885231596dababbcc079c47e18d41c363425`, frontier 072 and health ready reported 26 November [O]. |
+| V-D6 | Historical October mismatch superseded by the matched Main 072 release in section 12; assess compatibility anew for future releases. |
+| V-D7 | Resolved for Main by the 26 November frontier 072 checkpoint; future releases follow section 8. |
 | V-D5 | Rollback procedure in Render and Netlify as used in practice |
 
 **Backups**
@@ -982,7 +952,7 @@ Each item must be answered from the provider dashboards or by the Product Owner.
 | V-B2 | Where manual dumps are stored, encryption, retention, and who has access |
 | V-B3 | Record of the JB Homes recovery: date, cause, source backup, restore destination, validation evidence |
 | V-B4 | Acceptable data loss and downtime targets for Owner-UAT and pilots |
-| V-B5 | Record of the Owner-UAT migration-068 incident (18 Oct 2026): the commit that was deployed, `/health` responses observed, duration, whether any writes occurred while it was not ready, and confirmation that `068` was never applied to the Owner-UAT ledger |
+| V-B5 | Record of the Owner-UAT migration-068 incident (18 Oct 2026): the commit that was deployed, `/health` responses observed, duration, whether any writes occurred while it was not ready, and whether `068` was applied during that incident (historical question, not a claim about today's ledger) |
 | V-B6 | Highest assurance level (§7.4.1) currently reached for an Owner-UAT backup and for a JB Homes backup |
 
 **Services**
@@ -1007,6 +977,11 @@ Each item must be answered from the provider dashboards or by the Product Owner.
 ---
 
 ## 16. Maintenance procedure and log
+
+### 26 November 2026 - version 1.2
+
+Product Owner settled one risk-proportionate A/B/C release procedure in section 8. Removed universal fresh-restore, exhaustive comparison and repeated schema-approval gates; retained identity, current recovery availability, transactional migration, tenant/security and high-risk safeguards. Render pre-deploy assessed from official documentation only; current plan/configuration unverified and activation not authorised. Successful Main 072 release recorded in section 12 from Product Owner confirmation. No hosted changes performed.
+
 
 ### 16.1 When to update this manual
 

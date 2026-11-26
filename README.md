@@ -6,7 +6,7 @@ Purchase order platform — React (Vite) frontend + Express/Postgres API.
 
 Server automated tests must use isolated `TEST_DATABASE_URL` / `buildlite_test` (`npm run test:ensure-db` from `server/`). Do not run them against `buildlite_clone`.
 
-**Phase 0** (migrations, seed, schema alignment) remains in the codebase as a historic baseline. Deploy to staging/production still requires commercial pre-flight (backup + verification) before running migrations.
+**Phase 0** (migrations, seed, schema alignment) remains in the codebase as a historic baseline. Releases follow the [Technical Operations Manual section 8](docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback); historical phase-0 steps are not current deployment instructions.
 
 ---
 
@@ -46,30 +46,9 @@ npm run dev
 
 ---
 
-## Render deploy (API)
+## Deployment (Render API / Netlify frontend)
 
-1. Ensure `DATABASE_URL` is linked to Postgres.
-2. Set `NODE_ENV=production`.
-3. **Before or during deploy**, run:
-   ```bash
-   npm run migrate
-   npm run seed
-   ```
-4. Start command: `npm start`
-
-Health check: `GET /health` — returns `503` if DB unreachable, required tables missing, or migrations pending.
-
----
-
-## Netlify deploy (frontend)
-
-Set environment variable:
-
-```
-VITE_API_URL=https://buildlite-po-api.onrender.com
-```
-
-Redeploy after changing `client/src/api.js` or env vars.
+Follow the single [Technical Operations Manual section 8](docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) procedure: A application-only, B routine additive migration, C high-risk/destructive migration. Never seed hosted environments. Verify actual frontend/API alignment and API health; do not assume pushing deployed. Hosted settings and automatic migrations require explicit approval.
 
 ---
 

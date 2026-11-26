@@ -1,6 +1,6 @@
 # Slice 2 notice preparation operations
 
-Local implementation; independent review is required before release. No external issue, service or email is implemented.
+Released to Main at `d0cb885231596dababbcc079c47e18d41c363425`, migration 072, with feature disabled, as confirmed by the Product Owner on 26 November 2026. No external issue, service or email is implemented.
 
 ## Activation
 
@@ -35,4 +35,4 @@ Disabling the flag stops new work and instruction generation without deleting ex
 
 ## Release boundary
 
-No hosted migration, environment change or deployment is authorised by this local implementation. `BUILDLITE_NOTICE_PREPARATION_ENABLED` must remain false/unset on every hosted environment until an authorised issue route exists and activation is explicitly approved. Email, contractual service, company dispatch policy and pre-approval exception authority remain outside Slice 2.
+Deployment procedure: [Technical Operations Manual section 8](BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback). The controlled disabled-feature release is recorded in its section 12; activation is not authorised. `BUILDLITE_NOTICE_PREPARATION_ENABLED` must remain false/unset on every hosted environment until an authorised issue route exists and activation is explicitly approved. Email, contractual service, company dispatch policy and pre-approval exception authority remain outside Slice 2.
