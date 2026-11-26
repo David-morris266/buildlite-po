@@ -1,10 +1,20 @@
 # BuildLite Current State
 
+## 26 November 2026 - Slice 3 final closeout and controlled commit/push
+
+Authorised locally: approval-led initial notice issue, company email adapter, versioned dispatch settings, verified contractual recipients and Notice Outbox. Draft additive migration 073 tested only on guarded `buildlite_test`; hosted frontier remains the reported 072. Controlled commit/push authorised after final corrections and tests. No hosted/provider changes, live emails, deployment or activation authorised. All preparation/dispatch activation remains disabled; Wave C3 remains PAUSED.
+
+Review corrections B1-B4 implemented locally: fenced manual issue-failure recovery without Payment Authority reversal; definitive provider rejection versus uncertainty and governed retry; visible/frozen approval recipient and authorised change confirmation; no actionable not-required/existing-notice jobs. Automatically issued notices remain service-unverified and cannot establish Pay Less authority.
+
+Final closeout: issue-stage failures use the claimed `issuing` state (including revoked authority and expired deadlines); later-revision pre-send failures use `window_started_at` while preserving historical submission evidence and permanent uncertainty safeguards. Outbox prioritises issue_failed/rejected. Migration 073 unchanged by closeout.
+
+Verification: earlier comprehensive 83-server/59-client pass; final affected 54-server/59-client tests, production build and diff check passed; real Chromium preparation/final issue exercised; actual Outbox component at 1366/1600px (100% scale) had no page overflow and 62px rows. Existing authority and financial lifecycles retained. [Implementation/operations and production gates](docs/operations/Payment_Notice_Dispatch_Slice_3.md). Controlled commit/push authorised. No deployment or hosted migration 073 yet; migration must precede API activation under Operations Manual section 8 Category B. Preparation, dispatch and provider-approval flags remain false/unset; provider, operational and specialist legal gates remain outstanding.
+
 ## 26 November 2026 - release procedure and Main checkpoint
 
 The [Technical Operations Manual, section 8](docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) is the single authoritative A/B/C release procedure. Routine additive migrations require current backup/recovery availability, not a fresh isolated restore and exhaustive source comparison every time.
 
-Product Owner confirms successful Main release `d0cb885231596dababbcc079c47e18d41c363425`: Render/Netlify aligned, `buildlite_pilot` frontier 072, API ready, notice preparation disabled (false/unset). No new hosted inspection performed for this documentation update. Automatic preparation and Slice 3 are not authorised. Wave C3 remains PAUSED. Earlier dated checkpoints below remain historical evidence.
+Product Owner confirms successful Main release `d0cb885231596dababbcc079c47e18d41c363425`: Render/Netlify aligned, `buildlite_pilot` frontier 072, API ready, notice preparation disabled (false/unset). No new hosted inspection performed for this documentation update. Automatic preparation/dispatch activation is not authorised. Wave C3 remains PAUSED. Earlier dated checkpoints below remain historical evidence.
 
 ## Authoritative continuity checkpoint — 28 October 2026
 

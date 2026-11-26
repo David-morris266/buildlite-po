@@ -28,7 +28,7 @@ async function loadLockedFacts(db, clientId, certificateId, lock = false) {
   if (!certificate) return null;
   const deadline = (await db.query(`SELECT * FROM package_payment_certificate_deadline_snapshots
     WHERE client_id=$1 AND certificate_id=$2 AND stage='locked' ORDER BY captured_at DESC LIMIT 1`, [clientId, certificateId])).rows[0] || null;
-  const issued = async type => (await db.query(`SELECT s.* FROM package_payment_notice_snapshots s
+  const issued = async type => (await db.query(`SELECT s.*,to_jsonb(n)->>'automation_dispatch_id' automation_dispatch_id FROM package_payment_notice_snapshots s
     JOIN package_payment_notices n ON n.id=s.notice_id AND n.client_id=s.client_id
     WHERE s.client_id=$1 AND s.certificate_id=$2 AND s.notice_type=$3 AND s.stage='issued' AND n.status='issued'
     ORDER BY s.captured_at DESC LIMIT 1`, [clientId, certificateId, type])).rows[0] || null;
@@ -73,6 +73,7 @@ function eligibility(facts) {
   if (facts.readiness.mode !== 'certificate_as_payment_notice' && !facts.paymentNotice) reasons.push('An Issued Payment Notice is required.');
   const notifiedSum = facts.paymentNotice ? money(facts.paymentNotice.notified_sum) : money(facts.certificate.net_value);
   const intendedPayment = facts.intended ? money(facts.intended.intended_amount) : notifiedSum;
+  if (toPence(intendedPayment) < toPence(notifiedSum) && facts.paymentNotice?.automation_dispatch_id) reasons.push('Pay Less cannot rely on an automatically issued notice without verified contractual service; specialist review is required.');
   if (toPence(intendedPayment) < toPence(notifiedSum) && !facts.payLess) reasons.push('A valid Issued Pay Less Notice is required for the reduced intended payment.');
   if (toPence(intendedPayment) === toPence(facts.priorCash)) reasons.push('Payment Authority cash is already fully granted.');
   return { noticeEvaluation: evaluateApprovalNotice(facts), eligible: reasons.length === 0, reasons, noticeMode: facts.readiness.mode, notifiedSum, intendedPayment, payLessReduction: fromPence(toPence(notifiedSum) - toPence(intendedPayment)) };

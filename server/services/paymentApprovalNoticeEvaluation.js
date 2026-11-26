@@ -38,6 +38,7 @@ function evaluateApprovalNotice(facts, auth, now = new Date()) {
   if (missingPermissions.length) messages.push('Your notice preparation or issue authority is incomplete. Refer to an authorised commercial user.');
   if (unsupportedAction) messages.push('The governing terms do not support this company notice action. Review contractual authority.');
   if (pl && !applicablePayLess) messages.push('Pay Less evidence is not linked to the applicable issued Payment Notice. Review notice history.');
+  if(reduction&&pn.automation_dispatch_id){classification='contractual_exception';messages.push('Automatic notice Issue is not contractual service. Verify applicable notified-sum authority before Pay Less; no reduction automation is authorised.');}
   return {classification, type, mode:configuration.mode, asOfDate:today, timezone:'Europe/London', clockSource:'server',
     terms:{familyName:terms.familyName || null, versionLabel:terms.versionLabel || null, revisionNumber:terms.revisionNumber ?? null, termsVersionId:terms.termsVersionId || null, rulesSchemaVersion:terms.rulesSchemaVersion ?? null},
     notifiedSum:notifiedSum == null ? null : Number(notifiedSum),

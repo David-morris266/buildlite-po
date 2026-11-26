@@ -34,15 +34,17 @@ function buildNoticeReadiness({clientId,certificate,timetable,notices=[],auth,no
   const locked = certificate.status === 'locked';
   const currentTenant = Boolean(auth?.userId && String(auth.clientId) === String(clientId));
   const permitted = permission => currentTenant && auth.permissions?.includes(permission) === true;
+  const unservedAutomatic=notices.some(n=>n.type==='payment_notice'&&n.status==='issued'&&n.automationDispatchId);
   const noticeEnabled = locked && configuration.state === 'ready' && configuration.mode !== 'certificate_only';
   const permissions = Object.fromEntries([
     ['preparePaymentNotice',P.PAYMENT_NOTICE_PREPARE],['issuePaymentNotice',P.PAYMENT_NOTICE_ISSUE],
     ['proposeIntendedPayment',P.INTENDED_PAYMENT_PROPOSE],['confirmIntendedPayment',P.INTENDED_PAYMENT_CONFIRM],
     ['preparePayLess',P.PAY_LESS_PREPARE],['issuePayLess',P.PAY_LESS_ISSUE],
-  ].map(([action,permission])=>[action,{permission,granted:permitted(permission),allowed:noticeEnabled && permitted(permission) && (!action.includes('PayLess') || configuration.configuration?.payLessWorkflowSupported===true)}]));
+  ].map(([action,permission])=>[action,{permission,granted:permitted(permission),allowed:noticeEnabled && permitted(permission) && (!action.includes('PayLess') || configuration.configuration?.payLessWorkflowSupported===true&&!unservedAutomatic)}]));
   const paymentNotice = noticeState(notices,'payment_notice',dates.paymentNoticeDeadline,asOfDate);
   const payLess = noticeState(notices,'pay_less_notice',dates.payLessNoticeDeadline,asOfDate);
   const warnings = [];
+  if(unservedAutomatic)warnings.push({code:'automated_notice_service_unverified',message:'Automated notice Issue and provider acceptance do not establish contractual service or the applicable notified sum for Pay Less. Refer for specialist review.'});
   if (configuration.state !== 'ready') warnings.push({code:'configuration_unavailable',message:configuration.reasons.join(' ')});
   if (!dates.paymentNoticeDeadline || !dates.payLessNoticeDeadline || !dates.finalDateForPayment) warnings.push({code:'deadline_evidence_unavailable',message:`Notice deadline evidence is incomplete. ${timetable?.reasons?.join(' ') || 'Review the governing terms and recorded payment-cycle/application dates; missing historical dates must not be invented.'}`});
   if (!locked) warnings.push({code:'pre_approval_authority_unavailable',message:'Notice deadlines apply before internal approval. Pre-approval notice authority is not configured; existing notice creation still requires a Locked certificate. Escalate before the configured deadline.'});

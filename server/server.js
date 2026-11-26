@@ -11,10 +11,11 @@ async function start() {
   await init();
   const app = createApp();
   const runner = await require('./services/paymentNoticePreparationRunner').startPreparationRunner();
+  const dispatchRunner=await require('./services/paymentNoticeDispatchRunner').startDispatchRunner();
   const server = app.listen(PORT, () => {
       console.log(`✅ Server running on http://localhost:${PORT}`);
   });
-  server.stopNoticePreparation = runner.stop;
+  server.stopNoticePreparation = async()=>{await Promise.all([runner.stop(),dispatchRunner.stop()]);};
   return server;
 }
 

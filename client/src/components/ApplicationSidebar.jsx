@@ -5,6 +5,7 @@ import { useOptionalUnsavedChanges } from '../navigation/UnsavedChangesContext.j
 const NAVIGATION_ITEMS = [
   { id: 'home', label: 'Home', icon: '\u2302' },
   { id: 'payment-approval', label: 'Payment Approval', icon: '\u2713', permission: 'payment_approval_run.view' },
+  { id: 'notice-outbox', label: 'Notice Outbox', icon: '\u2709', permission: 'commercial.read' },
   { id: 'payment-release', label: 'Accounts', icon: '\u00a3', permission: 'payment_release.execute' },
   { id: 'administration', label: 'Administration', icon: '\u2699', administration: true },
   { id: 'cvrs', label: 'CVRs', icon: '\u2197' },

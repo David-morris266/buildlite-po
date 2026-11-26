@@ -3,6 +3,7 @@ import POForm from './components/POForm';
 import POList from './components/POList';
 import POArchive from './components/POArchive';
 import PaymentApprovalRun from './components/PaymentApprovalRun';
+import NoticeOutbox from './components/NoticeOutbox';
 import PaymentReleaseWorklist from './components/PaymentReleaseWorklist';
 import Developments from './components/Developments';
 import CVRPortfolio from './components/CVRPortfolio';
@@ -276,7 +277,7 @@ function TenantApplicationContent() {
     const tabByView = {
       home: 'home', administration: 'administration', cvrs: 'cvrs', developments: 'developments',
       'new-purchase-order': 'form', 'purchase-orders': 'list', archive: 'archive',
-      'payment-approval': 'payment-approval', 'payment-release': 'payment-release',
+      'payment-approval': 'payment-approval', 'payment-release': 'payment-release', 'notice-outbox': 'notice-outbox',
     };
     if (view === 'administration') {
       setAdminLaunch({ section: section || 'landing', returnDevelopment });
@@ -395,6 +396,7 @@ function TenantApplicationContent() {
         onFocusHandled={() => setListFocusPo(null)} onCreateFirstPO={() => navigateCanonical({ ...homeApplicationRoute(), view: 'form' })}
         onCreateDevelopment={handleOpenDevelopments} onOpenPackage={handleOpenPackage} /></CommercialWorkspace> : null}
       {tab === 'archive' ? <CommercialWorkspace><POArchive onOpenPackage={handleOpenPackage} /></CommercialWorkspace> : null}
+      {tab === 'notice-outbox' ? <CommercialWorkspace><NoticeOutbox /></CommercialWorkspace> : null}
       {tab === 'payment-approval' ? <CommercialWorkspace><PaymentApprovalRun onOpenAccounts={() => handleHomeNavigate({ view: 'payment-release' })} /></CommercialWorkspace> : null}
       {tab === 'payment-release' ? <CommercialWorkspace><PaymentReleaseWorklist /></CommercialWorkspace> : null}
     </main>

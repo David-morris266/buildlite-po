@@ -70,6 +70,11 @@ function createApp(options = {}) {
       credentials: true,
     })
   );
+  // Provider callbacks are signature-authenticated against the original bytes.
+  app.post('/api/notice-email-webhook',express.raw({type:'application/json',limit:'256kb'}),async(req,res)=>{
+    try {res.json(await require('./services/paymentNoticeDispatch').webhook(req.body,req.headers));}
+    catch(e){res.status(e.status||400).json({message:e.status===503?'Dispatch correlation pending; retry.':'Webhook rejected.'});}
+  });
   app.use(express.json({ limit: "2mb" }));
   app.use((req, res, next) => {
     if (!isProduction() || req.path === '/health') return next();
@@ -123,6 +128,7 @@ function createApp(options = {}) {
   app.use("/api/variation-orders", variationOrderRoutes);
   app.use("/api/subcontract-terms", subcontractTermsRoutes);
   app.use("/api", paymentNoticeRoutes);
+  app.use("/api/notice-outbox", require('./routes/noticeOutboxRoutes'));
   app.use("/api/commercial-documents", commercialDocumentRoutes);
   app.use("/api/variation-account", variationAccountRoutes);
   app.use("/api/payment-authority", paymentAuthorityRoutes);

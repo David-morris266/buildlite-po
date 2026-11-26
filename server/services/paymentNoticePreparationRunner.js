@@ -9,7 +9,7 @@ async function startPreparationRunner({processOne=preparation.processOne,interva
   const controller=new AbortController();
   async function tick() {
     if(stopped)return;
-    try {await processOne({signal:controller.signal});}
+    try {await require('./noticeBackgroundCapacity').runNoticeTask(()=>processOne({signal:controller.signal}));}
     catch(error){console.error('Notice preparation runner failed; persisted jobs remain recoverable:',error.message);}
     if(!stopped){timer=setTimeout(()=>{current=tick();},intervalMs);timer.unref();}
   }

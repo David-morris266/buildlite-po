@@ -1,0 +1,11 @@
+const router=require('express').Router();
+const {getActiveClient}=require('../services/activeClient');
+const {requirePermission}=require('../auth/authorization');
+const {PERMISSIONS:P}=require('../auth/permissions');
+const service=require('../services/paymentNoticeDispatch');
+const handle=fn=>async(req,res)=>{try{const client=await getActiveClient();if(!client)return res.status(404).json({message:'No active company.'});res.json(await fn(req,client.id));}catch(e){res.status(e.status||500).json({message:e.message});}};
+router.get('/',requirePermission(P.COMMERCIAL_READ),handle((req,c)=>service.outbox(c,req.buildliteAuth)));
+router.post('/policy',requirePermission(P.COMPANY_SETTINGS_MANAGE),handle((req,c)=>service.configure(c,req.body,req.buildliteAuth)));
+router.post('/recipients/:packageId',requirePermission(P.COMPANY_SETTINGS_MANAGE),handle((req,c)=>service.recipient(c,req.params.packageId,req.body,req.buildliteAuth)));
+router.post('/release',requirePermission(P.PAYMENT_NOTICE_ISSUE),handle((req,c)=>service.release(c,req.body.ids,req.buildliteAuth,req.body.confirmations||{})));
+module.exports=router;

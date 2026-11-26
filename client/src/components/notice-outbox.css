@@ -1,0 +1,13 @@
+.notice-outbox { max-width:100%; min-width:0; }
+.notice-outbox-toolbar { display:flex; flex-wrap:wrap; gap:10px; margin:14px 0; }
+.notice-outbox-table { max-width:100%; overflow-x:auto; }
+.notice-outbox-table table { width:100%; min-width:950px; border-collapse:collapse; }
+.notice-outbox-table th,.notice-outbox-table td { padding:10px; text-align:left; vertical-align:top; overflow-wrap:normal; word-break:normal; }
+.notice-outbox-table th:nth-child(4),.notice-outbox-table th:nth-child(5),.notice-outbox-table th:last-child,.notice-outbox-money { white-space:nowrap; }
+.notice-outbox-table td:nth-child(6) { min-width:180px; }
+.notice-outbox-table details { max-width:340px; }
+.notice-outbox-urgent { box-shadow:inset 3px 0 #dba14a; }
+.notice-outbox-form { display:flex; flex-wrap:wrap; gap:12px; padding:16px 0; }
+.notice-outbox-form h3,.notice-outbox-form p { flex-basis:100%; }
+.notice-outbox-form label { display:flex; gap:6px; flex-direction:column; min-width:220px; }
+.notice-outbox-form input[type=checkbox] { align-self:flex-start; }

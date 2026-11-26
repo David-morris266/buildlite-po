@@ -43,6 +43,13 @@ async function evaluateForApproval(db,clientId,facts,auth,confirmed) {
     return {outcome:'exception',reasons:['Existing notice evidence requires review; no duplicate initial notice is authorised.']};
   if(plan.outcome==='prepare' && (await db.query("SELECT 1 FROM payment_notice_instructions WHERE client_id=$1 AND certificate_id=$2 AND outcome='prepare'",[clientId,facts.certificate.id])).rowCount)
     return {outcome:'exception',reasons:['An authorised initial notice preparation already exists. Review its current job/document; do not create another initial instruction.']};
+  if(require('./paymentNoticeDispatch').enabled() && plan.outcome==='prepare'){
+    const policy=await require('./paymentNoticeDispatch').policyForInstruction(db,clientId);
+    const recipient=await require('./paymentNoticeDispatch').recipientForInstruction(db,clientId,facts.certificate.package_id);
+    const automatic=recipient?.enabled&&policy?.settings.active&&policy.settings.mode==='automatic'&&!policy.settings.segregation&&[P.PAYMENT_NOTICE_ISSUE,P.DOCUMENT_ISSUE].every(p=>auth.permissions?.includes(p));
+    plan.dispatch={policyId:policy?.id||null,recipient,automatic:!!automatic,message:automatic?'Authorise internal notice issue and company email dispatch after preparation, subject to sender, recipient, deadline and current permission checks.':'Preparation only until authorised Outbox release; missing operational configuration remains an owned exception.'};
+    plan.disclosureHash=hashCanonicalJson({preparation:plan.disclosureHash,dispatch:plan.dispatch});
+  }
   return plan;
 }
 const signed = row => ({clientId:row.client_id,decisionId:row.decision_id,certificateId:row.certificate_id,packageId:row.package_id,deadlineSnapshotId:row.deadline_snapshot_id,outcome:row.outcome,notifiedSum:row.notified_sum==null?null:Number(row.notified_sum),basis:row.basis,ownerMembershipId:row.owner_membership_id,authority:row.authority});
@@ -62,11 +69,17 @@ async function persist(db,clientId,decision,facts,auth,plan) {
     if (!built.ok) plan={outcome:'exception',reasons:[built.message]};
     else presentation=built.renderPayload.presentation;
   }
+  const dispatch=require('./paymentNoticeDispatch');
+  const companyPolicy=await dispatch.policyForInstruction(db,clientId);
+  if(plan.dispatch && plan.dispatch.policyId!==(companyPolicy?.id||null))throw Object.assign(new Error('Company notice policy changed; refresh Payment Approval.'),{status:409});
+  const contractualRecipient=await dispatch.recipientForInstruction(db,clientId,c.package_id);
+  if(plan.dispatch && hashCanonicalJson(plan.dispatch.recipient)!==hashCanonicalJson(contractualRecipient))throw Object.assign(new Error('Contractual recipient changed; refresh Payment Approval.'),{status:409});
   const row={client_id:clientId,decision_id:decision.id,certificate_id:c.id,package_id:c.package_id,deadline_snapshot_id:facts.deadline?.id||null,outcome:plan.outcome,notified_sum:plan.notifiedSum??null,basis:plan.basis||null,owner_membership_id:auth.membershipId,
-    authority:{schemaVersion:1,authorityRule:'approval_led_initial_notice_v1',companyPolicyVersion:null,actor:actor(auth),reasons:plan.reasons,documentType:plan.documentType||null,certificateVersion:Number(c.version),financialHash:financialHash(c),certificatePayloadHash:hashCanonicalJson(c.payload),termsHash:hashCanonicalJson(facts.deadline?.governing_terms_snapshot||{}),deadline:dateOnly(facts.deadline?.payment_notice_deadline),presentation,approvalSourceHash:decision.source_snapshot_sha256,existingNoticeSnapshotId:facts.paymentNotice?.id||null}};
+    authority:{contractualRecipient,schemaVersion:1,authorityRule:'approval_led_initial_notice_v1',companyPolicyVersion:companyPolicy?.id||null,actor:actor(auth),reasons:plan.reasons,documentType:plan.documentType||null,certificateVersion:Number(c.version),financialHash:financialHash(c),certificatePayloadHash:hashCanonicalJson(c.payload),termsHash:hashCanonicalJson(facts.deadline?.governing_terms_snapshot||{}),deadline:dateOnly(facts.deadline?.payment_notice_deadline),presentation,approvalSourceHash:decision.source_snapshot_sha256,existingNoticeSnapshotId:facts.paymentNotice?.id||null}};
   const instruction=(await db.query(`INSERT INTO payment_notice_instructions(client_id,decision_id,certificate_id,package_id,deadline_snapshot_id,outcome,notified_sum,basis,authority,authority_sha256,hash_scheme,owner_membership_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,[clientId,decision.id,c.id,c.package_id,row.deadline_snapshot_id,row.outcome,row.notified_sum,row.basis,JSON.stringify(row.authority),hashCanonicalJson(signed(row)),CANONICAL_JSON_SHA256_V1,auth.membershipId])).rows[0];
   if (instruction.outcome==='prepare') await db.query('INSERT INTO payment_notice_preparation_jobs(client_id,instruction_id) VALUES($1,$2)',[clientId,instruction.id]);
+  await dispatch.enroll(db,instruction,companyPolicy,auth);
   return resultForDecision(db,clientId,decision.id);
 }
 async function claim(db, clientId=null) {

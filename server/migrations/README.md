@@ -1,5 +1,9 @@
 # BuildLite database migrations
 
+### 073_payment_notice_dispatch.sql (Slice 3; hosted migration pending)
+
+Additive company notice policies, contractual-recipient evidence, dispatch jobs/events and a leased automated issue bridge to the existing notice lifecycle. No backfill or financial/Accounts changes. Existing 072 preparation/manual-recovery guards remain for competing manual notices. Review corrections add fenced manual recovery after definitive issue failure, recipient-authority/envelope revisions, explicit rejection-versus-uncertainty evidence, and the tenant/job/time dispatch-events index. Original instructions and issued binaries remain immutable. Apply through the existing per-file transactional migration runner only after review/authority, under Technical Operations Manual section 8. No hosted application or activation authorised. All preparation/dispatch flags remain disabled. See [Slice 3 operations](../../docs/operations/Payment_Notice_Dispatch_Slice_3.md).
+
 > Hosted releases follow the single [Technical Operations Manual section 8](../../docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) procedure. Routine additive migrations use current backup/recovery availability; fresh isolated restores are for high-risk changes and periodic drills. Use the existing transactional runner once per database, never hosted seeding. Historical commands below are not deployment authority.
 
 Phase 0 introduces versioned SQL migrations. **Do not edit a migration file after it has been applied to production.**

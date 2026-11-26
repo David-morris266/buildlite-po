@@ -58,6 +58,13 @@ describe('Slice 1 notice disclosure',()=>{
 });
 
 describe('Slice 2 preparation authority disclosure',()=>{
+ it('discloses company issue/email authority in the same approval only when the server offers it',async()=>{
+  permissions=['payment_approval_run.view','certificate.lock','payment_authority.approve'];
+  api.getPaymentApprovalQueue.mockResolvedValue([{...base,noticePreparationOffer:{outcome:'prepare',notifiedSum:43776,basis:'Frozen basis',disclosureHash:'policy-bound-disclosure',dispatch:{automatic:true,recipient:{id:'approved-recipient',email:'contract@subcontract.test',enabled:true,verificationBasis:'Signed subcontract notice clause'},message:'Authorise internal notice issue and company email dispatch after preparation.'}}}]);
+  const container=document.createElement('div');document.body.append(container);const app=createRoot(container);
+  try{await act(async()=>app.render(<PaymentApprovalRun/>));await act(async()=>container.querySelector('input[aria-label="Select certificate 1"]').click());await act(async()=>button(container,'Approve & Authorise Selected').click());const dialog=container.querySelector('[role="dialog"]');expect(dialog.textContent).toContain('Authorise internal notice issue and company email dispatch');expect(dialog.textContent).toContain('contract@subcontract.test');expect(dialog.textContent).toContain('Signed subcontract notice clause');expect(dialog.textContent).not.toContain('This approval does not issue or send');expect(api.approveSubmittedCertificate).not.toHaveBeenCalled();}
+  finally{await act(async()=>app.unmount());container.remove();vi.clearAllMocks();}
+ });
  it('includes explicit preparation consent in the existing approval only when offered by the server',async()=>{
   permissions=['payment_approval_run.view','certificate.lock','payment_authority.approve'];
   api.getPaymentApprovalQueue.mockResolvedValue([{...base,noticePreparationOffer:{outcome:'prepare',notifiedSum:43776,basis:'Frozen certificate valuation basis',disclosureHash:'server-disclosure'}}]);api.approveSubmittedCertificate.mockResolvedValue({ok:true});

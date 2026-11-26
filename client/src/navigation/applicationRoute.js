@@ -8,6 +8,7 @@ const APPLICATION_VIEWS = new Set([
   'archive',
   'payment-approval',
   'payment-release',
+  'notice-outbox',
   'certificates',
 ]);
 

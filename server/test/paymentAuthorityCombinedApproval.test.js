@@ -53,6 +53,19 @@ test.before(async()=>{if(isDbConfigured()){await prepareIntegrationTestDatabase(
 test.after(async()=>{
   if(!isDbConfigured())return;
   for(const fixture of clients.reverse()){
+    if((await pool.query("SELECT to_regclass('payment_notice_dispatch_jobs') name")).rows[0].name){
+      // Test-only cleanup on the guarded disposable database. Production evidence is immutable.
+      await pool.query('ALTER TABLE package_payment_notice_snapshots DISABLE TRIGGER USER');
+      await pool.query('DELETE FROM package_payment_notice_snapshots WHERE client_id=$1 AND notice_id IN (SELECT id FROM package_payment_notices WHERE client_id=$1 AND automation_dispatch_id IS NOT NULL)',[fixture.client]);
+      await pool.query('ALTER TABLE package_payment_notice_snapshots ENABLE TRIGGER USER');
+      await pool.query('DELETE FROM package_payment_notice_audit WHERE client_id=$1 AND notice_id IN (SELECT id FROM package_payment_notices WHERE client_id=$1 AND automation_dispatch_id IS NOT NULL)',[fixture.client]);
+      await pool.query('DELETE FROM package_payment_notices WHERE client_id=$1 AND automation_dispatch_id IS NOT NULL',[fixture.client]);
+      for(const table of ['payment_notice_dispatch_events','payment_notice_dispatch_jobs','contractual_notice_recipients','company_notice_policies']){
+        await pool.query('ALTER TABLE '+table+' DISABLE TRIGGER USER');
+        await pool.query('DELETE FROM '+table+' WHERE client_id=$1',[fixture.client]);
+        await pool.query('ALTER TABLE '+table+' ENABLE TRIGGER USER');
+      }
+    }
     await pool.query('DELETE FROM payment_notice_preparation_jobs WHERE client_id=$1',[fixture.client]);
     await pool.query('DELETE FROM commercial_document_audit WHERE client_id=$1',[fixture.client]);
     await pool.query('ALTER TABLE commercial_documents DISABLE TRIGGER USER');
@@ -222,6 +235,283 @@ async function enabledFixture(label,work){
  }finally{if(prior===undefined)delete process.env.BUILDLITE_NOTICE_PREPARATION_ENABLED;else process.env.BUILDLITE_NOTICE_PREPARATION_ENABLED=prior;}
 }
 const fakePdf=async()=>Buffer.from('%PDF-1.4 /Type /Page test');
+
+const dispatch=require('../services/paymentNoticeDispatch');
+async function dispatchFixture(label,work,{mode='automatic',segregation=false}={}){
+ const flags=['BUILDLITE_NOTICE_DISPATCH_ENABLED','BUILDLITE_NOTICE_DISPATCH_SUSPENDED','BUILDLITE_NOTICE_VERIFIED_SENDERS'];
+ const previous=flags.map(k=>process.env[k]);
+ try{
+  if(!(await pool.query("SELECT to_regclass('payment_notice_dispatch_jobs') name")).rows[0].name){
+   await pool.query('BEGIN');try{await pool.query(require('fs').readFileSync(require('path').join(__dirname,'../migrations/073_payment_notice_dispatch.sql'),'utf8'));await pool.query('COMMIT');}catch(e){await pool.query('ROLLBACK');throw e;}
+  }
+  process.env.BUILDLITE_NOTICE_DISPATCH_ENABLED='true';process.env.BUILDLITE_NOTICE_DISPATCH_SUSPENDED='false';
+  await enabledFixture(label,async fixture=>{
+   fixture.auth={...fixture.auth,clientId:fixture.ids.client,permissions:[...fixture.auth.permissions,PERMISSIONS.PAYMENT_NOTICE_ISSUE,PERMISSIONS.DOCUMENT_ISSUE,PERMISSIONS.COMPANY_SETTINGS_MANAGE,PERMISSIONS.COMMERCIAL_READ]};
+   process.env.BUILDLITE_NOTICE_VERIFIED_SENDERS=JSON.stringify({[fixture.ids.client]:['notice@company.test']});
+   await dispatch.configure(fixture.ids.client,{active:true,mode,segregation,fromEmail:'notice@company.test',displayName:'Company',replyTo:'qs@company.test',replyToMonitored:true,warningDays:3,escalationEmail:'director@company.test',suspended:false},fixture.auth);
+   await dispatch.recipient(fixture.ids.client,fixture.ids.package,{email:'contract@subcontract.test',verificationBasis:'Signed subcontract notice clause and email consent checked',enabled:true},fixture.auth);
+   const queue=await repository.listQueue(fixture.ids.client,fixture.auth);fixture.noticePreparationDisclosureHash=queue[0].noticePreparationOffer.disclosureHash;
+   await work(fixture);
+  });
+ }finally{flags.forEach((k,index)=>{if(previous[index]===undefined)delete process.env[k];else process.env[k]=previous[index];});}
+}
+const dispatchRow=async f=>(await pool.query('SELECT * FROM payment_notice_dispatch_jobs WHERE client_id=$1',[f.ids.client])).rows[0];
+
+async function approveAndPrepareDispatch(f){
+ const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);
+ await preparation.processOne({clientId:f.ids.client,render:fakePdf});return approved;
+}
+async function withRecoveryPrincipal(f,work){
+ const user=(await pool.query("INSERT INTO buildlite_users(auth_provider,provider_user_id,email_snapshot,display_name,status) VALUES('clerk',$1,'recovery@test.invalid','Authorised Recovery User','active') RETURNING *",['recovery-'+randomUUID()])).rows[0];
+ const role=(await pool.query("SELECT id FROM roles WHERE key='commercial_manager'")).rows[0];
+ const member=(await pool.query('INSERT INTO client_user_memberships(client_id,user_id,role_id,is_active) VALUES($1,$2,$3,true) RETURNING id',[f.ids.client,user.id,role.id])).rows[0];
+ try{await work(await require('../auth/authorization').resolveBuildLitePrincipal({providerUserId:user.provider_user_id},f.ids.client,pool));}
+ finally{await pool.query('DELETE FROM client_user_memberships WHERE id=$1',[member.id]);await pool.query('DELETE FROM buildlite_users WHERE id=$1',[user.id]);}
+}
+test('B1 closeout: revoked original approver membership or permissions permits separately authorised manual recovery',async t=>{
+ if(!isDbConfigured())return t.skip();for(const revoke of ['membership','permission'])await dispatchFixture('B1-CLOSE-'+revoke,async f=>{
+  await approveAndPrepareDispatch(f);
+  if(revoke==='membership')await pool.query('UPDATE client_user_memberships SET is_active=false WHERE id=$1',[f.ids.membership]);
+  else await pool.query("UPDATE client_user_memberships SET role_id=(SELECT id FROM roles WHERE key='qs') WHERE id=$1",[f.ids.membership]);
+  await dispatch.processOne({clientId:f.ids.client,render:()=>assert.fail('Revoked authority must fail before rendering')});
+  const j=await dispatchRow(f);assert.equal(j.status,'issue_failed',j.reason);for(const key of ['notice_id','document_id','envelope','window_started_at','first_submission_at'])assert.equal(j[key],null);
+  await withRecoveryPrincipal(f,async auth=>{
+   const repo=require('../services/paymentNoticeRepository');
+   await assert.rejects(repo.createPaymentNotice(f.ids.client,f.ids.package,f.ids.certificate,{}, {auth:{...auth,permissions:[]}}),/Permission required/);
+   const manual=await repo.createPaymentNotice(f.ids.client,f.ids.package,f.ids.certificate,{reference:'REC-'+randomUUID(),actor:auth.displayName},{auth});assert.equal(manual.ok,true,manual.message);assert.equal(manual.notice.status,'draft');
+  });
+  assert.equal((await dispatchRow(f)).status,'manual_recovered');assert.equal(await dispatch.processOne({clientId:f.ids.client,render:fakePdf}),false);
+  assert.equal((await counts(f.ids.certificate)).decisions,1);
+ });
+});
+test('B1 closeout: a deadline passed before issue permits a manual draft without bypassing notice safeguards',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('B1-CLOSE-DEADLINE',async f=>{
+  await approveAndPrepareDispatch(f);const OriginalDate=Date;
+  try{global.Date=class extends OriginalDate {constructor(...args){super(...(args.length?args:['2100-01-01T12:00:00Z']));}static now(){return OriginalDate.parse('2100-01-01T12:00:00Z');}};
+   await dispatch.processOne({clientId:f.ids.client,render:()=>assert.fail('Expired deadline must fail before rendering')});
+   const j=await dispatchRow(f);assert.equal(j.status,'issue_failed');assert.match(j.reason,/deadline has passed/i);assert.equal(j.envelope,null);
+   const manual=await manualNotice(f);assert.equal(manual.ok,true,manual.message);assert.equal(manual.notice.status,'draft');
+   const prepared=await require('../services/paymentNoticeRepository').prepare(f.ids.client,manual.notice.id,{actor:f.auth.displayName},{auth:f.auth});assert.equal(prepared.ok,false);assert.match(prepared.message,/explicitly confirmed/i);
+  }finally{global.Date=OriginalDate;}
+  assert.equal((await dispatchRow(f)).status,'manual_recovered');assert.equal((await counts(f.ids.certificate)).decisions,1);
+  const deadline=(await pool.query("SELECT payment_notice_deadline::text deadline FROM package_payment_certificate_deadline_snapshots WHERE client_id=$1 AND stage='locked'",[f.ids.client])).rows[0];assert.equal(deadline.deadline,'2099-11-30');
+ });
+});
+test('closeout: pre-send failure on a later envelope revision preserves history and remains recoverable',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('REVISION-PRESEND',async f=>{
+  await approveAndPrepareDispatch(f);await dispatch.processOne({clientId:f.ids.client,render:fakePdf});
+  await dispatch.processOne({clientId:f.ids.client,transport:{async send(){throw require('../services/noticeEmailTransport').providerFailure(401,{name:'missing_api_key'});}}});
+  let j=await dispatchRow(f);const first=j.first_submission_at;assert(first);assert.equal(j.submission_state,'rejected');
+  assert.equal((await dispatch.release(f.ids.client,[j.id],f.auth,{[j.id]:{reason:'Provider credentials corrected'}})).results[0].ok,true);
+  await dispatch.processOne({clientId:f.ids.client,transport:{assertConfigured(){throw Error('Provider configuration unavailable before send');},send(){assert.fail('Must not submit');}}});
+  j=await dispatchRow(f);assert.equal(j.envelope_revision,2);assert.equal(j.status,'exception');assert.equal(j.window_started_at,null);assert.equal(j.uncertainty_seen,false);assert.deepEqual(j.first_submission_at,first);
+  assert.equal((await dispatch.outbox(f.ids.client,f.auth)).items[0].releasable,true);
+  assert.equal((await dispatch.release(f.ids.client,[j.id],f.auth)).results[0].ok,true);
+  const transport=require('../services/noticeEmailTransport').isolatedTransport();await dispatch.processOne({clientId:f.ids.client,transport});j=await dispatchRow(f);assert.equal(j.status,'accepted',j.reason);assert.deepEqual(j.first_submission_at,first);assert.equal(transport.messages.size,1);
+ });
+});
+test('closeout: actual Outbox ordering prioritises issue_failed and rejected over earlier normal work',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('OUTBOX-ORDER',async f=>{
+  await approveAndPrepareDispatch(f);const original=pool.query;let order;
+  try{pool.query=function(sql,...args){if(typeof sql==='string'&&sql.includes('FROM payment_notice_dispatch_jobs j JOIN payment_notice_instructions'))order=sql.slice(sql.indexOf('ORDER BY CASE'));return original.call(this,sql,...args);};await dispatch.outbox(f.ids.client,f.auth);}
+  finally{pool.query=original;}
+  assert(order);
+  const result=await pool.query(`SELECT j.status FROM (VALUES ('ready','2026-01-01'),('issue_failed','2099-01-01'),('rejected','2099-02-01')) AS j(status,deadline)
+    CROSS JOIN LATERAL (SELECT jsonb_build_object('deadline',j.deadline) AS authority) i
+    CROSS JOIN LATERAL (SELECT NOW() AS created_at) dates ${order.replaceAll('j.created_at','dates.created_at')}`);
+  assert.deepEqual(result.rows.map(r=>r.status),['issue_failed','rejected','ready']);
+ });
+});
+test('review B1: failed final issue permits manual recovery without reversing Payment Authority and fences workers',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('B1-MANUAL',async f=>{
+  const approved=await approveAndPrepareDispatch(f);
+  await dispatch.processOne({clientId:f.ids.client,render:async()=>{throw Error('Transient Chromium launch failure');}});
+  const failed=await dispatchRow(f);assert.equal(failed.status,'issue_failed');assert.equal(failed.envelope,null);assert.equal(failed.notice_id,null);
+  const manual=await manualNotice(f);assert.equal(manual.ok,true,manual.message);assert.equal((await dispatchRow(f)).status,'manual_recovered');
+  assert.equal(await dispatch.processOne({clientId:f.ids.client,render:fakePdf}),false);
+  const released=await dispatch.release(f.ids.client,[failed.id],f.auth);assert.equal(released.results[0].ok,false);
+  assert.equal(Number((await pool.query("SELECT count(*) n FROM payment_authority_decisions WHERE client_id=$1 AND decision_kind='reversal'",[f.ids.client])).rows[0].n),0);
+  assert.equal((await preparation.resultForDecision(pool,f.ids.client,approved.decisionId)).status,'completed');
+  assert.equal(Number((await pool.query("SELECT count(*) n FROM payment_notice_dispatch_events WHERE job_id=$1 AND kind='manual_recovery'",[failed.id])).rows[0].n),1);
+ });
+ await dispatchFixture('B1-RACE',async f=>{
+  await approveAndPrepareDispatch(f);await dispatch.processOne({clientId:f.ids.client,render:async()=>{throw Error('Renderer unavailable');}});const failed=await dispatchRow(f);
+  const [manual,released]=await Promise.allSettled([manualNotice(f),dispatch.release(f.ids.client,[failed.id],f.auth)]);
+  const manualWon=manual.status==='fulfilled'&&manual.value.ok;const releaseWon=released.status==='fulfilled'&&released.value.results[0].ok;
+  assert.equal(Number(manualWon)+Number(releaseWon),1);
+  if(releaseWon){await dispatch.processOne({clientId:f.ids.client,render:fakePdf});assert.equal((await dispatchRow(f)).status,'ready');}
+  else assert.equal((await dispatchRow(f)).status,'manual_recovered');
+ });
+});
+test('review B2: documented provider rejection is recoverable, timeout remains uncertain',async t=>{
+ if(!isDbConfigured())return t.skip();for(const [status,name] of [[400,'validation_error'],[401,'missing_api_key'],[403,'restricted_api_key'],[422,'invalid_attachment'],[429,'rate_limit_exceeded']])await dispatchFixture('B2-'+status,async f=>{
+  await approveAndPrepareDispatch(f);await dispatch.processOne({clientId:f.ids.client,render:fakePdf});
+  const previous=process.env.BUILDLITE_NOTICE_RESEND_APPROVED;process.env.BUILDLITE_NOTICE_RESEND_APPROVED='true';
+  try{const transport=require('../services/noticeEmailTransport').resendTransport({apiKey:'isolated',fetchImpl:async()=>({ok:false,status,headers:{get:()=> '60'},json:async()=>({name})})});await dispatch.processOne({clientId:f.ids.client,transport});}
+  finally{if(previous===undefined)delete process.env.BUILDLITE_NOTICE_RESEND_APPROVED;else process.env.BUILDLITE_NOTICE_RESEND_APPROVED=previous;}
+  let j=await dispatchRow(f);assert.equal(j.submission_state,'rejected');assert.equal(j.uncertainty_seen,false);assert.equal(j.status,status===400||status===422?'failed':'rejected');
+  assert.equal(await dispatch.processOne({clientId:f.ids.client,transport:{send(){throw Error('Must not retry before Retry-After');}}}),false);
+  const reasonless=await dispatch.release(f.ids.client,[j.id],f.auth);assert.equal(reasonless.results[0].ok,false);
+  const release=await dispatch.release(f.ids.client,[j.id],f.auth,{[j.id]:{reason:'Corrected provider credentials/configuration; confirmed definitive non-acceptance'}});assert.equal(release.results[0].ok,true,release.results[0].message);
+  const transport=require('../services/noticeEmailTransport').isolatedTransport();await dispatch.processOne({clientId:f.ids.client,transport});j=await dispatchRow(f);assert.equal(j.status,'accepted',j.reason);assert.equal(j.envelope_revision,2);assert.equal(transport.messages.size,1);assert.equal([...transport.messages.keys()][0],`buildlite-notice/${j.id}/revision-2`);
+  assert.equal(Number((await pool.query('SELECT count(*) n FROM package_payment_notices WHERE client_id=$1',[f.ids.client])).rows[0].n),1);
+ });
+ await dispatchFixture('B2-UNCERTAIN',async f=>{
+  await approveAndPrepareDispatch(f);await dispatch.processOne({clientId:f.ids.client,render:fakePdf});await dispatch.processOne({clientId:f.ids.client,transport:{async send(){throw Error('Ambiguous timeout');}}});
+  let j=await dispatchRow(f);assert.equal(j.status,'uncertain');assert.equal(j.uncertainty_seen,true);
+  await pool.query('UPDATE payment_notice_dispatch_jobs SET available_at=NOW() WHERE id=$1',[j.id]);await dispatch.processOne({clientId:f.ids.client,transport:{async send(){throw require('../services/noticeEmailTransport').providerFailure(401,{name:'missing_api_key'});}}});
+  j=await dispatchRow(f);assert.equal(j.status,'uncertain');assert.equal(j.uncertainty_seen,true);
+  assert.equal((await dispatch.release(f.ids.client,[j.id],f.auth,{[j.id]:{reason:'Cannot prove original non-acceptance'}})).results[0].ok,false);
+ });
+});
+test('review B3: changed recipients are held and explicitly authorised without another financial approval',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('B3-RECIPIENT',async f=>{
+  const approved=await approveAndPrepareDispatch(f);
+  const original=(await pool.query('SELECT authority FROM payment_notice_instructions WHERE id=$1',[approved.noticePreparation.instructionId])).rows[0].authority.contractualRecipient;
+  const changed=await dispatch.recipient(f.ids.client,f.ids.package,{email:'new@subcontract.test',verificationBasis:'Signed replacement notice address, confirmed in writing',enabled:true},f.auth);
+  await dispatch.processOne({clientId:f.ids.client,render:fakePdf});let j=await dispatchRow(f);assert.equal(j.status,'issue_failed');assert.match(j.reason,/recipient changed after approval/i);
+  assert.equal((await dispatch.release(f.ids.client,[j.id],f.auth)).results[0].ok,false);
+  await assert.rejects(dispatch.release(f.ids.client,[j.id],{...f.auth,permissions:[PERMISSIONS.COMPANY_SETTINGS_MANAGE]}),/Permission required/);
+  const confirmation={[j.id]:{recipientId:changed.recipient.id,email:changed.recipient.email,reason:'Authorised contractual recipient change after reviewing signed instructions'}};
+  assert.equal((await dispatch.release(f.ids.client,[j.id],f.auth,confirmation)).results[0].ok,true);
+  await dispatch.processOne({clientId:f.ids.client,render:fakePdf});j=await dispatchRow(f);assert.equal(j.status,'ready',j.reason);const documentId=j.document_id;
+  // A further post-Issue change needs a fresh explicit authorisation; the issued PDF stays immutable.
+  const final=await dispatch.recipient(f.ids.client,f.ids.package,{email:'final@subcontract.test',verificationBasis:'Further signed contractual correction',enabled:true},f.auth);
+  const transport=require('../services/noticeEmailTransport').isolatedTransport();await dispatch.processOne({clientId:f.ids.client,transport});j=await dispatchRow(f);assert.equal(j.status,'exception');assert.equal(transport.messages.size,0);
+  assert.equal((await dispatch.release(f.ids.client,[j.id],f.auth,{[j.id]:{recipientId:final.recipient.id,email:final.recipient.email,reason:'Verified and authorised final contractual address'}})).results[0].ok,true);
+  await dispatch.processOne({clientId:f.ids.client,transport});j=await dispatchRow(f);assert.equal(j.status,'accepted',j.reason);assert.equal(j.document_id,documentId);assert.equal(j.envelope.to,final.recipient.email);
+  assert.deepEqual((await pool.query('SELECT authority FROM payment_notice_instructions WHERE id=$1',[approved.noticePreparation.instructionId])).rows[0].authority.contractualRecipient,original);
+  assert.equal((await counts(f.ids.certificate)).decisions,1);
+ });
+ await dispatchFixture('B3-STALE-APPROVAL',async f=>{
+  await dispatch.recipient(f.ids.client,f.ids.package,{email:'replacement@subcontract.test',verificationBasis:'Changed after the displayed approval disclosure',enabled:true},f.auth);
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,false);assert.match(approved.message,/disclosure changed|recipient changed/i);assert.equal((await counts(f.ids.certificate)).certificate.status,'submitted');assert.equal(await dispatchRow(f),undefined);
+ });
+});
+test('review: lost provider response is correlated by signed webhook; bounce overrides delivered and Pay Less stays blocked',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('WEBHOOK-LOST',async f=>{
+  await approveAndPrepareDispatch(f);await dispatch.processOne({clientId:f.ids.client,render:fakePdf});
+  const isolated=require('../services/noticeEmailTransport').isolatedTransport();await dispatch.processOne({clientId:f.ids.client,transport:{async send(...args){await isolated.send(...args);throw Error('Response lost');}}});let j=await dispatchRow(f);assert.equal(j.status,'uncertain');const message=[...isolated.messages.values()][0];
+  const crypto=require('node:crypto'),secret=crypto.randomBytes(32),previous=process.env.RESEND_WEBHOOK_SECRET;process.env.RESEND_WEBHOOK_SECRET='whsec_'+secret.toString('base64');
+  try{for(const [index,type] of ['email.delivered','email.bounced','email.delivered'].entries()){
+   const raw=Buffer.from(JSON.stringify({type,created_at:new Date().toISOString(),data:{email_id:message.id,from:j.envelope.from,to:[j.envelope.to],subject:j.envelope.subject,tags:{buildlite_notice_job:j.id}}}));const timestamp=String(Math.floor(Date.now()/1000)),id=`lost-${j.id}-${index}`;
+   const signature=crypto.createHmac('sha256',secret).update(`${id}.${timestamp}.`).update(raw).digest('base64');const headers={'svix-id':id,'svix-timestamp':timestamp,'svix-signature':`v1,${signature}`};await dispatch.webhook(raw,headers);await dispatch.webhook(raw,headers);
+  }}finally{if(previous===undefined)delete process.env.RESEND_WEBHOOK_SECRET;else process.env.RESEND_WEBHOOK_SECRET=previous;}
+  j=await dispatchRow(f);assert.equal(j.status,'failed');assert.equal(j.provider_id,message.id);assert.equal(isolated.messages.size,1);assert.equal(await dispatch.processOne({clientId:f.ids.client,transport:isolated}),false);
+  const noticeRepo=require('../services/paymentNoticeRepository');await noticeRepo.createDecision(f.ids.client,f.ids.package,f.ids.certificate,{intendedAmount:1000,confirm:true,basis:'Later reduction decision',actor:f.auth.displayName},{auth:{...f.auth,permissions:[...f.auth.permissions,PERMISSIONS.INTENDED_PAYMENT_CONFIRM]}});
+  assert.equal((await noticeRepo.getWorkspace(f.ids.client,f.ids.package,f.ids.certificate)).payLess.state,'service_verification_required');
+  const less=await noticeRepo.createPayLess(f.ids.client,f.ids.package,f.ids.certificate,{}, {auth:{...f.auth,permissions:[...f.auth.permissions,PERMISSIONS.PAY_LESS_PREPARE]}});assert.equal(less.ok,false);assert.match(less.message,/service is unverified/);
+ });
+});
+
+test('Slice 3 one approval, transactional issue and exact frozen email; concurrent workers do not duplicate',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('DISPATCH-AUTO',async f=>{
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);
+  assert.equal((await dispatchRow(f)).status,'awaiting_preparation');
+  await preparation.processOne({clientId:f.ids.client,render:fakePdf});
+  let renders=0;const render=async(type,payload)=>{renders++;assert.equal(payload.notice.preparationOnly,false);assert.equal(payload.notice.notifiedSum,1140);assert(payload.notice.issuedBy);return Buffer.from('%PDF FINAL ISSUED');};
+  const transport=require('../services/noticeEmailTransport').isolatedTransport();
+  await Promise.all([dispatch.processOne({clientId:f.ids.client,render,transport}),dispatch.processOne({clientId:f.ids.client,render,transport})]);
+  let j=await dispatchRow(f);assert(['ready','accepted'].includes(j.status),j.reason);assert.equal(renders,1);
+  const prepared=await preparation.resultForDecision(pool,f.ids.client,approved.decisionId);
+  const docs=(await pool.query('SELECT * FROM commercial_documents WHERE client_id=$1 ORDER BY generated_at',[f.ids.client])).rows;
+  assert.equal(docs.length,2);assert.equal(docs.find(d=>d.id===prepared.documentId).status,'generated');const final=docs.find(d=>d.id===j.document_id);assert.equal(final.status,'issued');assert.equal(final.render_payload.notice.preparationOnly,false);assert.notEqual(final.id,prepared.documentId);
+  await Promise.all([dispatch.processOne({clientId:f.ids.client,transport}),dispatch.processOne({clientId:f.ids.client,transport})]);
+  j=await dispatchRow(f);assert.equal(j.status,'accepted',j.reason);assert.equal(transport.messages.size,1);
+  const message=[...transport.messages.values()][0];assert.deepEqual(message.binary,final.binary_data);assert.equal(message.envelope.attachmentSha256,final.sha256);assert.equal(message.envelope.to,'contract@subcontract.test');
+  const ws=await require('../services/paymentNoticeRepository').getWorkspace(f.ids.client,f.ids.package,f.ids.certificate);assert.equal(ws.notices[0].status,'issued');assert.equal(ws.payLess.state,'service_verification_required');
+  assert.equal((await manualNotice(f)).ok,false);
+  await assert.rejects(pool.query("UPDATE payment_notice_dispatch_jobs SET envelope='{}' WHERE id=$1",[j.id]),/immutable/);
+  const box=await dispatch.outbox(f.ids.client,f.auth);assert.equal(box.items.length,1);assert.equal(box.items[0].serviceStatus,'Contractual service unverified');
+  assert.equal((await counts(f.ids.certificate)).decisions,1);
+ });
+});
+test('Slice 3 batch release preserves permissions, segregation and per-certificate results',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('DISPATCH-BATCH',async f=>{
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);
+  await preparation.processOne({clientId:f.ids.client,render:fakePdf});const j=await dispatchRow(f);assert.equal(j.status,'awaiting_release');assert.equal(await dispatch.processOne({clientId:f.ids.client,render:fakePdf}),false);
+  await assert.rejects(dispatch.release(f.ids.client,[j.id],{...f.auth,permissions:[]}),/Permission required/);
+  await assert.rejects(dispatch.outbox(randomUUID(),f.auth),/Not found/);
+  const released=await dispatch.release(f.ids.client,[j.id,randomUUID()],f.auth);assert.equal(released.results[0].ok,true);assert.equal(released.results[1].ok,false);
+  const again=await dispatch.release(f.ids.client,[j.id],f.auth);assert.equal(again.results[0].ok,false);
+  await dispatch.processOne({clientId:f.ids.client,render:fakePdf});assert.equal((await dispatchRow(f)).status,'ready');
+ },{mode:'batch'});
+ await dispatchFixture('DISPATCH-SEGREGATION',async f=>{
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);const j=await dispatchRow(f);
+  const result=await dispatch.release(f.ids.client,[j.id],f.auth);assert.equal(result.results[0].ok,false);assert.match(result.results[0].message,/different notice releaser/);
+  const user=(await pool.query("INSERT INTO buildlite_users(auth_provider,provider_user_id,email_snapshot,display_name,status) VALUES('clerk',$1,'release@test.invalid','Separate Releaser','active') RETURNING *",['release-'+randomUUID()])).rows[0];
+  const role=(await pool.query("SELECT id FROM roles WHERE key='commercial_manager'")).rows[0];
+  const member=(await pool.query('INSERT INTO client_user_memberships(client_id,user_id,role_id,is_active) VALUES($1,$2,$3,true) RETURNING id',[f.ids.client,user.id,role.id])).rows[0];
+  try{
+   const auth=await require('../auth/authorization').resolveBuildLitePrincipal({providerUserId:user.provider_user_id},f.ids.client,pool);
+   const separate=await dispatch.release(f.ids.client,[j.id],auth);assert.equal(separate.results[0].ok,true,separate.results[0].message);
+   await preparation.processOne({clientId:f.ids.client,render:fakePdf});await dispatch.processOne({clientId:f.ids.client,render:fakePdf});assert.equal((await dispatchRow(f)).status,'ready');
+  }finally{await pool.query('DELETE FROM client_user_memberships WHERE id=$1',[member.id]);await pool.query('DELETE FROM buildlite_users WHERE id=$1',[user.id]);}
+ },{mode:'automatic',segregation:true});
+});
+test('Slice 3 missing sender/recipient, changed policy and revoked authority fail closed',async t=>{
+ if(!isDbConfigured())return t.skip();for(const change of ['sender','recipient','policy','revoked'])await dispatchFixture('DISPATCH-'+change,async f=>{
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);await preparation.processOne({clientId:f.ids.client,render:fakePdf});
+  if(change==='sender')process.env.BUILDLITE_NOTICE_VERIFIED_SENDERS='{}';
+  if(change==='recipient')await dispatch.recipient(f.ids.client,f.ids.package,{email:'contract@subcontract.test',verificationBasis:'Contractual consent withdrawn',enabled:false},f.auth);
+  if(change==='policy'){const policy=(await dispatch.latestPolicy(pool,f.ids.client)).settings;await dispatch.configure(f.ids.client,policy,f.auth);}
+  if(change==='revoked')await pool.query('UPDATE client_user_memberships SET is_active=false WHERE id=$1',[f.ids.membership]);
+  await dispatch.processOne({clientId:f.ids.client,render:fakePdf});assert.equal((await dispatchRow(f)).status,'issue_failed');assert.equal(Number((await pool.query("SELECT count(*) n FROM package_payment_notices WHERE client_id=$1",[f.ids.client])).rows[0].n),0);
+  if(change==='policy'){
+   const j=await dispatchRow(f);const result=await dispatch.release(f.ids.client,[j.id],f.auth);assert.equal(result.results[0].ok,true,result.results[0].message);
+   await dispatch.processOne({clientId:f.ids.client,render:fakePdf});assert.equal((await dispatchRow(f)).status,'ready');
+   const evidence=(await pool.query("SELECT evidence FROM payment_notice_dispatch_events WHERE job_id=$1 AND kind='released'",[j.id])).rows[0].evidence;assert(evidence.policyId);
+  }
+ });
+});
+test('Slice 3 frozen notice policy is included in both approval path disclosures and stale approval rolls back',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('LOCKED',async f=>{
+  const locked=await require('../services/paymentCertificateRepository').approveCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2},{auth:f.auth,actor:f.auth.displayName});assert.equal(locked.ok,true);
+  const version=Number((await pool.query('SELECT version FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0].version);
+  const run=await repository.approveRun(f.ids.client,{idempotencyKey:randomUUID(),decisions:[body(f,{certificateVersion:version,confirmNoticePreparation:true})]},f.auth);assert.equal(run.results[0].ok,true,run.results[0].message);
+  await preparation.processOne({clientId:f.ids.client,render:fakePdf});await dispatch.processOne({clientId:f.ids.client,render:fakePdf});assert.equal((await dispatchRow(f)).status,'ready');
+ });
+ await dispatchFixture('DISPATCH-STALE',async f=>{
+  const policy=(await dispatch.latestPolicy(pool,f.ids.client)).settings;await dispatch.configure(f.ids.client,{...policy,mode:'batch'},f.auth);
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,false);assert.match(approved.message,/disclosure changed/);assert.equal((await counts(f.ids.certificate)).certificate.status,'submitted');assert.equal(await dispatchRow(f),undefined);
+ });
+});
+test('Slice 3 disabled enrollment is unchanged and failed preparation retains authorised manual recovery',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('DISPATCH-DISABLED',async f=>{
+  process.env.BUILDLITE_NOTICE_DISPATCH_ENABLED='false';const queue=await repository.listQueue(f.ids.client,f.auth);f.noticePreparationDisclosureHash=queue[0].noticePreparationOffer.disclosureHash;
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);assert.equal(await dispatchRow(f),undefined);assert.equal(await dispatch.processOne({clientId:f.ids.client}),false);
+ });
+ await dispatchFixture('DISPATCH-PREPFAIL',async f=>{
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);
+  for(let n=0;n<3;n++){await pool.query('UPDATE payment_notice_preparation_jobs SET available_at=NOW() WHERE client_id=$1',[f.ids.client]);await preparation.processOne({clientId:f.ids.client,render:async()=>{throw Error('Isolated render failure');}});}
+  await dispatch.processOne({clientId:f.ids.client,render:fakePdf});assert.equal((await dispatchRow(f)).status,'exception');const manual=await manualNotice(f);assert.equal(manual.ok,true,manual.message);assert.equal(await dispatch.processOne({clientId:f.ids.client,render:fakePdf}),false);
+ });
+});
+test('Slice 3 real Chromium final issue preserves a separate immutable issue-ready PDF',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('DISPATCH-REALPDF',async f=>{
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);
+  await preparation.processOne({clientId:f.ids.client,render:fakePdf});
+  const executablePath=process.env.PUPPETEER_EXECUTABLE_PATH || (process.platform==='win32'&&require('fs').existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe')?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined);
+  await dispatch.processOne({clientId:f.ids.client,render:(type,payload,options)=>require('../services/commercialDocumentRenderer').renderCommercialDocumentPdf(type,payload,{...options,executablePath})});
+  const j=await dispatchRow(f);assert.equal(j.status,'ready',j.reason);const doc=(await pool.query('SELECT * FROM commercial_documents WHERE id=$1',[j.document_id])).rows[0];assert.equal(doc.binary_data.subarray(0,4).toString(),'%PDF');assert.equal(doc.status,'issued');assert.equal(doc.render_payload.notice.preparationOnly,false);
+  await assert.rejects(pool.query("UPDATE commercial_documents SET binary_data=$2 WHERE id=$1",[doc.id,Buffer.from('replacement')]),/immutable/);
+ });
+});
+test('Slice 3 uncertain provider submission retries one key/envelope, then webhook replay remains one evidence row',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('DISPATCH-UNCERTAIN',async f=>{
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);await preparation.processOne({clientId:f.ids.client,render:fakePdf});await dispatch.processOne({clientId:f.ids.client,render:fakePdf});
+  const isolated=require('../services/noticeEmailTransport').isolatedTransport();let first=true;
+  const transport={async send(...args){const result=await isolated.send(...args);if(first){first=false;throw new Error('Response lost after acceptance');}return result;}};
+  await dispatch.processOne({clientId:f.ids.client,transport});let j=await dispatchRow(f);assert.equal(j.status,'uncertain');await pool.query('UPDATE payment_notice_dispatch_jobs SET available_at=NOW() WHERE id=$1',[j.id]);await dispatch.processOne({clientId:f.ids.client,transport});j=await dispatchRow(f);assert.equal(j.status,'accepted',j.reason);assert.equal(isolated.messages.size,1);
+  const crypto=require('node:crypto'),secret=crypto.randomBytes(32),timestamp=String(Math.floor(Date.now()/1000)),previous=process.env.RESEND_WEBHOOK_SECRET;
+  process.env.RESEND_WEBHOOK_SECRET='whsec_'+secret.toString('base64');
+  try{const raw=Buffer.from(JSON.stringify({type:'email.delivered',created_at:new Date().toISOString(),data:{email_id:j.provider_id}}));const signature=crypto.createHmac('sha256',secret).update(`event-${j.id}.${timestamp}.`).update(raw).digest('base64');
+   const headers={'svix-id':`event-${j.id}`,'svix-timestamp':timestamp,'svix-signature':`v1,${signature}`};await dispatch.webhook(raw,headers);await dispatch.webhook(raw,headers);
+   assert.equal(Number((await pool.query("SELECT count(*) n FROM payment_notice_dispatch_events WHERE job_id=$1 AND kind='email.delivered'",[j.id])).rows[0].n),1);
+   assert.equal((await dispatch.outbox(f.ids.client,f.auth)).items[0].serviceStatus,'Contractual service unverified');
+  }finally{if(previous===undefined)delete process.env.RESEND_WEBHOOK_SECRET;else process.env.RESEND_WEBHOOK_SECRET=previous;}
+ });
+});
 test('Slice 2 combined approval freezes one instruction/job; replay and concurrent claims generate one unissued PDF',async t=>{
  if(!isDbConfigured())return t.skip();await enabledFixture('PREPARE',async fixture=>{
   const input=body(fixture,{confirmNoticePreparation:true});
