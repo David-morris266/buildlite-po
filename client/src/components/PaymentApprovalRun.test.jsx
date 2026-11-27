@@ -17,6 +17,11 @@ const authorised={...base,id:'c4',certificateId:'c4',certificateNumber:4,workflo
 const exceptional={...base,id:'c5',certificateId:'c5',certificateNumber:5,gross:48600,contractorApplication:52000,applicationDifference:-3400,orderedWorks:38400,variations:10200,appliedPriorAuthority:7200,unapprovedAtLock:3000,retention:2430,vat:9234,net:55404,notifiedSum:55404,intendedPayment:55404,cashAmountProposed:55404,lines:[{assessmentId:'a-supported',variationAccountItemId:'va-1',reference:'VA-0001',description:'Drainage',assessment:7200,appliedPriorAuthority:7200,authorityEnvelope:9600,unapprovedAtLock:0,unresolvedAmount:0,supportingSources:[{allocationId:'vo-1',sourceType:'variation_order_line',sourceReference:'S0001/VO-0001',appliedAmount:7200}]},{assessmentId:'a-exception',variationAccountItemId:'va-2',reference:'VA-0002',description:'Additional muck away',assessment:3000,appliedPriorAuthority:0,authorityEnvelope:0,unapprovedAtLock:3000,unresolvedAmount:3000,supportingSources:[]}]};
 const authorisedExceptional={...exceptional,id:'c6',certificateId:'c6',certificateNumber:6,workflowState:'authorised',statusSummary:'Payment Authorised',authorisedCashAmount:55404,releaseStatus:'released',externalStatus:'not_exported',paymentAuthority:{decisionId:'decision-6',runReference:'PAR-COMB-006',authorisedCash:55404,reason:'Payment authorisation',certificateVersion:5,approvedBy:{displayName:'David Morris'},approvedAt:'2026-09-30T14:49:06Z'},lines:exceptional.lines.map(line=>line.assessmentId==='a-exception'?{...line,unresolvedAmount:0,exceptionalAuthorityDecisions:[{decisionId:'decision-6',authorityGranted:3000,reversedAmount:0,activeAuthority:3000,status:'active',sourceType:'payment_authority',sourceReference:'Payment Authority · Certificate 6',reason:'Work verified on site; formal instruction outstanding.',approvedBy:{displayName:'David Morris'},approvedAt:'2026-09-30T14:49:06Z'}]}:line)};
 const setValue=async(node,value)=>{const prototype=node.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;const setter=Object.getOwnPropertyDescriptor(prototype,'value').set;await act(async()=>{setter.call(node,value);node.dispatchEvent(new Event('input',{bubbles:true}));});};
+function monthlyRun(count){return Array.from({length:count},(_,index)=>{
+ const gross=1000+index*20,net=gross*.95;
+ const offer=index%4===3?{outcome:'not_required'}:{outcome:'prepare',notifiedSum:net,basis:`Frozen certificate ${index+1} calculation basis`,disclosureHash:`hash-${index}`,...(index%4===2?{}:{dispatch:{automatic:index%4===0,recipient:{enabled:true,email:`recipient-${index}@example.test`},message:index%4===0?'Authorise company email dispatch':'Authorised Outbox release required'}})};
+ return {...base,id:`month-${index}`,certificateId:`month-${index}`,certificateNumber:index+1,packageId:`package-${index}`,developmentId:`dev-${index%6}`,development:`Development ${index%6+1}`,subcontractor:`Trade Contractor ${index+1} Ltd`,gross,contractorApplication:gross,orderedWorks:gross,retention:gross*.05,vat:0,net,intendedPayment:net,cashAmountProposed:net,noticePreparationOffer:offer,noticeEvaluation:{classification:index%4===3?'not_required':'future_preparation_supported',terms:{familyName:'Frozen governing terms'},deadline:{date:'2099-12-01',state:'upcoming'},messages:[]}};
+ });}
 const button=(host,label,dialog=false)=>[...(dialog?document.querySelector('[role="dialog"]'):host).querySelectorAll('button')].find(node=>node.textContent===label||node.textContent.includes(label));
 
 describe('PaymentApprovalRun single commercial approval',()=>{
@@ -101,7 +106,7 @@ describe('Slice 2 preparation authority disclosure',()=>{
    await act(async()=>button(container,'Approve & Authorise Selected').click());const dialog=container.querySelector('[role="dialog"]');
    expect(dialog.querySelector('.payment-approval-confirm-totals').textContent).toContain('Certificates2');
    expect(dialog.textContent).toContain('£76,800.00');expect(dialog.textContent).toContain('£87,552.00');expect(dialog.textContent).toContain('£2,850.00');
-   expect(dialog.textContent).toContain('1 notice authorised for automatic dispatch (£1,900.00)');
+   expect([...dialog.querySelector('.payment-approval-confirm-totals').children].find(node=>node.querySelector('dt').textContent==='Automatic dispatch').querySelector('dd').textContent).toContain('\u00a31,900.00');
    expect(dialog.textContent).toContain('owner@business.test');expect(dialog.textContent).toContain('Outbox release');expect(dialog.textContent).toContain('Frozen authorised basis');
    expect(api.approveSubmittedCertificate).not.toHaveBeenCalled();await act(async()=>button(container,'Approve & Authorise',true).click());
    expect(api.approveSubmittedCertificate).toHaveBeenCalledTimes(2);expect(api.approveSubmittedCertificate.mock.calls.map(([body])=>body.noticePreparationDisclosureHash)).toEqual(['unchanged-hash','second-hash']);
@@ -130,6 +135,47 @@ describe('Slice 2 preparation authority disclosure',()=>{
   const container=document.createElement('div');document.body.append(container);const app=createRoot(container);
   try{await act(async()=>{app.render(<PaymentApprovalRun/>);await Promise.resolve();});await act(async()=>button(container,'Payment Authorised').click());await act(async()=>button(container,'Review').click());expect(container.textContent).toContain('Renderer unavailable');expect(container.textContent).toContain('Commercial approver');await act(async()=>button(container,'Retry PDF preparation').click());expect(api.retryNoticePreparation).toHaveBeenCalledWith('instruction-1');
   permissions=['payment_approval_run.view'];await act(async()=>app.render(<PaymentApprovalRun/>));expect(button(container,'Retry PDF preparation')).toBeUndefined();
+  }finally{await act(async()=>app.unmount());container.remove();vi.clearAllMocks();}
+ });
+});
+
+
+describe('Monthly batch confirmation',()=>{
+ beforeEach(()=>{globalThis.IS_REACT_ACT_ENVIRONMENT=true;vi.clearAllMocks();});
+ it.each([3,30,60])('groups %i certificates and preserves sequential partial success handling',async count=>{
+  permissions=['payment_approval_run.view','certificate.lock','payment_authority.approve'];
+  const rows=monthlyRun(count);api.getPaymentApprovalQueue.mockResolvedValue(rows);
+  let active=0,maxActive=0,completed=0,finish;const finished=new Promise(resolve=>{finish=resolve;});const order=[];
+  api.approveSubmittedCertificate.mockImplementation(async payload=>{active++;maxActive=Math.max(maxActive,active);order.push(payload.certificateId);await new Promise(resolve=>setTimeout(resolve,20));active--;if(++completed===count)finish();if(payload.certificateId==='month-1')throw Error('One stale certificate rejected');return {ok:true};});
+  const container=document.createElement('div');document.body.append(container);const app=createRoot(container);
+  try{await act(async()=>app.render(<PaymentApprovalRun/>));await act(async()=>container.querySelectorAll('tbody input[type="checkbox"]').forEach(input=>input.click()));await act(async()=>button(container,'Approve & Authorise Selected').click());
+   const dialog=container.querySelector('[role="dialog"]'),totals=dialog.querySelector('.payment-approval-confirm-totals');
+   const value=label=>[...totals.children].find(node=>node.querySelector('dt').textContent===label).querySelector('dd').textContent;
+   const money=n=>n.toLocaleString('en-GB',{style:'currency',currency:'GBP'});
+   expect(value('Certificates')).toBe(String(count));expect(value('Developments')).toBe(String(Math.min(count,6)));
+   expect(value('Total gross assessment')).toBe(money(rows.reduce((sum,row)=>sum+row.gross,0)));expect(value('Net payment authority')).toBe(money(rows.reduce((sum,row)=>sum+row.net,0)));
+   const preparation=rows.filter(row=>row.noticePreparationOffer.outcome==='prepare'),automatic=preparation.filter(row=>row.noticePreparationOffer.dispatch?.automatic),outbox=preparation.filter(row=>row.noticePreparationOffer.dispatch&&!row.noticePreparationOffer.dispatch.automatic);
+   expect(value('Notices to prepare')).toContain(String(preparation.length));expect(value('Notices to prepare')).toContain(money(preparation.reduce((sum,row)=>sum+row.net,0)));
+   expect(value('Automatic dispatch')).toContain(String(automatic.length));expect(value('Automatic dispatch')).toContain(money(automatic.reduce((sum,row)=>sum+row.net,0)));expect(value('Awaiting Outbox release')).toBe(String(outbox.length));
+   const groups=[...dialog.querySelectorAll('.payment-approval-development')];expect(groups).toHaveLength(Math.min(count,6));expect(groups.every(group=>!group.open)).toBe(true);expect(dialog.querySelectorAll('.payment-approval-confirmation')).toHaveLength(0);
+   for(const group of groups){const name=group.querySelector('summary strong').textContent,members=rows.filter(row=>row.development===name);expect(group.querySelector('summary').textContent).toContain(money(members.reduce((sum,row)=>sum+row.gross,0)));expect(group.querySelector('summary').textContent).toContain(money(members.reduce((sum,row)=>sum+row.net,0)));}
+   groups[0].open=true;await act(async()=>button(groups[0],'View disclosures for certificate 1').click());expect(dialog.textContent).toContain('Frozen certificate 1 calculation basis');expect(dialog.textContent).toContain('recipient-0@example.test');
+   const started=performance.now();await act(async()=>{button(container,'Approve & Authorise',true).click();await finished;});const elapsed=performance.now()-started;
+   expect(maxActive).toBe(1);expect(order).toEqual(rows.map(row=>row.id));expect(api.approveSubmittedCertificate).toHaveBeenCalledTimes(count);
+   expect(container.querySelector('.payment-approval-result').textContent).toContain('Approved and authorised: '+(count-1));expect(container.querySelector('.payment-approval-result').textContent).toContain('Failed: 1');
+   for(const [payload] of api.approveSubmittedCertificate.mock.calls){const row=rows.find(row=>row.id===payload.certificateId);if(row.noticePreparationOffer.outcome==='prepare'){expect(payload.confirmNoticePreparation).toBe(true);expect(payload.noticePreparationDisclosureHash).toBe(row.noticePreparationOffer.disclosureHash);}else expect(payload.confirmNoticePreparation).toBeUndefined();expect(payload.idempotencyKey).toBeTruthy();expect(payload.packageId).toBe(row.packageId);}
+   expect(new Set(api.approveSubmittedCertificate.mock.calls.map(([payload])=>payload.idempotencyKey)).size).toBe(count);
+   process.stdout.write(JSON.stringify({batchSize:count,simulatedResponseMs:20,elapsedMs:Math.round(elapsed),maxConcurrentRequests:maxActive,failed:1})+'\n');
+  }finally{await act(async()=>app.unmount());container.remove();vi.clearAllMocks();}
+ },15000);
+ it('surfaces mixed authority, cash, recipient and configuration exceptions separately from routine groups',async()=>{
+  permissions=['payment_approval_run.view','certificate.lock','payment_authority.approve'];
+  const rows=monthlyRun(6);rows[0]={...rows[0],lines:exceptional.lines,unapprovedAtLock:3000};rows[2]={...rows[2],noticePreparationOffer:{outcome:'exception',reasons:['Governing configuration needs review']}};rows[3]={...rows[3],warnings:[{code:'deadline',meaning:'Notice deadline requires commercial attention'}]};rows[4].noticePreparationOffer.dispatch.recipient.enabled=false;
+  api.getPaymentApprovalQueue.mockResolvedValue(rows);const container=document.createElement('div');document.body.append(container);const app=createRoot(container);
+  try{await act(async()=>app.render(<PaymentApprovalRun/>));await act(async()=>button(container,'Review').click());await act(async()=>container.querySelector('input[aria-label="Approve exceptional authority for VA-0002"]').click());await setValue(container.querySelector('textarea[aria-label="VA-0002 exceptional authority reason"]'),'Verified exceptional work');
+   await act(async()=>[...container.querySelectorAll('tbody tr')].find(row=>row.textContent.includes('Certificate 2')).querySelector('button').click());await setValue(container.querySelector('input[aria-label="Certificate 2 cash authority"]'),'900');await act(async()=>container.querySelector('input[aria-label="Acknowledge commercial exception for certificate 2"]').click());await setValue(container.querySelector('textarea[aria-label="Certificate 2 exception reason"]'),'Approved cash difference');
+   await act(async()=>container.querySelectorAll('tbody input[aria-label^="Select certificate"]').forEach(input=>input.click()));await act(async()=>button(container,'Approve & Authorise Selected').click());const dialog=container.querySelector('[role="dialog"]');
+   expect(dialog.querySelectorAll('.payment-approval-batch-exception')).toHaveLength(5);expect(dialog.querySelector('.payment-approval-batch-exception-totals').textContent).toContain('1 decisions');expect(dialog.textContent).toContain('\u00a33,000.00');expect(dialog.textContent).toContain('Cash exception');expect(dialog.textContent).toContain('Governing configuration needs review');expect(dialog.textContent).toContain('No verified notice recipient recorded');expect(dialog.textContent).toContain('Notice deadline requires commercial attention');expect(dialog.querySelectorAll('.payment-approval-development')).toHaveLength(1);expect(api.approveSubmittedCertificate).not.toHaveBeenCalled();
   }finally{await act(async()=>app.unmount());container.remove();vi.clearAllMocks();}
  });
 });

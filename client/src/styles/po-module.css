@@ -12233,6 +12233,20 @@
 .payment-approval-confirmation { border-top: 1px solid #35434c; padding: .75rem 0; }
 .payment-approval-confirmation h4 { margin: 0 0 .3rem; }
 .payment-approval-confirmation p { margin: .35rem 0; }
+.payment-approval-batch h4 { margin: .65rem 0; }
+.payment-approval-batch-exception-totals { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin: .5rem 0; }
+.payment-approval-batch-exception-totals dd { margin: .25rem 0; font-weight: 700; white-space: nowrap; }
+.payment-approval-development, .payment-approval-batch-exception { border-top: 1px solid #35434c; padding: .65rem 0; }
+.payment-approval-development > summary, .payment-approval-batch-exception > summary { cursor: pointer; }
+.payment-approval-development > summary span, .payment-approval-batch-exception > summary span { display: block; margin-top: .25rem; color: #c2ced7; }
+.payment-approval-batch-exception { border-left: 3px solid #d89949; padding-left: .65rem; }
+.payment-approval-batch-table-scroll { overflow-x: auto; }
+.payment-approval-batch-table { width: 100%; table-layout: fixed; min-width: 650px; margin-top: .65rem; }
+.payment-approval-batch-table th:first-child { width: 30%; }
+.payment-approval-batch-table th:nth-child(2), .payment-approval-batch-table th:nth-child(3) { width: 18%; }
+.payment-approval-batch-table td:nth-child(2), .payment-approval-batch-table td:nth-child(3) { white-space: nowrap; }
+.payment-approval-batch-table td { overflow-wrap: anywhere; }
+.payment-approval-batch-table td small { display: block; }
 .payment-approval-confirm-modal .modal-actions { border-top: 1px solid #35434c; padding: .75rem 0 0; }
 @media (max-width: 760px) {
  .payment-approval-detail { grid-template-columns: minmax(0,1fr); }
