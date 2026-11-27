@@ -40,6 +40,143 @@ async function addVaAssessment(fixture, amount=200, reference='VA-COMB-1') {
   return {va,assessment};
 }
 
+async function integrityVo(f,va,amount=8000){
+ const row=(await pool.query(`INSERT INTO variation_orders(client_id,development_id,package_id,order_key,source_po_number,supplier_id,variation_order_number,description,status,approved_at,issued_at,terms_override)
+ SELECT p.client_id,p.development_id,p.id,p.order_key,ppo.po_number,p.supplier_id,$3,'Integrity formalisation','issued',NOW(),NOW(),$4 FROM packages p JOIN package_purchase_orders ppo ON ppo.client_id=p.client_id AND ppo.package_id=p.id WHERE p.client_id=$1 AND p.id=$2 LIMIT 1 RETURNING *`,[f.ids.client,f.ids.package,'VO-'+randomUUID().slice(0,8),JSON.stringify({directInstruction:{schemaVersion:'direct_vo_v1',treatment:'link_variation_account',variationAccountItemId:va,reason:'Formalise this variation'}})])).rows[0];
+ const line=(await pool.query("INSERT INTO variation_order_lines(client_id,variation_order_id,line_number,cost_code,description,net_value) VALUES($1,$2,1,'4330','Integrity variation',$3) RETURNING *",[f.ids.client,row.id,amount])).rows[0];
+ return {row,line};
+}
+async function nextIntegrityCertificate(f,number){
+ const prior=f.ids.certificate;
+ const row=(await pool.query(`INSERT INTO package_payment_certificates(client_id,package_id,development_id,order_key,certificate_number,status,certificate_date,contractual_valuation_date,payload,version)
+ SELECT client_id,package_id,development_id,order_key,$2,'draft',certificate_date,contractual_valuation_date,$3,2 FROM package_payment_certificates WHERE id=$1 RETURNING *`,[prior,number,JSON.stringify({progress:{},commercialLines:[],submissionGoverningTermsSnapshot:completeTerms})])).rows[0];
+ await pool.query(`INSERT INTO package_payment_certificate_deadline_snapshots(client_id,certificate_id,package_id,development_id,stage,attempt_number,certificate_version,readiness,calculation_status,calculation_version,rules_schema_version,anchor_type,anchor_value,contractual_valuation_date,due_date,payment_notice_deadline,final_date_for_payment,pay_less_notice_deadline,governing_terms_snapshot,cycle_inputs,reasons,captured_by)
+ SELECT client_id,$2,package_id,development_id,'submission',1,2,readiness,calculation_status,calculation_version,rules_schema_version,anchor_type,anchor_value,contractual_valuation_date,due_date,payment_notice_deadline,final_date_for_payment,pay_less_notice_deadline,governing_terms_snapshot,cycle_inputs,reasons,captured_by FROM package_payment_certificate_deadline_snapshots WHERE certificate_id=$1 AND stage='submission' LIMIT 1`,[prior,row.id]);
+ f.ids.certificate=row.id;return row;
+}
+async function replacementInput(f,va,amount){const predecessor=(await pool.query("SELECT id,signed_allocated_amount FROM package_variation_account_authority_allocations WHERE client_id=$1 AND variation_account_item_id=$2 AND source_type='payment_authority' AND allocation_kind='authority' ORDER BY created_at,id LIMIT 1",[f.ids.client,va])).rows[0];return {overlapMode:'replaces',predecessorAllocationId:predecessor.id,substitutedAmount:Math.sign(amount)*Math.min(Math.abs(amount),Math.abs(Number(predecessor.signed_allocated_amount)))};}
+const integrityAuth=f=>({...f.auth,clientId:f.ids.client,permissions:Object.values(PERMISSIONS)});
+
+test('Phase 2A.1 progressive approvals grant only 2000 / 3000 / 3000; later VO remaining is zero and PA is substituted',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('INTEGRITY-PROGRESS'),a=await addVaAssessment(f,2000);
+ const va=require('../services/variationAccountRepository'),assess=require('../services/variationAccountCertificateAssessmentRepository');
+ await va.updateForecast(f.ids.client,a.va,{version:1,qsForecast:8000,reason:'Anticipated final liability'},integrityAuth(f));
+ await va.recordContractorPosition(f.ids.client,a.va,{version:2,contractorValue:10000,reason:'Contractor quotation'},integrityAuth(f));
+ let prior=0;const frozen=[];
+ for(const [index,current] of [2000,3000,3000].entries()){
+  let assessmentId=a.assessment;
+  if(index){await nextIntegrityCertificate(f,index+1);const saved=await assess.saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:current,basis:'Cumulative draw'},integrityAuth(f));assert.equal(saved.ok,true,saved.message);assert.equal(saved.assessment.previousCertified,prior);assessmentId=saved.assessment.id;await pool.query("UPDATE package_payment_certificates SET status='submitted',submitted_at=NOW(),submitted_by='QS' WHERE id=$1",[f.ids.certificate]);}
+  const cash=(index?current:1000+current)*1.14;
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:cash,lines:[{assessmentId,newCommercialAuthority:current,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Current expenditure only',basis:'Current expenditure',supportUsages:[]}]}),f.auth);
+  assert.equal(approved.ok,true,approved.message);const line=(await pool.query('SELECT * FROM payment_authority_decision_lines WHERE decision_id=$1',[approved.decisionId])).rows[0];assert.equal(Number(line.signed_new_commercial_authority),current);prior+=current;
+  frozen.push((await pool.query('SELECT id,payload FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0]);
+ }
+ const vo=await integrityVo(f,a.va),authority=require('../services/variationAccountAuthorityRepository');
+ const formal=await authority.allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:8000,reason:'Formalise previously certified variation',...(await replacementInput(f,a.va,8000))},integrityAuth(f));assert.equal(formal.ok,true,formal.message);let projection=formal.projection;const successor=projection.allocations.find(x=>x.variationOrderLineId===vo.line.id);for(const pa of projection.allocations.filter(x=>x.sourceType==='payment_authority'&&x.effectiveAmount)){const r=await authority.appendSubstitution(f.ids.client,a.va,{successorAllocationId:successor.id,predecessorAllocationId:pa.id,substitutedAmount:pa.effectiveAmount,reason:'Formalise this certified draw'},integrityAuth(f));assert.equal(r.ok,true,r.message);projection=r.projection;}assert.equal(projection.effectivePaymentAuthority,0);assert.equal(projection.effectiveVoAuthority,8000);
+ const document=await require('../services/variationOrderRepository').loadVariationOrder(f.ids.client,vo.row.id);assert.equal(document.lines[0].remainingCertifiableValue,0);
+ for(const original of frozen)assert.deepEqual((await pool.query('SELECT payload FROM package_payment_certificates WHERE id=$1',[original.id])).rows[0].payload,original.payload);
+});
+
+test('Phase 2A.1 forecast changes are revalidated at real combined approval, with pending distinct from zero',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('INTEGRITY-STALE'),a=await addVaAssessment(f,200);
+ const va=require('../services/variationAccountRepository');await va.updateForecast(f.ids.client,a.va,{version:1,qsForecast:0,reason:'Revised assessment'},integrityAuth(f));
+ const result=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1368,lines:[{assessmentId:a.assessment,newCommercialAuthority:200,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Work checked',basis:'Current',supportUsages:[]}]}),f.auth);
+ assert.equal(result.ok,false);assert.match(result.message,/QS Forecast/);assert.equal((await counts(f.ids.certificate)).certificate.status,'submitted');assert.equal((await counts(f.ids.certificate)).decisions,0);
+});
+
+test('Phase 2A.1 same-certificate VA and direct VO overlap is rejected server-side',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('INTEGRITY-OVERLAP'),a=await addVaAssessment(f,200),vo=await integrityVo(f,a.va,200);
+ const row=(await pool.query('SELECT * FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0];row.payload.commercialLines=[{id:'direct',sourceType:'variationOrder',variationOrderLineId:vo.line.id,amountThisCertificate:200,lineType:'valueInclusion'}];
+ const assessment=(await require('../services/variationAccountCertificateAssessmentRepository').listAssessments(f.ids.client,f.ids.package,f.ids.certificate))[0];
+ await assert.rejects(require('../services/variationCertificationIntegrity').validateCertificate(pool,f.ids.client,f.ids.package,row,[assessment]),/competing certificate routes/);
+});
+
+test('Phase 2A.1 five thousand VA then eight thousand VO leaves only three thousand certifiable',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('INTEGRITY-VA-VO'),a=await addVaAssessment(f,5000);
+ await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=8000,current_contractor_value=10000 WHERE id=$1',[a.va]);
+ const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6840,lines:[{assessmentId:a.assessment,newCommercialAuthority:5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Current draw only',basis:'Current draw',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
+ const vo=await integrityVo(f,a.va);const formal=await require('../services/variationAccountAuthorityRepository').allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:8000,reason:'Later formalisation',...(await replacementInput(f,a.va,8000))},integrityAuth(f));assert.equal(formal.ok,true,formal.message);assert.equal(formal.projection.effectivePaymentAuthority,0);
+ const document=await require('../services/variationOrderRepository').loadVariationOrder(f.ids.client,vo.row.id);assert.equal(document.lines[0].remainingCertifiableValue,3000);
+ await nextIntegrityCertificate(f,2);const assessment=require('../services/variationAccountCertificateAssessmentRepository');
+ assert.equal((await assessment.saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:3001,basis:'Too much'},integrityAuth(f))).status,409);
+ const saved=await assessment.saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:3000,basis:'Remaining formal authority'},integrityAuth(f));assert.equal(saved.ok,true,saved.message);assert.equal(saved.assessment.previousCertified,5000);
+});
+
+test('Phase 2A.1 direct VO certification is consumed by a subsequent VA assessment',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('INTEGRITY-VO-VA'),a=await addVaAssessment(f,5000);
+ await pool.query("UPDATE package_variation_account_certificate_assessments SET status='withdrawn' WHERE id=$1",[a.assessment]);await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=8000,current_contractor_value=10000 WHERE id=$1',[a.va]);
+ const vo=await integrityVo(f,a.va);await require('../services/variationAccountAuthorityRepository').allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:8000,reason:'Formal instruction'},integrityAuth(f));
+ const document=await require('../services/variationOrderRepository').loadVariationOrder(f.ids.client,vo.row.id);
+ const commercialLines=[{id:randomUUID(),sourceType:'variationOrder',variationOrderId:vo.row.id,variationOrderLineId:vo.line.id,lineType:'valueInclusion',amountThisCertificate:5000,description:vo.line.description,sourceValue:8000,sourcePreviouslyCertified:0,sourceRemainingAtAdd:8000,sourceReference:document.displayReference,sourcePoNumber:document.sourcePoNumber,sourceCostCode:'4330'}];
+ await pool.query("UPDATE package_payment_certificates SET payload=jsonb_set(payload,'{commercialLines}',$2::jsonb) WHERE id=$1",[f.ids.certificate,JSON.stringify(commercialLines)]);
+ const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6840}),f.auth);assert.equal(approved.ok,true,approved.message);
+ await nextIntegrityCertificate(f,2);const assessment=require('../services/variationAccountCertificateAssessmentRepository');
+ const tooMuch=await assessment.saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:5000,basis:'Duplicate consumed value'},integrityAuth(f));assert.equal(tooMuch.status,409);
+ const saved=await assessment.saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:3000,basis:'Correct remaining value'},integrityAuth(f));assert.equal(saved.ok,true,saved.message);assert.equal(saved.assessment.previousCertified,5000);
+ await pool.query("UPDATE package_payment_certificates SET status='submitted',submitted_at=NOW(),submitted_by='QS' WHERE id=$1",[f.ids.certificate]);
+ const result=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:3420,lines:[{assessmentId:saved.assessment.id,newCommercialAuthority:0,basis:'Existing VO authority',supportUsages:[]}]}),f.auth);assert.equal(result.ok,true,result.message);
+ const line=(await pool.query('SELECT signed_new_commercial_authority FROM payment_authority_decision_lines WHERE decision_id=$1',[result.decisionId])).rows[0];assert.equal(Number(line.signed_new_commercial_authority),0);
+});
+
+test('Phase 2A.1 partial formalisation substitutes positive and negative PA without erasing history',async t=>{
+ if(!isDbConfigured())return t.skip();for(const direction of [1,-1]){
+  const f=await seed('INTEGRITY-SIGNED-'+direction),a=await addVaAssessment(f,direction*200);
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:(1000+direction*200)*1.14,lines:[{assessmentId:a.assessment,newCommercialAuthority:direction*200,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Signed current expenditure',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
+  const before=(await pool.query("SELECT id,signed_allocated_amount FROM package_variation_account_authority_allocations WHERE client_id=$1 AND source_type='payment_authority'",[f.ids.client])).rows[0];
+  const vo=await integrityVo(f,a.va,direction*150);const formal=await require('../services/variationAccountAuthorityRepository').allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:direction*150,reason:'Partial formalisation',...(await replacementInput(f,a.va,direction*150))},integrityAuth(f));assert.equal(formal.ok,true,formal.message);assert.equal(formal.projection.effectivePaymentAuthority,direction*50);assert.equal(formal.projection.effectiveRecognisedAuthority,direction*200);
+  assert.equal(Number((await pool.query('SELECT signed_allocated_amount FROM package_variation_account_authority_allocations WHERE id=$1',[before.id])).rows[0].signed_allocated_amount),direction*200);
+  const reversed=await repository.reverseDecision(f.ids.client,approved.decisionId,{reason:'Cannot silently unwind formalised authority',idempotencyKey:randomUUID()},integrityAuth(f));assert.equal(reversed.status,409);assert.match(reversed.message,/formalised/);
+ }
+});
+
+test('Phase 2A.1 linked CE certification sees prior VA consumption at real approval',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('INTEGRITY-CE'),a=await addVaAssessment(f,5000);
+ await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=8000,current_contractor_value=10000 WHERE id=$1',[a.va]);
+ const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6840,lines:[{assessmentId:a.assessment,newCommercialAuthority:5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Current expenditure',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
+ const ce='integrity-ce-'+randomUUID();await pool.query(`INSERT INTO commercial_events(id,client_id,development_id,package_id,order_key,event_number,event_type,category,responsibility,description,value,status) SELECT $3,client_id,development_id,id,order_key,$3,'variation','scope','client','Formal CE',8000,'approved' FROM packages WHERE client_id=$1 AND id=$2`,[f.ids.client,f.ids.package,ce]);
+ const formal=await require('../services/variationAccountAuthorityRepository').allocateAuthority(f.ids.client,a.va,{sourceType:'commercial_event',sourceId:ce,allocatedAmount:8000,reason:'Formalised CE authority',...(await replacementInput(f,a.va,8000))},integrityAuth(f));assert.equal(formal.ok,true,formal.message);assert.equal(formal.projection.effectivePaymentAuthority,0);
+ await nextIntegrityCertificate(f,2);const lines=[{id:randomUUID(),commercialEventId:ce,lineType:'valueInclusion',amountThisCertificate:4000,description:'Formal CE'}];
+ await pool.query("UPDATE package_payment_certificates SET status='submitted',submitted_at=NOW(),submitted_by='QS',payload=jsonb_set(payload,'{commercialLines}',$2::jsonb) WHERE id=$1",[f.ids.certificate,JSON.stringify(lines)]);
+ const rejected=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:4560}),f.auth);assert.equal(rejected.ok,false);assert.match(rejected.message,/remaining event value|Forecast/);
+ lines[0].amountThisCertificate=3000;await pool.query("UPDATE package_payment_certificates SET payload=jsonb_set(payload,'{commercialLines}',$2::jsonb) WHERE id=$1",[f.ids.certificate,JSON.stringify(lines)]);
+ const result=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:3420}),f.auth);assert.equal(result.ok,true,result.message);
+});
+
+test('Phase 2A.1 signed correction needs no false exceptional authority and does not grant a reusable credit',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('INTEGRITY-CORRECTION'),a=await addVaAssessment(f,200);
+ const initial=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1368,lines:[{assessmentId:a.assessment,newCommercialAuthority:200,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Current variation',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(initial.ok,true,initial.message);
+ await nextIntegrityCertificate(f,2);const assessments=require('../services/variationAccountCertificateAssessmentRepository');
+ const credit=await assessments.saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:-100,basis:'Correct overassessment on Certificate 1'},integrityAuth(f));assert.equal(credit.ok,true,credit.message);
+ await pool.query("UPDATE package_payment_certificates SET status='submitted',submitted_at=NOW(),submitted_by='QS' WHERE id=$1",[f.ids.certificate]);
+ const result=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:-114,lines:[{assessmentId:credit.assessment.id,newCommercialAuthority:0,basis:'Credit against prior certification',supportUsages:[]}]}),f.auth);assert.equal(result.ok,true,result.message);
+ const line=(await pool.query('SELECT signed_new_commercial_authority,source_snapshot FROM payment_authority_decision_lines WHERE decision_id=$1',[result.decisionId])).rows[0];assert.equal(Number(line.signed_new_commercial_authority),0);assert.equal(line.source_snapshot.authorityClassification.correctionOfPriorCertification,-100);
+ await nextIntegrityCertificate(f,3);const positive=await assessments.saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:100,basis:'New current expenditure'},integrityAuth(f));assert.equal(positive.ok,true,positive.message);
+ const map=await require('../services/variationAccountCertificateAuthority').loadVariationAssessmentAuthority(f.ids.client,f.ids.package,f.ids.certificate,[positive.assessment]);assert.equal(map.get(positive.assessment.id).unapprovedAmount,100);
+});
+
+test('Phase 2A.1 approval waits for the package authority fence and rejects the committed forecast cut',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('INTEGRITY-CONCURRENT'),a=await addVaAssessment(f,200),writer=await pool.connect();let pending;
+ try{await writer.query('BEGIN');await require('../services/variationCertificationIntegrity').lockPackage(writer,f.ids.client,f.ids.package);let settled=false;
+  pending=repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1368,lines:[{assessmentId:a.assessment,newCommercialAuthority:200,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Verified',basis:'Current',supportUsages:[]}]}),f.auth).finally(()=>{settled=true;});
+  await new Promise(resolve=>setTimeout(resolve,40));assert.equal(settled,false);
+  await writer.query('UPDATE package_variation_account_items SET current_qs_forecast=100 WHERE client_id=$1 AND id=$2',[f.ids.client,a.va]);await writer.query('COMMIT');
+  const result=await pending;assert.equal(result.ok,false);assert.match(result.message,/Forecast/);assert.equal((await counts(f.ids.certificate)).certificate.status,'submitted');
+ }finally{await writer.query('ROLLBACK');writer.release();if(pending)await pending;}
+});
+
+test('Phase 2A.1 concurrent formal authority reversal cannot retain stale approval backing',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('INTEGRITY-AUTH-RACE'),a=await addVaAssessment(f,200),vo=await integrityVo(f,a.va,200),authority=require('../services/variationAccountAuthorityRepository');
+ const allocated=await authority.allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:200,reason:'Existing formal authority'},integrityAuth(f));assert.equal(allocated.ok,true,allocated.message);
+ const allocation=allocated.projection.allocations.find(row=>row.sourceType==='variation_order_line'),fence=await pool.connect();let reversal,approval;
+ try{await fence.query('BEGIN');await require('../services/variationCertificationIntegrity').lockPackage(fence,f.ids.client,f.ids.package);let reversed=false,approved=false;
+  reversal=authority.reverseAllocation(f.ids.client,a.va,allocation.id,{reason:'Authority withdrawn before approval'},integrityAuth(f)).finally(()=>{reversed=true;});
+  await new Promise(resolve=>setTimeout(resolve,20));
+  approval=repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1368,lines:[{assessmentId:a.assessment,newCommercialAuthority:0,basis:'Formal authority',supportUsages:[]}]}),f.auth).finally(()=>{approved=true;});
+  await new Promise(resolve=>setTimeout(resolve,40));assert.equal(reversed,false);assert.equal(approved,false);await fence.query('COMMIT');
+  assert.equal((await reversal).ok,true);const result=await approval;assert.equal(result.ok,false);assert.equal((await counts(f.ids.certificate)).certificate.status,'submitted');assert.equal((await counts(f.ids.certificate)).decisions,0);
+ }finally{await fence.query('ROLLBACK');fence.release();await Promise.allSettled([reversal,approval].filter(Boolean));}
+});
+
 function body(fixture, overrides={}) { return { packageId:fixture.ids.package,certificateId:fixture.ids.certificate,certificateVersion:2,cashAmount:1140,reason:'Payment authorisation',idempotencyKey:`combined-${randomUUID()}`,lines:[],warningAcknowledgements:[],...(fixture.noticePreparationDisclosureHash?{noticePreparationDisclosureHash:fixture.noticePreparationDisclosureHash}:{}),...overrides }; }
 
 async function counts(certificateId) {
@@ -77,7 +214,9 @@ test.after(async()=>{
     for(const table of ['payment_authority_audit','payment_authority_support_usages','package_variation_account_authority_allocations','payment_authority_decision_lines','payment_authority_decisions']) await pool.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
     await pool.query(`DELETE FROM payment_authority_audit WHERE client_id=$1`,[fixture.client]);
     await pool.query(`DELETE FROM payment_authority_support_usages WHERE client_id=$1`,[fixture.client]);
+    for(const table of ['package_variation_account_authority_audit','package_variation_account_authority_substitutions']){await pool.query('ALTER TABLE '+table+' DISABLE TRIGGER USER');await pool.query('DELETE FROM '+table+' WHERE client_id=$1',[fixture.client]);await pool.query('ALTER TABLE '+table+' ENABLE TRIGGER USER');}
     await pool.query(`DELETE FROM package_variation_account_authority_allocations WHERE client_id=$1`,[fixture.client]);
+    for(const table of ['variation_order_audit','variation_order_line_commercial_event_allocations','variation_order_commercial_events','variation_order_lines','variation_orders']){await pool.query('ALTER TABLE '+table+' DISABLE TRIGGER USER');await pool.query('DELETE FROM '+table+' WHERE client_id=$1',[fixture.client]);await pool.query('ALTER TABLE '+table+' ENABLE TRIGGER USER');}
     await pool.query(`DELETE FROM payment_authority_decision_lines WHERE client_id=$1`,[fixture.client]);
     await pool.query(`DELETE FROM payment_authority_decisions WHERE client_id=$1`,[fixture.client]);
     await pool.query(`DELETE FROM payment_authority_runs WHERE client_id=$1`,[fixture.client]);
@@ -94,13 +233,20 @@ test.after(async()=>{
     await pool.query(`ALTER TABLE package_payment_certificate_deadline_snapshots DISABLE TRIGGER USER`);
     await pool.query(`DELETE FROM package_payment_certificate_deadline_snapshots WHERE client_id=$1`,[fixture.client]);
     await pool.query(`ALTER TABLE package_payment_certificate_deadline_snapshots ENABLE TRIGGER USER`);
-    await pool.query(`DELETE FROM package_payment_certificate_audit WHERE certificate_id=$1`,[fixture.certificate]);
+    await pool.query(`DELETE FROM package_payment_certificate_audit WHERE client_id=$1`,[fixture.client]);
+    for(const table of ['package_variation_account_forecast_history','package_variation_account_contractor_positions','package_variation_account_lifecycle_audit','package_variation_account_change_identity_audit']){await pool.query('ALTER TABLE '+table+' DISABLE TRIGGER USER');await pool.query('DELETE FROM '+table+' WHERE client_id=$1',[fixture.client]);await pool.query('ALTER TABLE '+table+' ENABLE TRIGGER USER');}
     for(const table of ['package_variation_account_certificate_assessment_audit','package_variation_account_certificate_assessments','package_variation_account_items']) await pool.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
     for(const table of ['package_variation_account_certificate_assessment_audit','package_variation_account_certificate_assessments','package_variation_account_items']) await pool.query(`DELETE FROM ${table} WHERE client_id=$1`,[fixture.client]);
     for(const table of ['package_variation_account_certificate_assessment_audit','package_variation_account_certificate_assessments','package_variation_account_items']) await pool.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
+    await pool.query('DELETE FROM subcontract_payment_application_audit WHERE client_id=$1',[fixture.client]);
+    await pool.query('ALTER TABLE subcontract_payment_applications DISABLE TRIGGER USER');
+    await pool.query('DELETE FROM subcontract_payment_applications WHERE client_id=$1',[fixture.client]);
+    await pool.query('ALTER TABLE subcontract_payment_applications ENABLE TRIGGER USER');
     await pool.query(`DELETE FROM package_payment_certificates WHERE client_id=$1`,[fixture.client]);
     await pool.query(`DELETE FROM package_order_matrices WHERE client_id=$1`,[fixture.client]);
     await pool.query(`DELETE FROM package_purchase_orders WHERE client_id=$1`,[fixture.client]);
+    await pool.query('DELETE FROM commercial_event_audit WHERE client_id=$1',[fixture.client]);
+    await pool.query('DELETE FROM commercial_events WHERE client_id=$1',[fixture.client]);
     await pool.query(`DELETE FROM packages WHERE client_id=$1`,[fixture.client]);
     await pool.query(`DELETE FROM purchase_orders WHERE client_id=$1`,[fixture.client]);
     await pool.query(`DELETE FROM client_user_memberships WHERE id=$1`,[fixture.membership]);
@@ -769,4 +915,193 @@ test('review correction: unsupported legacy Locked request remains rejected thro
  const version=Number((await pool.query('SELECT version FROM package_payment_certificates WHERE id=$1',[fixture.ids.certificate])).rows[0].version);
  const run=await repository.approveRun(fixture.ids.client,{idempotencyKey:randomUUID(),decisions:[body(fixture,{certificateVersion:version,confirmNoticePreparation:true})]},fixture.auth);assert.equal(run.results[0].ok,false);assert.match(run.results[0].message,/authority is unavailable|Issued Payment Notice/);assert.equal((await counts(fixture.ids.certificate)).decisions,0);
  }finally{if(previous===undefined)delete process.env.BUILDLITE_NOTICE_PREPARATION_ENABLED;else process.env.BUILDLITE_NOTICE_PREPARATION_ENABLED=previous;}
+});
+
+// Independent review challenge cases, retained with tenant-isolated service fixtures.
+test('transitive PA formalisation prevents allocation reversal and VO reversal issue before authority is lost',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('TRANSITIVE-REVERSAL'),a=await addVaAssessment(f,200),auth=integrityAuth(f);
+ const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1368,lines:[{assessmentId:a.assessment,newCommercialAuthority:200,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Verified expenditure',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
+ const event=await ce(f,200),formal=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'commercial_event',sourceId:event,allocatedAmount:200,reason:'Formalise PA',...(await replacementInput(f,a.va,200))},auth);assert.equal(formal.ok,true,formal.message);
+ const predecessor=formal.projection.allocations.find(x=>x.commercialEventId===event),vo=await integrityVo(f,a.va,200);
+ await pool.query(`INSERT INTO variation_order_line_commercial_event_allocations(client_id,variation_order_id,variation_order_line_id,commercial_event_id,allocated_value) VALUES($1,$2,$3,$4,200)`,[f.ids.client,vo.row.id,vo.line.id,event]);
+ const successor=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:200,overlapMode:'replaces',predecessorAllocationId:predecessor.id,substitutedAmount:200,reason:'Explicit VO formalisation of CE'},auth);assert.equal(successor.ok,true,successor.message);
+ const allocation=successor.projection.allocations.find(x=>x.variationOrderLineId===vo.line.id),reverse=await authRepo().reverseAllocation(f.ids.client,a.va,allocation.id,{reason:'Attempt reversal'},auth);assert.equal(reverse.status,409);assert.match(reverse.message,/unwind/);
+ const reversal=(await pool.query(`INSERT INTO variation_orders(client_id,development_id,package_id,order_key,source_po_number,supplier_id,variation_order_number,description,status,reverses_id,terms_override) SELECT client_id,development_id,package_id,order_key,source_po_number,supplier_id,$3,'Reverse formal authority','submitted',id,terms_override FROM variation_orders WHERE client_id=$1 AND id=$2 RETURNING *`,[f.ids.client,vo.row.id,'VO-REV-'+randomUUID().slice(0,8)])).rows[0];
+ const issued=await require('../services/variationOrderRepository').approveAndIssueVariationOrder(f.ids.client,reversal.id,{version:reversal.version,comment:'Reversal request'},{actor:auth.displayName,auth});assert.equal(issued.status,409);assert.match(issued.message,/unwind/);
+ assert.equal((await pool.query('SELECT status FROM variation_orders WHERE id=$1',[reversal.id])).rows[0].status,'submitted');
+ assert.equal((await authRepo().getProjection(f.ids.client,a.va,auth)).effectiveRecognisedAuthority,200);
+});
+
+test('Additional CE preserves PA; explicit replacement substitutes it and reversal is safely blocked',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('ADDITIONAL-V-REPLACES'),a=await addVaAssessment(f,200);
+ const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1368,lines:[{assessmentId:a.assessment,newCommercialAuthority:200,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Verified expenditure',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
+ const id=await ce(f,100),added=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'commercial_event',sourceId:id,allocatedAmount:100,overlapMode:'additional',reason:'Genuinely additional authority'},integrityAuth(f));assert.equal(added.ok,true,added.message);
+ assert.equal(added.projection.effectivePaymentAuthority,200);assert.equal(added.projection.effectiveRecognisedAuthority,300);assert.equal(added.projection.substitutions.length,0);
+ const pa=added.projection.allocations.find(x=>x.sourceType==='payment_authority'),formal=added.projection.allocations.find(x=>x.commercialEventId===id);
+ const replaced=await authRepo().appendSubstitution(f.ids.client,a.va,{successorAllocationId:formal.id,predecessorAllocationId:pa.id,substitutedAmount:100,reason:'Explicitly formalise previously certified liability'},integrityAuth(f));assert.equal(replaced.ok,true,replaced.message);assert.equal(replaced.projection.effectivePaymentAuthority,100);assert.equal(replaced.projection.effectiveRecognisedAuthority,200);
+ const reversed=await authRepo().reverseAllocation(f.ids.client,a.va,formal.id,{reason:'Cannot silently remove formalised PA'},integrityAuth(f));assert.equal(reversed.status,409);assert.match(reversed.message,/unwind/);
+ const unchanged=await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f));assert.equal(unchanged.effectiveRecognisedAuthority,200);assert.equal(unchanged.substitutions.length,1);
+});
+
+test('signed partial support uses only new source capacity beyond frozen support, with no duplicated PA',async t=>{
+ if(!isDbConfigured())return t.skip();for(const sign of [1,-1]){
+  const f=await seed('SIGNED-LATE-SUPPORT-'+sign),a=await addVaAssessment(f,sign*200),first=await ce(f,sign*100),lateId='late-'+randomUUID(),supportId=randomUUID();
+  const allocated=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'commercial_event',sourceId:first,allocatedAmount:sign*100,reason:'Initial partial authority'},integrityAuth(f));assert.equal(allocated.ok,true,allocated.message);
+  const input=body(f,{cashAmount:(1000+sign*200)*1.14,lines:[{assessmentId:a.assessment,newCommercialAuthority:sign*50,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Only the remaining unsupported expenditure',basis:'Partial signed support',supportUsages:[{allocationId:supportId,amount:sign*50}]}]});
+  const result=await repository.approveSubmittedCertificate(f.ids.client,input,f.auth,{afterLock:async({db})=>{
+   // Fixture: authority becomes available after the immutable classification was
+   // frozen but before the decision. Production writers use the same fence.
+   await db.query(`INSERT INTO commercial_events(id,client_id,development_id,package_id,order_key,event_number,event_type,category,responsibility,description,value,status) SELECT $3,client_id,development_id,id,order_key,$3,'variation','scope','client','Late partial authority',$4,'approved' FROM packages WHERE client_id=$1 AND id=$2`,[f.ids.client,f.ids.package,lateId,sign*50]);
+   await db.query(`INSERT INTO package_variation_account_authority_allocations(id,client_id,development_id,package_id,variation_account_item_id,source_type,commercial_event_id,signed_allocated_amount,reason,source_status_snapshot,source_value_snapshot,source_reference_snapshot,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name) VALUES($1,$2,$3,$4,$5,'commercial_event',$6,$7,'Late authority','approved',$7,'Late CE',$8,$9,$10,'Approver')`,[supportId,f.ids.client,f.ids.development,f.ids.package,a.va,lateId,sign*50,f.ids.user,f.ids.membership,f.auth.providerUserId]);
+  }});assert.equal(result.ok,true,result.message);
+  const decision=(await pool.query('SELECT * FROM payment_authority_decision_lines WHERE decision_id=$1',[result.decisionId])).rows[0];assert.equal(Number(decision.signed_existing_support),sign*50);assert.equal(Number(decision.signed_new_commercial_authority),sign*50);
+  const frozen=(await pool.query('SELECT source_authority_snapshot FROM package_variation_account_certificate_assessments WHERE id=$1',[a.assessment])).rows[0].source_authority_snapshot;assert.equal(frozen.priorAuthority,sign*100);assert.equal(frozen.unapprovedAmount,sign*100);
+  await nextIntegrityCertificate(f,2);await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=$2,current_contractor_value=$2 WHERE id=$1',[a.va,sign*400]);
+  await pool.query("UPDATE package_payment_certificates SET status='submitted',submitted_at=NOW(),submitted_by='QS',payload=jsonb_set(payload,'{commercialLines}',$2::jsonb) WHERE id=$1",[f.ids.certificate,JSON.stringify([{id:randomUUID(),commercialEventId:lateId,lineType:'valueInclusion',amountThisCertificate:sign*50,description:'Late partial authority'}])]);
+  const reuse=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:sign*50*1.14}),f.auth);assert.equal(reuse.ok,false,'Late support must also consume the source against later direct certification');assert.match(reuse.message,/remaining|authority/i);
+ }
+});
+
+test('real variation-only repository path records application once, submits and locks governed 6200 assessment',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('VARIATION-ONLY-REAL'),a=await addVaAssessment(f,6200),auth=integrityAuth(f);
+ await pool.query('DELETE FROM package_order_matrices WHERE client_id=$1 AND package_id=$2',[f.ids.client,f.ids.package]);
+ await pool.query("UPDATE package_payment_certificates SET status='draft',payload=jsonb_set(payload,'{progress}','{}') WHERE id=$1",[f.ids.certificate]);
+ await pool.query("UPDATE purchase_orders SET payload=jsonb_set(payload,'{vatRateDefault}','0') WHERE client_id=$1",[f.ids.client]);
+ const application=await require('../services/paymentApplicationRepository').createApplication(f.ids.client,f.ids.package,{certificateId:f.ids.certificate,applicationReference:'Overall application',receivedAt:'2026-09-29',applicationBasis:'current_period_gross',currentPeriodGrossClaimed:8500},{actor:auth.displayName,auth});assert.equal(application.ok,true,application.message);
+ const certs=require('../services/paymentCertificateRepository');
+ const confirmed=await certs.patchCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2,zeroOrderedWorksConfirmed:true},{actor:auth.displayName,auth});assert.equal(confirmed.ok,true,confirmed.message);
+ const submitted=await certs.submitCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:3},{actor:auth.displayName,auth});assert.equal(submitted.ok,true,submitted.message);
+ const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{certificateVersion:4,cashAmount:5890,lines:[{assessmentId:a.assessment,newCommercialAuthority:6200,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Verified completed variation',basis:'Current certificate',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
+ const c=(await pool.query('SELECT * FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0];
+ assert.equal(c.status,'locked');assert.equal(Number(c.gross_value),6200);assert.equal(Number(c.matrix_gross),0);assert.equal(Number(c.retention),310);assert.equal(Number(c.net_value),5890);
+ assert.equal(c.payload.lockedApplicationSnapshot.comparison.applicationCurrentGross,8500);assert.equal(c.payload.lockedApplicationSnapshot.comparison.difference,-2300);
+});
+
+test('CE-to-VA creation takes package fence before the CE row',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('LOCK-ORDER-CE'),id=await ce(f,1000,'submitted');await pool.query("UPDATE commercial_events SET cost_code='4330' WHERE id=$1",[id]);
+ const blocker=await pool.connect();let pending;
+ try{await blocker.query('BEGIN');await integ().lockPackage(blocker,f.ids.client,f.ids.package);
+   pending=vaRepo().createFromSubmittedCommercialEvent(f.ids.client,id,{qsForecast:1000,reason:'Assess submitted change'},integrityAuth(f));
+   await new Promise(resolve=>setTimeout(resolve,60));
+   await blocker.query('SELECT id FROM commercial_events WHERE client_id=$1 AND id=$2 FOR UPDATE NOWAIT',[f.ids.client,id]);
+   await blocker.query('COMMIT');const result=await pending;assert.equal(result.ok,true,result.message);
+ }finally{await blocker.query('ROLLBACK');blocker.release();if(pending)await pending.catch(()=>{});}
+});
+
+const R='../services/';
+const vaRepo=()=>require(R+'variationAccountRepository'),authRepo=()=>require(R+'variationAccountAuthorityRepository'),assessRepo=()=>require(R+'variationAccountCertificateAssessmentRepository'),integ=()=>require(R+'variationCertificationIntegrity');
+const log=(...a)=>console.log('[CHALLENGE]',...a);
+async function submit(f){await pool.query("UPDATE package_payment_certificates SET status='submitted',submitted_at=NOW(),submitted_by='QS' WHERE id=$1",[f.ids.certificate]);}
+async function ce(f,value,status='approved'){const id='chal-ce-'+randomUUID();await pool.query(`INSERT INTO commercial_events(id,client_id,development_id,package_id,order_key,event_number,event_type,category,responsibility,description,value,status) SELECT $3,client_id,development_id,id,order_key,$3,'variation','scope','client','Challenge CE',$4,$5 FROM packages WHERE client_id=$1 AND id=$2`,[f.ids.client,f.ids.package,id,value,status]);return id;}
+
+test('CHALLENGE C1: formal VO support cannot be drawn again after classification already consumed it',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C1'),a=await addVaAssessment(f,8000);
+ await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=12000,current_contractor_value=15000 WHERE id=$1',[a.va]);
+ const vo=await integrityVo(f,a.va,8000);const alloc=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:8000,reason:'Formal VO'},integrityAuth(f));assert.equal(alloc.ok,true,alloc.message);
+ const voAlloc=alloc.projection.allocations.find(x=>x.sourceType==='variation_order_line');
+ const c1=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:9000*1.14,lines:[{assessmentId:a.assessment,newCommercialAuthority:0,basis:'Issued VO',supportUsages:[]}]}),f.auth);assert.equal(c1.ok,true,c1.message);
+ await nextIntegrityCertificate(f,2);const s=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:4000,basis:'Further work beyond VO'},integrityAuth(f));assert.equal(s.ok,true,s.message);assert.equal(s.assessment.previousCertified,8000);await submit(f);
+ const c2=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:4000*1.14,lines:[{assessmentId:s.assessment.id,newCommercialAuthority:0,exceptionalAuthorityDecision:'approve',basis:'Claim VO support again',supportUsages:[{allocationId:voAlloc.id,amount:4000}]}]}),f.auth);
+ log('C1 second-cert approval using £4,000 of an already-consumed £8,000 VO:',c2.ok?'ACCEPTED':'rejected',c2.message||'');
+ if(c2.ok){const u=(await pool.query('SELECT COALESCE(SUM(signed_applied_amount),0) n FROM payment_authority_support_usages WHERE client_id=$1',[f.ids.client])).rows[0];const l=(await pool.query('SELECT signed_new_commercial_authority n FROM payment_authority_decision_lines WHERE decision_id=$1',[c2.decisionId])).rows[0];log('C1 support usage recorded £',u.n,'; new PA £',l.n,'; cumulative certified £12,000 against £8,000 formal + £0 PA');}
+ assert.equal(c2.ok,false,'Formal VO authority was reused beyond its £8,000 value');
+});
+
+test('CHALLENGE C2: legitimate split CE allocation across two VA items does not block assessment readiness',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C2'),a=await addVaAssessment(f,200,'VA-A'),b=await addVaAssessment(f,300,'VA-B');
+ const id=await ce(f,1000);
+ const r1=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'commercial_event',sourceId:id,allocatedAmount:600,reason:'Part of CE'},integrityAuth(f));
+ const r2=await authRepo().allocateAuthority(f.ids.client,b.va,{sourceType:'commercial_event',sourceId:id,allocatedAmount:400,reason:'Rest of CE'},integrityAuth(f));
+ log('C2 split allocation accepted by allocateAuthority:',r1.ok,r2.ok);assert.equal(r1.ok&&r2.ok,true);
+ let readiness;try{readiness=await assessRepo().listReadiness(f.ids.client,f.ids.package,f.ids.certificate,integrityAuth(f));}catch(e){readiness={ok:false,message:e.message};}
+ log('C2 listReadiness for the certificate:',readiness.ok?'ok':'FAILED',readiness.message||'');
+ const approval=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1500*1.14,lines:[{assessmentId:a.assessment,newCommercialAuthority:0,basis:'CE',supportUsages:[]},{assessmentId:b.assessment,newCommercialAuthority:0,basis:'CE',supportUsages:[]}]}),f.auth).catch(e=>({ok:false,message:e.message}));
+ log('C2 approval of both assessments:',approval.ok?'ok':'FAILED',approval.message||'');
+ assert.equal(readiness.ok,true,'Readiness list blocked by split CE');assert.equal(approval.ok,true,'Approval blocked by split CE');
+});
+
+test('CHALLENGE C2b: a CE mis-allocated, reversed, then correctly allocated is not permanently ambiguous',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C2B'),a=await addVaAssessment(f,200,'VA-WRONG'),b=await addVaAssessment(f,300,'VA-RIGHT');
+ await pool.query("UPDATE package_variation_account_certificate_assessments SET status='withdrawn' WHERE id=$1",[a.assessment]);
+ const id=await ce(f,1000);const wrong=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'commercial_event',sourceId:id,allocatedAmount:1000,reason:'Mistake'},integrityAuth(f));assert.equal(wrong.ok,true,wrong.message);
+ const wa=wrong.projection.allocations.find(x=>x.sourceType==='commercial_event');const rev=await authRepo().reverseAllocation(f.ids.client,a.va,wa.id,{reason:'Wrong VA'},integrityAuth(f));assert.equal(rev.ok,true,rev.message);
+ const right=await authRepo().allocateAuthority(f.ids.client,b.va,{sourceType:'commercial_event',sourceId:id,allocatedAmount:1000,reason:'Correct VA'},integrityAuth(f));assert.equal(right.ok,true,right.message);
+ const approval=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1300*1.14,lines:[{assessmentId:b.assessment,newCommercialAuthority:0,basis:'CE',supportUsages:[]}]}),f.auth).catch(e=>({ok:false,message:e.message}));
+ log('C2b approval after corrected allocation:',approval.ok?'ok':'FAILED',approval.message||'');assert.equal(approval.ok,true);
+});
+
+test('CHALLENGE C3: reversing formal authority that absorbed Payment Authority restores the PA recognition',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C3'),a=await addVaAssessment(f,5000);
+ await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=8000,current_contractor_value=10000 WHERE id=$1',[a.va]);
+ const c1=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6000*1.14,lines:[{assessmentId:a.assessment,newCommercialAuthority:5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Current expenditure',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(c1.ok,true,c1.message);
+ const vo=await integrityVo(f,a.va,8000);const al=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:8000,reason:'Formal',...(await replacementInput(f,a.va,8000))},integrityAuth(f));assert.equal(al.ok,true,al.message);
+ log('C3 after VO: PA',al.projection.effectivePaymentAuthority,'VO',al.projection.effectiveVoAuthority,'recognised',al.projection.effectiveRecognisedAuthority);
+ const voAlloc=al.projection.allocations.find(x=>x.sourceType==='variation_order_line');const rev=await authRepo().reverseAllocation(f.ids.client,a.va,voAlloc.id,{reason:'Allocated to wrong VA'},integrityAuth(f));
+ log('C3 reverse VO allocation:',rev.ok?'accepted':'rejected',rev.message||'');
+ const p=await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f));log('C3 after reversal: PA',p.effectivePaymentAuthority,'VO',p.effectiveVoAuthority,'recognised',p.effectiveRecognisedAuthority,'(certified £5,000 under governed PA)');
+ const pr=await repository.reverseDecision(f.ids.client,c1.decisionId,{reason:'Try unwind',idempotencyKey:randomUUID()},integrityAuth(f));log('C3 PA decision reversal:',pr.status,pr.message||'');
+ assert.ok(!rev.ok||p.effectiveRecognisedAuthority===5000,'Governed PA recognition lost after successor reversal');
+});
+
+test('CHALLENGE C4: multi-line VO superseded after partial certification remains viewable',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C4');
+ const mk=async(number,supersedes)=>{const row=(await pool.query(`INSERT INTO variation_orders(client_id,development_id,package_id,order_key,source_po_number,supplier_id,variation_order_number,description,status,approved_at,issued_at,supersedes_id) SELECT p.client_id,p.development_id,p.id,p.order_key,ppo.po_number,p.supplier_id,$3,'Two-line VO','issued',NOW(),NOW(),$4 FROM packages p JOIN package_purchase_orders ppo ON ppo.client_id=p.client_id AND ppo.package_id=p.id WHERE p.client_id=$1 AND p.id=$2 LIMIT 1 RETURNING *`,[f.ids.client,f.ids.package,number,supersedes])).rows[0];const lines=[];for(const [n,v] of [[1,3000],[2,2000]])lines.push((await pool.query("INSERT INTO variation_order_lines(client_id,variation_order_id,line_number,cost_code,description,net_value) VALUES($1,$2,$3,'4330','Line',$4) RETURNING *",[f.ids.client,row.id,n,v])).rows[0]);return {row,lines};};
+ const old=await mk('VO-OLD-'+randomUUID().slice(0,6),null);
+ const odoc=await require(R+'variationOrderRepository').loadVariationOrder(f.ids.client,old.row.id);
+ await pool.query("UPDATE package_payment_certificates SET payload=jsonb_set(payload,'{commercialLines}',$2::jsonb) WHERE id=$1",[f.ids.certificate,JSON.stringify([{id:randomUUID(),sourceType:'variationOrder',variationOrderId:old.row.id,variationOrderLineId:old.lines[0].id,lineType:'valueInclusion',amountThisCertificate:1000,description:'Line',sourceValue:3000,sourcePreviouslyCertified:0,sourceRemainingAtAdd:3000,sourceReference:odoc.displayReference,sourcePoNumber:odoc.sourcePoNumber,sourceCostCode:'4330'}])]);
+ const ap=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:2000*1.14}),f.auth);log('C4 cert1 approval (VO line 1 £1,000):',ap.ok,ap.message||'');assert.equal(ap.ok,true,ap.message);
+ const revised=await mk('VO-REV-'+randomUUID().slice(0,6),old.row.id);
+ let doc;try{doc=await require(R+'variationOrderRepository').loadVariationOrder(f.ids.client,revised.row.id);}catch(e){doc={error:e.message};}
+ log('C4 loadVariationOrder(revised two-line VO):',doc.error?'FAILED '+doc.error:'ok');
+ let list;try{list=await require(R+'variationOrderRepository').listCertificateReadyVariationOrderLines(f.ids.client,f.ids.package);}catch(e){list={error:e.message};}
+ log('C4 certificate-ready VO list for package:',list.error?'FAILED '+list.error:'ok');
+ assert.ok(!doc.error,'Revised VO cannot even be viewed');assert.ok(!list.error,'A single ambiguous source must not block the package list');
+ assert.match(doc.lines[0].certificationConflict,/explicit line attribution/);
+ assert.equal(doc.lines[0].remainingCertifiableValue,0);
+ const unrelated=await mk('VO-OTHER-'+randomUUID().slice(0,6),null);
+ let historyReads=0;const reader={query:(sql,params)=>{if(/FROM package_payment_certificates.*status='locked'/.test(sql))historyReads++;return pool.query(sql,params);}};
+ const readable=await require(R+'variationOrderRepository').listCertificateReadyVariationOrderLines(f.ids.client,f.ids.package,reader);assert.equal(historyReads,1,'One frozen-history load is shared across the package VO list');
+ assert.ok(readable.find(l=>l.variationOrderLineId===unrelated.lines[0].id).eligible);
+ const positions=await integ().loadPositions(pool,f.ids.client,f.ids.package);assert.throws(()=>positions.assertPosition('vo',revised.lines[0].id),/explicit line attribution/);
+});
+
+test('CHALLENGE C5: two additive CEs on one VA can each be certified to their own value',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C5'),a=await addVaAssessment(f,1);
+ await pool.query("UPDATE package_variation_account_certificate_assessments SET status='withdrawn' WHERE id=$1",[a.assessment]);await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=8000,current_contractor_value=8000 WHERE id=$1',[a.va]);
+ const ce1=await ce(f,3000),ce2=await ce(f,5000);
+ for(const [id,v] of [[ce1,3000],[ce2,5000]]){const r=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'commercial_event',sourceId:id,allocatedAmount:v,reason:'Additional'},integrityAuth(f));assert.equal(r.ok,true,r.message);}
+ await pool.query("UPDATE package_payment_certificates SET payload=jsonb_set(payload,'{commercialLines}',$2::jsonb) WHERE id=$1",[f.ids.certificate,JSON.stringify([{id:randomUUID(),commercialEventId:ce1,lineType:'valueInclusion',amountThisCertificate:3000,description:'CE1'}])]);
+ const ap=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:4000*1.14}),f.auth);log('C5 cert1 approval (CE1 £3,000):',ap.ok,ap.message||'');assert.equal(ap.ok,true,ap.message);
+ const cert2=await nextIntegrityCertificate(f,2);cert2.payload={commercialLines:[{id:randomUUID(),commercialEventId:ce2,lineType:'valueInclusion',amountThisCertificate:5000}]};
+ const positions=await integ().loadPositions(pool,f.ids.client,f.ids.package);log('C5 CE2 (£5,000) previouslyCertified seen by shared position: £',positions.position('ce',ce2).previousCertified);
+ let err=null;try{await integ().validateCertificate(pool,f.ids.client,f.ids.package,cert2,[]);}catch(e){err=e.message;}
+ log('C5 certify CE2 £5,000 after CE1 £3,000:',err?'REJECTED '+err:'ok');assert.equal(err,null);
+});
+
+test('N1 diagnostic (deferred to Phase 2A.2): credit cycle overstates recognised PA by 2000',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C6'),a=await addVaAssessment(f,5000);
+ await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=8000,current_contractor_value=10000 WHERE id=$1',[a.va]);
+ const c1=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6000*1.14,lines:[{assessmentId:a.assessment,newCommercialAuthority:5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Current',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(c1.ok,true,c1.message);
+ await nextIntegrityCertificate(f,2);const cr=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:-2000,basis:'Over-assessed'},integrityAuth(f));assert.equal(cr.ok,true,cr.message);await submit(f);
+ const c2=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:-2000*1.14,lines:[{assessmentId:cr.assessment.id,newCommercialAuthority:0,basis:'Credit',supportUsages:[]}]}),f.auth);assert.equal(c2.ok,true,c2.message);
+ await nextIntegrityCertificate(f,3);const up=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:2000,basis:'Work re-done'},integrityAuth(f));assert.equal(up.ok,true,up.message);await submit(f);
+ const map=await require(R+'variationAccountCertificateAuthority').loadVariationAssessmentAuthority(f.ids.client,f.ids.package,f.ids.certificate,[up.assessment]);
+ log('C6 cert3 +£2,000 after £5,000 PA and −£2,000 credit: unapproved £',map.get(up.assessment.id).unapprovedAmount);
+ const c3=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:2000*1.14,lines:[{assessmentId:up.assessment.id,newCommercialAuthority:2000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Re-done',basis:'Re-done',supportUsages:[]}]}),f.auth);log('C6 cert3 approval',c3.ok,c3.message||'');
+ const p=await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f));log('C6 effective PA £',p.effectivePaymentAuthority,'vs cumulative certified £5,000');
+ assert.equal(p.effectivePaymentAuthority,7000,'Known N1 diagnostic: Phase 2A.2 must retire credit-related PA explicitly');
+ assert.equal(c3.ok,true,c3.message);
+});
+
+test('CHALLENGE C7: normal VA certification without CE/VO still works and pending forecast is not zero',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C7'),a=await addVaAssessment(f,200);
+ await pool.query("UPDATE package_variation_account_items SET current_qs_forecast=NULL,forecast_status='pending' WHERE id=$1",[a.va]);
+ const r=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1200*1.14,lines:[{assessmentId:a.assessment,newCommercialAuthority:200,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Verified',basis:'Current',supportUsages:[]}]}),f.auth);
+ log('C7 pending-forecast plain VA approval:',r.ok,r.message||'');assert.equal(r.ok,true,r.message);
+});
+
+test('CHALLENGE C8: tenant isolation — another tenant cannot lock or read this package positions',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C8'),g=await seed('CHAL-C8-OTHER');await addVaAssessment(f,200);
+ assert.equal(await integ().lockPackage(pool,g.ids.client,f.ids.package),undefined);
+ const p=await integ().loadPositions(pool,g.ids.client,f.ids.package);assert.equal(p.position('va','anything').item,null);
 });

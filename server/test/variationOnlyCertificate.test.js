@@ -10,6 +10,8 @@ const db={release(){},async query(sql,params=[]){
   calls.push({sql,params});
   const compact=sql.replace(/\s+/g,' ').trim();
   if(compact==='BEGIN'){saved=structuredClone(row);return {rows:[]};}
+  if(compact.startsWith('SELECT * FROM package_variation_account_items WHERE'))return {rows:[{id:'va1',status:'active',current_qs_forecast:6200,current_contractor_value:8500}]};
+  if(compact.startsWith('SELECT id FROM packages WHERE'))return {rows:params[0]===tenant&&params[1]===pkg?[{id:pkg}]:[]};
   if(compact==='ROLLBACK'){row=saved;return {rows:[]};}
   if(compact.includes('SELECT * FROM packages'))return {rows:params[0]===pkg&&params[1]===tenant?[{id:pkg,client_id:tenant,development_id:'dev',order_key:'order'}]:[]};
   if(compact.includes('SELECT * FROM package_payment_certificates'))return {rows:params[0]===tenant&&params[1]===pkg&&(!compact.includes('id = $3')||params[2]===cert)?compact.includes('id = $3')?[row]:[...priorRows,row]:[]};

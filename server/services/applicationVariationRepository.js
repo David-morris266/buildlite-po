@@ -19,6 +19,7 @@ function mapLine(row){return row&&{
   createdAt:row.created_at,createdBy:{userId:row.created_by_user_id,membershipId:row.created_by_membership_id,providerUserId:row.created_by_provider_user_id,displayName:row.created_by_display_name},
 };}
 async function loadEditableApplication(db,clientId,packageId,applicationId){
+  await require('./variationCertificationIntegrity').lockPackage(db,clientId,packageId);
   const row=(await db.query(`SELECT a.*,c.status certificate_status FROM subcontract_payment_applications a
     LEFT JOIN package_payment_certificates c ON c.id=a.certificate_id AND c.client_id=a.client_id
     WHERE a.client_id=$1 AND a.package_id=$2 AND a.id=$3 FOR UPDATE OF a`,[clientId,packageId,applicationId])).rows[0];

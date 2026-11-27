@@ -120,7 +120,7 @@ async function listDirectVariationOrderOverlaps(clientId, packageId, auth) {
   return { ok: true, status: 200, records: await loadPotentialDirectOverlaps({ query }, clientId, packageId) };
 }
 
-async function loadVariationOrder(clientId, id, db = null) {
+async function loadVariationOrder(clientId, id, db = null, history = null) {
   const run = db || { query };
   const header = await run.query(
     `SELECT vo.*, p.supplier_label, p.development_name, p.cost_code AS package_cost_code
@@ -136,7 +136,7 @@ async function loadVariationOrder(clientId, id, db = null) {
                WHERE l.client_id = $1 AND l.variation_order_id = $2
                ORDER BY ce.event_number`, [clientId, id]),
     run.query("SELECT * FROM variation_order_audit WHERE client_id = $1 AND variation_order_id = $2 ORDER BY created_at, id", [clientId, id]),
-    run.query("SELECT payload FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND status='locked'", [clientId, header.rows[0].package_id]),
+    history?Promise.resolve({rows:history.certificates}):run.query("SELECT payload FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND status='locked'", [clientId, header.rows[0].package_id]),
     run.query("SELECT * FROM variation_order_line_commercial_event_allocations WHERE client_id=$1 AND variation_order_id=$2 ORDER BY variation_order_line_id, commercial_event_id", [clientId, id]),
   ]);
   const sourceIds = new Set(sources.rows.map((source) => source.commercial_event_id));
@@ -182,13 +182,19 @@ async function loadVariationOrder(clientId, id, db = null) {
     historicCertified,
     lineCount: document.lines.length,
   });
+  const sharedPositions=history||await require('./variationCertificationIntegrity').loadPositions(run,clientId,header.rows[0].package_id);
   document.lines = document.lines.map((line) => {
     const lineAllocations = document.sourceLineAllocations.filter((item) => item.variationOrderLineId === line.id);
     const historicAllocated = signedMoney(lineAllocations.reduce((sum, item) => sum + Number(item.historicCertifiedValue), 0));
     const subsequentCertified = signedMoney(subsequentByLine.get(line.id) || 0);
-    const remainingMagnitude = Math.max(0, Math.abs(Number(line.netValue)) - Math.abs(historicAllocated) - Math.abs(subsequentCertified));
+    const ownRemaining=Math.max(0,Math.abs(Number(line.netValue))-Math.abs(historicAllocated)-Math.abs(subsequentCertified));
+    const shared=sharedPositions.position('vo',line.id),formal=sharedPositions.formalVoTotal('vo',line.id);
+    const balance=shared.conflict?0:signedMoney(formal-shared.previousCertified);
+    const remainingMagnitude=Math.min(ownRemaining,Math.sign(balance)===Math.sign(Number(line.netValue))?Math.abs(balance):0);
     return {
       ...line,
+      certificationConflict: shared.conflict,
+      sharedPreviouslyCertifiedValue: shared.previousCertified,
       historicCertifiedValue: historicAllocated,
       subsequentVoCertifiedValue: subsequentCertified,
       remainingCertifiableValue: signedMoney(Math.sign(Number(line.netValue) || 1) * remainingMagnitude),
@@ -217,6 +223,11 @@ async function loadVariationOrder(clientId, id, db = null) {
       readinessReason: anyRemaining ? null : "No certifiable balance remains.",
     };
   }
+  const conflicts=[...new Set(document.lines.map(line=>line.certificationConflict).filter(Boolean))];
+  if(conflicts.length)document.certificationReadiness={...document.certificationReadiness,
+    certifiable:document.lines.some(line=>!line.certificationConflict&&Math.abs(line.remainingCertifiableValue)>0.005),
+    remainingCertifiableValue:signedMoney(document.lines.reduce((sum,line)=>sum+Number(line.remainingCertifiableValue||0),0)),
+    exception:conflicts.join(' '),readinessReason:'Review the affected line attribution before certification.'};
   return document;
 }
 
@@ -232,7 +243,8 @@ async function listVariationOrders(clientId, { packageId } = {}) {
     packageClause = "AND package_id = $2";
   }
   const { rows } = await query(`SELECT id FROM variation_orders WHERE client_id = $1 ${packageClause} ORDER BY created_at, id`, params);
-  return Promise.all(rows.map((row) => loadVariationOrder(clientId, row.id)));
+  const histories=new Map();
+  return Promise.all(rows.map(async(row)=>{const p=(await query('SELECT package_id FROM variation_orders WHERE client_id=$1 AND id=$2',[clientId,row.id])).rows[0]?.package_id;if(!histories.has(p))histories.set(p,require('./variationCertificationIntegrity').loadPositions({query},clientId,p));return loadVariationOrder(clientId,row.id,null,await histories.get(p));}));
 }
 
 async function listCertificateReadyVariationOrderLines(clientId, packageId, db = null) {
@@ -247,14 +259,15 @@ async function listCertificateReadyVariationOrderLines(clientId, packageId, db =
     [clientId, packageId]
   );
   const variationOrders = [];
-  for (const item of ids.rows) variationOrders.push(await loadVariationOrder(clientId, item.id, run));
+  const history=ids.rows.length?await require('./variationCertificationIntegrity').loadPositions(run,clientId,packageId):null;
+  for (const item of ids.rows) variationOrders.push(await loadVariationOrder(clientId, item.id, run, history));
   return variationOrders.flatMap((vo) => (vo?.lines || []).map((line) => {
     const lineExceptions = (vo.sourceCertificationExceptions || []).filter((exception) =>
       (line.authorityAllocations || []).some((allocation) => allocation.commercialEventId === exception.commercialEventId)
     );
     const overCertifiedAmount = signedMoney(lineExceptions.reduce((sum, item) => sum + Number(item.overCertifiedAmount || 0), 0));
     const remaining = signedMoney(line.remainingCertifiableValue || 0);
-    const eligible = vo.status === "issued" && Math.abs(remaining) > 0.005 && overCertifiedAmount === 0;
+    const eligible = !line.certificationConflict && vo.status === "issued" && Math.abs(remaining) > 0.005 && overCertifiedAmount === 0;
     return {
       variationOrderId: vo.id,
       variationOrderLineId: line.id,
@@ -269,11 +282,11 @@ async function listCertificateReadyVariationOrderLines(clientId, packageId, db =
       issuedLineValue: signedMoney(line.netValue),
       historicCeCertifiedValue: signedMoney(line.historicCertifiedValue || 0),
       subsequentVoCertifiedValue: signedMoney(line.subsequentVoCertifiedValue || 0),
-      previouslyCertifiedValue: signedMoney(Number(line.historicCertifiedValue || 0) + Number(line.subsequentVoCertifiedValue || 0)),
+      previouslyCertifiedValue: line.certificationConflict?null:line.sharedPreviouslyCertifiedValue ?? signedMoney(Number(line.historicCertifiedValue || 0) + Number(line.subsequentVoCertifiedValue || 0)),
       remainingCertifiableValue: remaining,
-      fullyCertified: vo.status === "issued" && Math.abs(remaining) <= 0.005,
+      fullyCertified: !line.certificationConflict && vo.status === "issued" && Math.abs(remaining) <= 0.005,
       overCertifiedAmount,
-      exception: lineExceptions.length ? lineExceptions.map((item) => `${item.eventNumber}: £${Number(item.overCertifiedAmount).toFixed(2)} historically certified above Issued VO authority.`).join(" ") : null,
+      exception: line.certificationConflict || (lineExceptions.length ? lineExceptions.map((item) => `${item.eventNumber}: £${Number(item.overCertifiedAmount).toFixed(2)} historically certified above Issued VO authority.`).join(" ") : null),
       eligible,
       status: vo.status,
     };
@@ -308,7 +321,7 @@ async function createDraftVariationOrder(clientId, body = {}, { actor = actorFro
     await db.query("BEGIN");
     const packageResult = await db.query(
       `SELECT p.* FROM packages p JOIN developments d ON d.id = p.development_id AND d.client_id = p.client_id
-       WHERE p.client_id = $1 AND p.id = $2 AND p.development_id = $3 FOR UPDATE`,
+       WHERE p.client_id = $1 AND p.id = $2 AND p.development_id = $3 FOR NO KEY UPDATE`,
       [clientId, body.packageId, body.developmentId]
     );
     const pkg = packageResult.rows[0];
@@ -521,7 +534,9 @@ async function updateDraftVariationOrder(clientId, id, body = {}, { actor = acto
   }
   const db = await pool.connect();
   try {
-    await db.query("BEGIN");
+    await db.query('BEGIN');
+    const integrityPackage=(await db.query('SELECT package_id FROM variation_orders WHERE client_id=$1 AND id=$2',[clientId,id])).rows[0];
+    if(integrityPackage)await require('./variationCertificationIntegrity').lockPackage(db,clientId,integrityPackage.package_id);
     const current = await db.query("SELECT * FROM variation_orders WHERE client_id=$1 AND id=$2 FOR UPDATE", [clientId, id]);
     const row = current.rows[0];
     if (!row) throw Object.assign(new Error("Variation Order not found."), { httpStatus: 404 });
@@ -810,6 +825,8 @@ async function reviewDirectVariationOrderOverlaps(clientId, id, body = {}, { act
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
+    const integrityPackage=(await db.query('SELECT package_id FROM variation_orders WHERE client_id=$1 AND id=$2',[clientId,id])).rows[0];
+    if(integrityPackage)await require('./variationCertificationIntegrity').lockPackage(db,clientId,integrityPackage.package_id);
     const row = (await db.query('SELECT * FROM variation_orders WHERE client_id=$1 AND id=$2 FOR UPDATE', [clientId, id])).rows[0];
     if (!row) throw Object.assign(new Error('Variation Order not found.'), { httpStatus: 404 });
     if (Number(row.version) !== version) throw Object.assign(new Error('Variation Order has changed. Reload and try again.'), { httpStatus: 409 });
@@ -870,13 +887,16 @@ async function transitionVariationOrder(clientId, id, action, body = {}, { actor
   if (!Number.isInteger(version) || version < 1) return fail(400, "version is required.");
   const db = await pool.connect();
   try {
-    await db.query("BEGIN");
+    await db.query('BEGIN');
+    const integrityPackage=(await db.query('SELECT package_id FROM variation_orders WHERE client_id=$1 AND id=$2',[clientId,id])).rows[0];
+    if(integrityPackage)await require('./variationCertificationIntegrity').lockPackage(db,clientId,integrityPackage.package_id);
     const current = await db.query("SELECT * FROM variation_orders WHERE client_id = $1 AND id = $2 FOR UPDATE", [clientId, id]);
     const row = current.rows[0];
     if (!row) throw Object.assign(new Error("Variation Order not found."), { httpStatus: 404 });
     if (row.version !== version) throw Object.assign(new Error("Variation Order has changed. Reload and try again."), { httpStatus: 409 });
     if (row.status === VARIATION_ORDER_STATUSES.issued) throw Object.assign(new Error("Issued Variation Orders are immutable."), { httpStatus: 409 });
     if (row.status !== transition.from) throw Object.assign(new Error(`Only ${transition.from} Variation Orders can be ${action}d.`), { httpStatus: 409 });
+    if(action === "issue")await guardSubstitutedAuthority(db,clientId,row);
     if (action === "submit" || action === "issue") await validateVariationOrderForSubmit(db, clientId, row);
     if ((action === "reject" || action === "issue") && !String(body.comment || "").trim()) {
       throw Object.assign(new Error(`${action === "reject" ? "Rejection" : "Issue"} comment is required.`), { httpStatus: 400 });
@@ -909,6 +929,12 @@ async function transitionVariationOrder(clientId, id, action, body = {}, { actor
   }
 }
 
+async function guardSubstitutedAuthority(db,clientId,row){
+  const predecessor=row.reverses_id||row.supersedes_id;if(!predecessor)return;
+  const allocations=(await db.query(`SELECT a.id FROM package_variation_account_authority_allocations a JOIN variation_order_lines l ON l.client_id=a.client_id AND l.id=a.variation_order_line_id WHERE a.client_id=$1 AND l.variation_order_id=$2`,[clientId,predecessor])).rows;
+  await require('./variationAccountAuthorityRepository').assertRemovalSafe(db,clientId,allocations.map(a=>a.id));
+}
+
 async function approveAndIssueVariationOrder(clientId, id, body = {}, { actor = actorFrom(body), auth = null } = {}) {
   assertServicePermission(auth, PERMISSIONS.VO_APPROVE);
   assertServicePermission(auth, PERMISSIONS.VO_ISSUE);
@@ -918,12 +944,15 @@ async function approveAndIssueVariationOrder(clientId, id, body = {}, { actor = 
   if (!comment) return fail(400, "Issue comment is required.");
   const db = await pool.connect();
   try {
-    await db.query("BEGIN");
+    await db.query('BEGIN');
+    const integrityPackage=(await db.query('SELECT package_id FROM variation_orders WHERE client_id=$1 AND id=$2',[clientId,id])).rows[0];
+    if(integrityPackage)await require('./variationCertificationIntegrity').lockPackage(db,clientId,integrityPackage.package_id);
     const current = await db.query("SELECT * FROM variation_orders WHERE client_id=$1 AND id=$2 FOR UPDATE", [clientId, id]);
     const row = current.rows[0];
     if (!row) throw Object.assign(new Error("Variation Order not found."), { httpStatus: 404 });
     if (row.version !== version) throw Object.assign(new Error("Variation Order has changed. Reload and try again."), { httpStatus: 409 });
     if (row.status !== VARIATION_ORDER_STATUSES.submitted) throw Object.assign(new Error("Only Submitted Variation Orders can be approved and issued."), { httpStatus: 409 });
+    await guardSubstitutedAuthority(db,clientId,row);
     await validateVariationOrderForSubmit(db, clientId, row);
     const approved = await db.query(
       `UPDATE variation_orders SET status='approved',approved_at=NOW(),approved_by=$3,

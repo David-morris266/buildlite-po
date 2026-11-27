@@ -159,7 +159,7 @@ async function findPackageRow(clientId, packageId, dbClient = null, { forUpdate 
       FROM packages
       WHERE id = $1 AND client_id = $2
       LIMIT 1
-      ${forUpdate ? "FOR UPDATE" : ""}
+      ${forUpdate ? "FOR NO KEY UPDATE" : ""}
     `,
     [packageId, clientId]
   );
@@ -713,7 +713,9 @@ async function submitCertificateForPackage(clientId, packageId, certificateId, b
   }
 }
 
-async function prepareApprovalInputs(dbClient, {
+async function prepareApprovalInputs(dbClient,input){try{return await prepareApprovalInputsUnchecked(dbClient,input);}catch(error){if(error.status||error.httpStatus)return {ok:false,status:error.status||error.httpStatus,message:error.message};throw error;}}
+
+async function prepareApprovalInputsUnchecked(dbClient, {
   clientId,
   packageId,
   pkg,
@@ -734,21 +736,26 @@ async function prepareApprovalInputs(dbClient, {
   const eventIds = [...new Set(payload.commercialLines.filter((line) => line.sourceType !== "variationOrder").map((line) => line.commercialEventId).filter(Boolean))];
   const variationOrderIds = [...new Set(payload.commercialLines.filter((line) => line.sourceType === "variationOrder").map((line) => line.variationOrderId).filter(Boolean))];
   const eventsById = await loadEventsByIds(clientId, packageId, eventIds, dbClient);
+  const history=await require('./variationCertificationIntegrity').loadPositions(dbClient||{query},clientId,packageId);
   const variationOrdersById = await loadVariationOrdersByIds(clientId, variationOrderIds, dbClient);
-  const lineCheck = validateLinesAgainstEvents({
+  let lineCheck;try{
+  lineCheck = validateLinesAgainstEvents({
     lines: payload.commercialLines,
     eventsById,
     packageId: pkg.id,
     orderKey: pkg.order_key,
     lockedCertificates: locked,
     variationOrdersById,
+    variationPositions:history,
   });
+  }catch(error){if(error.status||error.httpStatus)return {ok:false,status:error.status||error.httpStatus,message:error.message};throw error;}
   if (!lineCheck.ok) {
     return { ok: false, status: 400, message: lineCheck.errors[0], errors: lineCheck.errors };
   }
   const paymentDiscoveredItems=await listPaymentDiscoveredItems(clientId,packageId,row.id,dbClient);
-  const variationAssessments=await listVariationAssessments(clientId,packageId,row.id,dbClient);
-  const variationAuthorityClassifications=await loadVariationAssessmentAuthority(clientId,packageId,row.id,variationAssessments,dbClient);
+  const variationAssessments=await listVariationAssessments(clientId,packageId,row.id,dbClient,history);
+  try{await require('./variationCertificationIntegrity').validateCertificate(dbClient,clientId,packageId,row,variationAssessments,history);}catch(error){if(error.status)return {ok:false,status:error.status,message:error.message};throw error;}
+  const variationAuthorityClassifications=await loadVariationAssessmentAuthority(clientId,packageId,row.id,variationAssessments,dbClient,history);
 
   if (payload.variationOnlyConfirmation) {
     const error=variationOnlyError({matrix,progress:payload.progress,confirmation:payload.variationOnlyConfirmation,lockedCertificates:locked,valuationSnapshot:payload.valuationSnapshot});

@@ -318,6 +318,7 @@ function validateLinesAgainstEvents({
   packageId,
   orderKey,
   lockedCertificates,
+  variationPositions = null,
   variationOrdersById = new Map(),
 }) {
   const errors = [];
@@ -356,7 +357,8 @@ function validateLinesAgainstEvents({
       else if (Math.sign(amount) !== Math.sign(remaining)) errors.push(`${vo.displayReference}: Certificate amount must preserve the Issued VO line sign.`);
       else if (Math.abs(amount) > Math.abs(remaining) + 0.005) errors.push(`${vo.displayReference}: Amount cannot exceed the remaining VO-line authority of £${remaining.toFixed(2)}.`);
       if (line.sourceValue != null && roundMoney(line.sourceValue) !== roundMoney(authorityLine.netValue)) errors.push(`${vo.displayReference} has changed since this line was added. Remove the line and add it again.`);
-      const authoritativePreviously = roundMoney(Number(authorityLine.historicCertifiedValue || 0) + Number(authorityLine.subsequentVoCertifiedValue || 0));
+      if(authorityLine.certificationConflict){errors.push(authorityLine.certificationConflict);continue;}
+      const authoritativePreviously = authorityLine.sharedPreviouslyCertifiedValue ?? roundMoney(Number(authorityLine.historicCertifiedValue || 0) + Number(authorityLine.subsequentVoCertifiedValue || 0));
       if (line.sourcePreviouslyCertified != null && roundMoney(line.sourcePreviouslyCertified) !== authoritativePreviously) errors.push(`${vo.displayReference} certification authority is stale. Remove the line and add it again.`);
       if (line.sourceRemainingAtAdd != null && roundMoney(line.sourceRemainingAtAdd) !== remaining) errors.push(`${vo.displayReference} remaining authority is stale. Remove the line and add it again.`);
       if (line.sourceReference && line.sourceReference !== vo.displayReference) errors.push(`Variation Order source reference does not match authoritative VO ${vo.displayReference}.`);
@@ -441,11 +443,7 @@ function validateLinesAgainstEvents({
 
     const amount = roundMoney(line.amountThisCertificate);
     const source = Number(event.value) || 0;
-    const previously = previouslyCertifiedAmount(
-      lockedCertificates,
-      event.id,
-      CERTIFICATE_LINE_TYPES.valueInclusion
-    );
+    const previously = variationPositions ? variationPositions.assertPosition('ce',event.id).previousCertified : previouslyCertifiedAmount(lockedCertificates,event.id,CERTIFICATE_LINE_TYPES.valueInclusion);
     const remaining = roundMoney(source - previously);
 
     if (amount === 0) {

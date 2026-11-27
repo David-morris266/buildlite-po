@@ -750,6 +750,10 @@ async function applyWorkflowAction(
   const db = await pool.connect();
   try {
     await db.query("BEGIN");
+    const sourcePackage=(await db.query('SELECT package_id FROM commercial_events WHERE client_id=$1 AND id=$2',[clientId,id])).rows[0];
+    if(sourcePackage?.package_id)await require('./variationCertificationIntegrity').lockPackage(db,clientId,sourcePackage.package_id);
+    const fresh=(await db.query('SELECT status,version FROM commercial_events WHERE client_id=$1 AND id=$2 FOR UPDATE',[clientId,id])).rows[0];
+    if(!fresh||fresh.status!==existing.status||Number(fresh.version)!==Number(existing.version))throw Object.assign(new Error('Commercial Event changed before workflow action; refresh and retry.'),{status:409});
 
     const { rows, rowCount } = await db.query(
       `
@@ -792,6 +796,7 @@ async function applyWorkflowAction(
     return { ok: true, event };
   } catch (err) {
     await db.query("ROLLBACK");
+    if(err.status||err.httpStatus)return {ok:false,status:err.status||err.httpStatus,message:err.message};
     throw err;
   } finally {
     db.release();

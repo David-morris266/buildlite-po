@@ -14,7 +14,7 @@ function directionalPence(value, direction) {
   return Math.sign(pence) === direction ? Math.abs(pence) : 0;
 }
 
-function classifyVariationAssessmentAuthority({ assessment, projection, paymentAuthorityByAssessment = new Map(), priorSupportByAllocation = new Map() }) {
+function classifyVariationAssessmentAuthority({ assessment, projection, paymentAuthorityByAssessment = new Map(), priorSupportByAllocation = new Map(), sourceRemaining = null }) {
   const currentPence = toPence(assessment.currentAssessment);
   if (!currentPence) return { priorAuthority: 0, unapprovedAmount: 0, supportingSources: [] };
   const direction = Math.sign(currentPence);
@@ -24,13 +24,17 @@ function classifyVariationAssessmentAuthority({ assessment, projection, paymentA
     .reduce((sum, [, value]) => sum + directionalPence(value, direction), 0);
   const generalPence = toPence(projection.effectiveCeAuthority) + toPence(projection.effectiveVoAuthority);
   const generalMagnitude = Math.sign(generalPence) === direction ? Math.abs(generalPence) : 0;
-  const priorGeneralConsumption = Math.max(0, previousMagnitude - Math.min(previousMagnitude, priorPaymentAuthorityMagnitude));
+  // Additional formal authority does not formalise earlier Payment Authority.
+  // Explicit substitution removes PA from the effective projection, at which
+  // point that previously certified expenditure consumes the replacement pool.
+  const priorGeneralConsumption = Math.max(0,previousMagnitude-priorPaymentAuthorityMagnitude);
   const availableMagnitude = Math.max(0, generalMagnitude - priorGeneralConsumption);
-  const supportedMagnitude = Math.min(Math.abs(currentPence), availableMagnitude);
-  const supportedPence = direction * supportedMagnitude;
-  const unapprovedPence = currentPence - supportedPence;
+  const previousPence=toPence(assessment.previousCertified);
+  const correctionMagnitude=previousPence&&Math.sign(previousPence)!==direction?Math.min(Math.abs(previousPence),Math.abs(currentPence)):0;
+  const generalSupported=Math.min(Math.abs(currentPence)-correctionMagnitude,availableMagnitude);
+  const supportedMagnitude=correctionMagnitude+generalSupported;
 
-  let remaining = supportedMagnitude;
+  let remaining = generalSupported;
   const explicitPriorSupport = [...priorSupportByAllocation.values()].reduce((sum, value) => sum + directionalPence(value, direction), 0);
   let priorToConsume = Math.max(0, Math.min(generalMagnitude, priorGeneralConsumption) - Math.min(priorGeneralConsumption, explicitPriorSupport));
   let effectivePoolRemaining = generalMagnitude;
@@ -47,6 +51,7 @@ function classifyVariationAssessmentAuthority({ assessment, projection, paymentA
     const priorApplied = Math.min(priorToConsume, sourceAvailable);
     priorToConsume -= priorApplied;
     sourceAvailable -= priorApplied;
+    if(sourceRemaining){const balance=toPence(sourceRemaining.get(source.id));sourceAvailable=Math.min(sourceAvailable,Math.sign(balance)===direction?Math.abs(balance):0);}
     const applied = Math.min(remaining, sourceAvailable);
     if (!applied) continue;
     supportingSources.push({
@@ -59,8 +64,11 @@ function classifyVariationAssessmentAuthority({ assessment, projection, paymentA
     remaining -= applied;
   }
 
+  const supportedPence=direction*(correctionMagnitude+generalSupported-remaining);
+  const unapprovedPence=currentPence-supportedPence;
   return {
-    calculationVersion: 'va_certificate_authority_v1',
+    calculationVersion: 'va_certificate_authority_v2',
+    correctionOfPriorCertification:fromPence(direction*correctionMagnitude),
     effectiveRecognisedAuthority: projection.effectiveRecognisedAuthority,
     effectiveCeAuthority: projection.effectiveCeAuthority,
     effectiveVoAuthority: projection.effectiveVoAuthority,
@@ -81,12 +89,12 @@ function classifyVariationAssessmentAuthority({ assessment, projection, paymentA
   };
 }
 
-async function loadVariationAssessmentAuthority(clientId, packageId, certificateId, assessments, db = null) {
+async function loadVariationAssessmentAuthority(clientId, packageId, certificateId, assessments, db = null, history = null) {
   if (!(assessments || []).length) return new Map();
   const itemIds = [...new Set(assessments.map(item => item.variationAccountItemId))];
   const [itemsResult, allocationsResult, substitutionsResult, priorAssessmentsResult, supportUsagesResult] = await Promise.all([
-    run(db, `SELECT id,variation_reference,current_qs_forecast FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=ANY($3::uuid[])`, [clientId, packageId, itemIds]),
-    run(db, `SELECT a.*,l.assessment_id payment_authority_assessment_id,
+    run(db, `SELECT id,variation_reference,current_qs_forecast,forecast_status FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=ANY($3::uuid[])`, [clientId, packageId, itemIds]),
+    run(db, `SELECT a.*,l.assessment_id payment_authority_assessment_id,ce.value live_source_value,
       CASE WHEN a.source_type<>'variation_order_line' THEN TRUE
            WHEN vo.status<>'issued' THEN FALSE
            WHEN vo.reverses_id IS NOT NULL THEN FALSE
@@ -99,6 +107,7 @@ async function loadVariationAssessmentAuthority(clientId, packageId, certificate
       LEFT JOIN payment_authority_decision_lines l ON l.client_id=a.client_id AND l.id=a.payment_authority_decision_line_id
       LEFT JOIN variation_order_lines vol ON vol.client_id=a.client_id AND vol.id=a.variation_order_line_id
       LEFT JOIN variation_orders vo ON vo.client_id=vol.client_id AND vo.id=vol.variation_order_id
+      LEFT JOIN commercial_events ce ON ce.client_id=a.client_id AND ce.id=a.commercial_event_id
       WHERE a.client_id=$1 AND a.package_id=$2 AND a.variation_account_item_id=ANY($3::uuid[])
       ORDER BY a.created_at,a.id`, [clientId, packageId, itemIds]),
     run(db, `SELECT * FROM package_variation_account_authority_substitutions WHERE client_id=$1 AND package_id=$2 AND variation_account_item_id=ANY($3::uuid[]) ORDER BY created_at,id`, [clientId, packageId, itemIds]),
@@ -123,6 +132,7 @@ async function loadVariationAssessmentAuthority(clientId, packageId, certificate
   const substitutionsByItem = byItem(substitutionsResult.rows);
   const priorIds = new Set(priorAssessmentsResult.rows.map(row => row.id));
   const items = new Map(itemsResult.rows.map(row => [row.id, row]));
+  const positions=history||await require('./variationCertificationIntegrity').loadPositions(db||{query},clientId,packageId);
   const result = new Map();
   for (const assessment of assessments) {
     const rows = allocationsByItem.get(assessment.variationAccountItemId) || [];
@@ -134,7 +144,8 @@ async function loadVariationAssessmentAuthority(clientId, packageId, certificate
       item: {
         id: assessment.variationAccountItemId,
         reference: items.get(assessment.variationAccountItemId)?.variation_reference,
-        qsForecast: Number(items.get(assessment.variationAccountItemId)?.current_qs_forecast || 0),
+        qsForecast: items.get(assessment.variationAccountItemId)?.current_qs_forecast==null?null:Number(items.get(assessment.variationAccountItemId).current_qs_forecast),
+        forecastStatus:items.get(assessment.variationAccountItemId)?.forecast_status,
       },
       allocations,
       substitutions: (substitutionsByItem.get(assessment.variationAccountItemId) || []).map(mapSubstitution),
@@ -149,7 +160,14 @@ async function loadVariationAssessmentAuthority(clientId, packageId, certificate
     for (const usage of supportUsagesResult.rows.filter(row => row.variation_account_item_id === assessment.variationAccountItemId && priorIds.has(row.assessment_id))) {
       priorSupportByAllocation.set(usage.authority_allocation_id, fromPence(toPence(priorSupportByAllocation.get(usage.authority_allocation_id) || 0) + toPence(usage.signed_applied_amount)));
     }
-    result.set(assessment.id, classifyVariationAssessmentAuthority({ assessment, projection, paymentAuthorityByAssessment, priorSupportByAllocation }));
+    const sourceRemaining=new Map();
+    for(const row of rows.filter(r=>['commercial_event','variation_order_line'].includes(r.source_type))){
+      const type=row.source_type==='commercial_event'?'ce':'vo',id=row.commercial_event_id||row.variation_order_line_id;
+      const p=positions.position(type,id,Infinity,certificateId);
+      const value=type==='vo'?positions.formalVoTotal(type,id):Number(row.live_source_value);
+      sourceRemaining.set(row.id,p.conflict?0:fromPence(toPence(value)-toPence(p.previousCertified)));
+    }
+    result.set(assessment.id, classifyVariationAssessmentAuthority({ assessment, projection, paymentAuthorityByAssessment, priorSupportByAllocation, sourceRemaining }));
   }
   return result;
 }

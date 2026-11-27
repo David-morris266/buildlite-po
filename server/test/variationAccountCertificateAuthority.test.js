@@ -74,17 +74,19 @@ test('existing projection applies CE to VO substitution and reversal before clas
   assert.deepEqual([result.priorAuthority, result.unapprovedAmount], [10000, 1000]);
 });
 
-test('read loader resolves assessment-specific PA provenance while leaving later CE available', async () => {
+test('read loader reserves earlier PA and leaves genuinely additional CE available', async () => {
   const assessment = { id: '00000000-0000-0000-0000-000000000001', variationAccountItemId: '00000000-0000-0000-0000-000000000002', previousCertified: 4000, currentAssessment: 2000 };
   const db = { query: async sql => {
     if (sql.includes('SELECT id,variation_reference')) return { rows: [{ id: assessment.variationAccountItemId, variation_reference: 'VA-1', current_qs_forecast: '7000.00' }] };
     if (sql.includes('LEFT JOIN payment_authority_decision_lines')) return { rows: [
-      { id: '00000000-0000-0000-0000-000000000003', variation_account_item_id: assessment.variationAccountItemId, source_type: 'commercial_event', signed_allocated_amount: '7000.00', allocation_kind: 'authority', source_reference_snapshot: 'CE-1', created_at: '2026-01-02' },
+      { id: '00000000-0000-0000-0000-000000000003', variation_account_item_id: assessment.variationAccountItemId, source_type: 'commercial_event', commercial_event_id:'ce',live_source_value:7000, signed_allocated_amount: '7000.00', allocation_kind: 'authority', source_reference_snapshot: 'CE-1', created_at: '2026-01-02' },
       { id: '00000000-0000-0000-0000-000000000004', variation_account_item_id: assessment.variationAccountItemId, source_type: 'payment_authority', signed_allocated_amount: '4000.00', allocation_kind: 'authority', source_reference_snapshot: 'PA-1', payment_authority_assessment_id: '00000000-0000-0000-0000-000000000005', created_at: '2026-01-01' },
     ] };
     if (sql.includes('package_variation_account_authority_substitutions')) return { rows: [] };
     if (sql.includes('SELECT a.id,a.variation_account_item_id')) return { rows: [{ id: '00000000-0000-0000-0000-000000000005', variation_account_item_id: assessment.variationAccountItemId }] };
     if (sql.includes('payment_authority_support_usages')) return { rows: [] };
+    if(/SELECT certificate_number/.test(sql))return {rows:[{certificate_number:2}]};
+    if(/FROM (package_variation_account_items|variation_order_lines|variation_order_line_commercial_event_allocations|variation_order_commercial_events|package_payment_certificates|package_variation_account_certificate_assessments|package_payment_discovered_items)/.test(sql))return {rows:[]};
     throw new Error(`Unexpected query: ${sql}`);
   } };
   const result = (await loadVariationAssessmentAuthority('client', 'package', 'certificate', [assessment], db)).get(assessment.id);

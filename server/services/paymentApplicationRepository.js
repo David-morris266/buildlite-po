@@ -99,6 +99,7 @@ async function createApplication(clientId, packageId, body = {}, options = {}) {
   const db = await pool.connect();
   try {
     await db.query("BEGIN");
+    await require('./variationCertificationIntegrity').lockPackage(db,clientId,packageId);
     const pkg = await loadPackage(clientId, packageId, db);
     if (!pkg) { await db.query("ROLLBACK"); return fail(404, "Package not found."); }
     const certificateId = text(body.certificateId);
@@ -137,6 +138,7 @@ async function reviseApplication(clientId, packageId, applicationId, body = {}, 
   const db = await pool.connect();
   try {
     await db.query("BEGIN");
+    await require('./variationCertificationIntegrity').lockPackage(db,clientId,packageId);
     const { rows } = await db.query("SELECT * FROM subcontract_payment_applications WHERE client_id=$1 AND package_id=$2 AND id=$3 FOR UPDATE",[clientId,packageId,applicationId]);
     const prior = rows[0];
     if (!prior) { await db.query("ROLLBACK"); return fail(404,"Application not found."); }
@@ -170,6 +172,7 @@ async function linkApplication(clientId, packageId, applicationId, body = {}, op
   const db = await pool.connect();
   try {
     await db.query("BEGIN");
+    await require('./variationCertificationIntegrity').lockPackage(db,clientId,packageId);
     const { rows } = await db.query("SELECT * FROM subcontract_payment_applications WHERE client_id=$1 AND package_id=$2 AND id=$3 FOR UPDATE", [clientId, packageId, applicationId]);
     const application = rows[0];
     if (!application) { await db.query("ROLLBACK"); return fail(404, "Application not found."); }

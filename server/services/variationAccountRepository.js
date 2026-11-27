@@ -174,12 +174,15 @@ async function createFromSubmittedCommercialEvent(clientId, commercialEventId, b
   const db=await pool.connect();
   try {
     await db.query('BEGIN');
+    const target=(await db.query('SELECT package_id FROM commercial_events WHERE client_id=$1 AND id=$2',[clientId,commercialEventId])).rows[0];
+    if(target?.package_id)await require('./variationCertificationIntegrity').lockPackage(db,clientId,target.package_id);
     const event=(await db.query(`SELECT * FROM commercial_events WHERE client_id=$1 AND id=$2 FOR UPDATE`,[clientId,commercialEventId])).rows[0];
     if(!event){await db.query('ROLLBACK');return fail(404,'Commercial Event not found.');}
+    if(event.package_id!==target?.package_id){await db.query('ROLLBACK');return fail(409,'Commercial Event package changed; refresh before creating its Variation Account item.');}
     const eligible=event.status==='submitted' && event.event_type!=='budgetTransfer' && event.financial_treatment!=='recoverableDeduction' && (event.relationship_type||'')!=='recovery';
     if(!eligible){await db.query('ROLLBACK');return fail(409,'Only an eligible Submitted contract-value Commercial Event can be forecast in the Variation Account.');}
     if(!event.package_id||!text(event.cost_code)){await db.query('ROLLBACK');return fail(409,'Commercial Event package and Cost Code authority is incomplete.');}
-    const pkg=(await db.query('SELECT id,development_id,cost_code FROM packages WHERE client_id=$1 AND id=$2 FOR UPDATE',[clientId,event.package_id])).rows[0];
+    const pkg=(await db.query('SELECT id,development_id,cost_code FROM packages WHERE client_id=$1 AND id=$2 FOR NO KEY UPDATE',[clientId,event.package_id])).rows[0];
     if(!pkg||text(pkg.cost_code)!==text(event.cost_code)){await db.query('ROLLBACK');return fail(409,'Commercial Event package or Cost Code authority has changed.');}
     const existing=(await db.query('SELECT id FROM package_variation_account_items WHERE client_id=$1 AND source_commercial_event_id=$2',[clientId,event.id])).rows[0];
     if(existing){await db.query('ROLLBACK');return fail(409,'This Commercial Event already has a Variation Account forecast.');}
@@ -228,6 +231,7 @@ async function listChangeIdentitySources(clientId,id,auth){
 }
 
 async function lockedItem(db,clientId,id,version) {
+  await require('./variationCertificationIntegrity').lockItemPackage(db,clientId,id);
   const row=(await db.query('SELECT * FROM package_variation_account_items WHERE client_id=$1 AND id=$2 FOR UPDATE',[clientId,id])).rows[0];
   if(!row)return {error:fail(404,'Variation Account item not found.')};
   if(Number(version)!==Number(row.version))return {error:fail(409,'Variation Account item changed elsewhere. Refresh and retry.')};

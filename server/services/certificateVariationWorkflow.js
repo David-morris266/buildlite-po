@@ -141,8 +141,9 @@ async function reconcileAndAssess(clientId, packageId, certificateId, applicatio
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
+    await require('./variationCertificationIntegrity').lockPackage(db,clientId,packageId);
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`certificate-variation:${clientId}:${lineId}`]);
-    const pkg = (await db.query('SELECT * FROM packages WHERE client_id=$1 AND id=$2 FOR UPDATE', [clientId, packageId])).rows[0];
+    const pkg = (await db.query('SELECT * FROM packages WHERE client_id=$1 AND id=$2 FOR NO KEY UPDATE', [clientId, packageId])).rows[0];
     const cert = (await db.query('SELECT * FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND id=$3 FOR UPDATE', [clientId, packageId, certificateId])).rows[0];
     const line = (await db.query(`SELECT l.* FROM subcontract_payment_application_variation_lines l
       JOIN subcontract_payment_applications a ON a.id=l.application_id AND a.client_id=l.client_id
@@ -204,15 +205,10 @@ async function reconcileAndAssess(clientId, packageId, certificateId, applicatio
       await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
         VALUES($1,$2,'matched',$3,$4,$5,$6,$7)`, [clientId, line.id, JSON.stringify({ variationAccountItemId: item.id, reference: item.variation_reference, certificateWorkflow: true }), ...actor(auth)]);
     }
-    const previous = Number((await db.query(`SELECT COALESCE(SUM(a.signed_current_assessment),0) total
-      FROM package_variation_account_certificate_assessments a JOIN package_payment_certificates pc ON pc.id=a.certificate_id AND pc.client_id=a.client_id
-      WHERE a.client_id=$1 AND a.package_id=$2 AND a.variation_account_item_id=$3 AND a.status='locked' AND pc.certificate_number<$4`,
-    [clientId, packageId, item.id, cert.certificate_number])).rows[0].total);
-    const cumulative = money(previous + assessment);
-    if (item.forecast_status !== 'pending' && item.current_qs_forecast != null) {
-      const limit = Number(item.current_qs_forecast);
-      if ((limit >= 0 && cumulative > limit + .005) || (limit < 0 && cumulative < limit - .005)) { await db.query('ROLLBACK'); return fail(409, 'Cumulative certification would exceed the current QS Forecast. Revise the QS Forecast first.'); }
-    }
+    const positions=await require('./variationCertificationIntegrity').loadPositions(db,clientId,packageId);
+    const previous=positions.assertPosition('va',item.id,cert.certificate_number).previousCertified;
+    const cumulative=money(previous+assessment);
+    require('./variationCertificationIntegrity').assertCeiling(item,cumulative);
     const existingAssessment = (await db.query(`SELECT * FROM package_variation_account_certificate_assessments
       WHERE client_id=$1 AND certificate_id=$2 AND variation_account_item_id=$3 AND status='draft' FOR UPDATE`, [clientId, certificateId, item.id])).rows[0];
     let saved, action;

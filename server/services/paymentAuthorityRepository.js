@@ -22,6 +22,7 @@ function requireActor(auth, permission) {
 }
 
 async function loadLockedFacts(db, clientId, certificateId, lock = false) {
+  if(lock){const row=(await db.query('SELECT package_id FROM package_payment_certificates WHERE client_id=$1 AND id=$2',[clientId,certificateId])).rows[0];if(row)await require('./variationCertificationIntegrity').lockPackage(db,clientId,row.package_id);}
   const certificate = (await db.query(`SELECT c.*,p.development_name,p.supplier_label,p.cost_code,p.payload package_payload
     FROM package_payment_certificates c JOIN packages p ON p.id=c.package_id AND p.client_id=c.client_id
     WHERE c.client_id=$1 AND c.id=$2${lock ? ' FOR UPDATE OF c' : ''}`, [clientId, certificateId])).rows[0];
@@ -118,16 +119,24 @@ function approvalIssueEvidence(warnings, commercialExceptions, body, submittedVe
   return { ok: true, evidence: [...processEvidence, ...exceptionEvidence] };
 }
 
-async function supportOptions(db, clientId, assessment) {
+async function supportOptions(db, clientId, assessment, live = null) {
   const rows = (await db.query(`SELECT a.*,
     COALESCE((SELECT SUM(s.signed_substituted_amount) FROM package_variation_account_authority_substitutions s WHERE s.client_id=a.client_id AND s.predecessor_allocation_id=a.id),0) substituted,
     COALESCE((SELECT SUM(u.signed_applied_amount) FROM payment_authority_support_usages u WHERE u.client_id=a.client_id AND u.authority_allocation_id=a.id),0) used,
     COALESCE((SELECT SUM(ABS(r.signed_allocated_amount)) FROM package_variation_account_authority_allocations r WHERE r.client_id=a.client_id AND r.reverses_allocation_id=a.id),0) reversed
     FROM package_variation_account_authority_allocations a
+    LEFT JOIN variation_order_lines vol ON vol.client_id=a.client_id AND vol.id=a.variation_order_line_id
+    LEFT JOIN variation_orders vo ON vo.client_id=vol.client_id AND vo.id=vol.variation_order_id
+    LEFT JOIN commercial_events ce ON ce.client_id=a.client_id AND ce.id=a.commercial_event_id
     WHERE a.client_id=$1 AND a.variation_account_item_id=$2 AND a.allocation_kind='authority' AND a.source_type IN('commercial_event','variation_order_line')
+    AND ((a.source_type='commercial_event' AND ce.status IN('approved','includedInCertificate','closed')) OR
+      (a.source_type='variation_order_line' AND vo.status='issued' AND vo.reverses_id IS NULL AND NOT EXISTS(SELECT 1 FROM variation_orders successor WHERE successor.client_id=vo.client_id AND (successor.supersedes_id=vo.id OR successor.reverses_id=vo.id) AND successor.status='issued')))
     ORDER BY a.created_at,a.id`, [clientId, assessment.variation_account_item_id])).rows;
+  const frozenSources=assessment.source_authority_snapshot?.authorityClassification?.supportingSources||[];
+  const additionalCapacity=id=>{const now=(live?.supportingSources||[]).filter(s=>s.allocationId===id).reduce((sum,s)=>sum+toPence(s.appliedAmount),0),before=frozenSources.filter(s=>s.allocationId===id).reduce((sum,s)=>sum+toPence(s.appliedAmount),0);return Math.sign(now)===Math.sign(now-before)?Math.abs(now-before):0;};
   return rows.map(row => ({ id: row.id, sourceType: row.source_type, reference: row.source_reference_snapshot,
-    availableAmount: fromPence(toPence(row.signed_allocated_amount)-Math.sign(toPence(row.signed_allocated_amount))*(Math.abs(toPence(row.substituted))+Math.abs(toPence(row.used))+Math.abs(toPence(row.reversed)))) }))
+    availableAmount: fromPence(Math.sign(toPence(row.signed_allocated_amount))*Math.max(0,Math.abs(toPence(row.signed_allocated_amount))-(Math.abs(toPence(row.substituted))+Math.abs(toPence(row.used))+Math.abs(toPence(row.reversed))))) }))
+    .map(row=>live?{...row,availableAmount:fromPence(Math.sign(toPence(row.availableAmount))*Math.min(Math.abs(toPence(row.availableAmount)),additionalCapacity(row.id)))}:row)
     .filter(row => toPence(row.availableAmount) !== 0);
 }
 async function priorResolved(db,clientId,assessmentId){const row=(await db.query(`SELECT
@@ -157,7 +166,7 @@ async function listQueue(clientId, auth) {
       if(!totals)hardBlockers.push('Authoritative certificate calculation is unavailable.');
       const evidence=sourceAuthority.evidence?.variationAssessments||[];
       const lines=[];
-      for(const assessment of assessments){const snapshot=evidence.find(item=>item.id===assessment.id)||{};lines.push({assessmentId:assessment.id,variationAccountItemId:assessment.variation_account_item_id,reference:assessment.variation_reference,description:assessment.description,assessment:money(assessment.signed_current_assessment),appliedPriorAuthority:money(snapshot.priorAuthority||0),supportingSources:snapshot.authorityClassification?.supportingSources||[],authorityEnvelope:money(snapshot.authorityClassification?.effectiveRecognisedAuthority||snapshot.priorAuthority||0),unapprovedAtLock:money(snapshot.unapprovedAmount||0),previouslyResolved:0,unresolvedAmount:money(snapshot.unapprovedAmount||0),existingSupportOptions:await supportOptions({query},clientId,assessment)});}
+      for(const assessment of assessments){const snapshot=evidence.find(item=>item.id===assessment.id)||{};lines.push({assessmentId:assessment.id,variationAccountItemId:assessment.variation_account_item_id,reference:assessment.variation_reference,description:assessment.description,assessment:money(assessment.signed_current_assessment),appliedPriorAuthority:money(snapshot.priorAuthority||0),supportingSources:snapshot.authorityClassification?.supportingSources||[],authorityEnvelope:money(snapshot.authorityClassification?.effectiveRecognisedAuthority||snapshot.priorAuthority||0),unapprovedAtLock:money(snapshot.unapprovedAmount||0),previouslyResolved:0,unresolvedAmount:money(snapshot.unapprovedAmount||0),existingSupportOptions:await supportOptions({query},clientId,{...assessment,source_authority_snapshot:snapshot},snapshot.authorityClassification||{supportingSources:[]})});}
       const unsupported=money(sourceAuthority.unapprovedCertifiedGross||0),notified=paymentNotice?money(paymentNotice.notified_sum):money(totals?.netPayment||0),intendedPayment=intended?money(intended.intended_amount):notified;
       items.push({id,certificateId:id,packageId,certificateVersion:Number(document.version),certificateNumber:Number(document.certificateNumber),development:raw.development_name,subcontractor:raw.supplier_label,packageTrade:raw.package_payload?.description||raw.cost_code,costCode:raw.cost_code,dueDate:dateOnly(deadline?.due_date),paymentNoticeDeadline:dateOnly(deadline?.payment_notice_deadline),payLessDeadline:dateOnly(deadline?.pay_less_notice_deadline),finalPaymentDate:dateOnly(deadline?.final_date_for_payment),submittedBy:document.submittedBy,submittedAt:document.submittedAt,contractorApplication:money(application.comparison?.applicationCurrentGross??application.application?.currentPeriodGrossClaimed??0),applicationDifference:money(application.comparison?.difference??0),orderedWorks:money(sourceAuthority.orderedWorkGross??totals?.matrixGrossThisCertificate??0),variations:money(sourceAuthority.variationAssessmentGross??assessments.reduce((sum,item)=>sum+Number(item.signed_current_assessment||0),0)),otherAssessed:money(sourceAuthority.paymentDiscoveredGross||0),appliedPriorAuthority:fromPence(lines.reduce((sum,line)=>sum+toPence(line.appliedPriorAuthority),0)),gross:money(totals?.grossWorksThisCertificate||0),retention:money(totals?.retention||0),recoveries:money(totals?.recoveryDeductionSigned||0),vat:money(totals?.vat||0),net:money(totals?.netPayment||0),notifiedSum:notified,intendedPayment,payLessReduction:fromPence(toPence(notified)-toPence(intendedPayment)),unapprovedAtLock:unsupported,newCommercialAuthorityProposed:unsupported,cashAmountProposed:intendedPayment,priorCashAuthority:0,releaseStatus:'not_released',workflowState:'awaiting_approval',statusSummary:hardBlockers.length?'Approval blocked':ready.warnings.length?`${ready.warnings.length} warning${ready.warnings.length===1?'':'s'}`:'Awaiting Approval',eligible:hardBlockers.length===0,warnings:ready.warnings,hardBlockers,reasons:hardBlockers,noticeEvaluation:ready.noticeEvaluation,lines});
       continue;
@@ -183,6 +192,8 @@ async function listQueue(clientId, auth) {
       JOIN payment_authority_runs r ON r.id=d.run_id AND r.client_id=d.client_id
       LEFT JOIN package_variation_account_authority_allocations a ON a.client_id=l.client_id AND a.payment_authority_decision_line_id=l.id AND a.allocation_kind='authority'
       WHERE l.client_id=$1 AND l.certificate_id=$2 AND l.signed_new_commercial_authority<>0 ORDER BY d.approved_at,d.id,l.id`,[clientId,id])).rows;
+    const currentAssessments=await require('./variationAccountCertificateAssessmentRepository').listAssessments(clientId,facts.certificate.package_id,facts.certificate.id);
+    const liveClassifications=await require('./variationAccountCertificateAuthority').loadVariationAssessmentAuthority(clientId,facts.certificate.package_id,facts.certificate.id,currentAssessments);
     const exceptionalByAssessment=exceptionalRows.reduce((map,row)=>{const granted=money(row.signed_new_commercial_authority),reversed=money(row.reversed_amount),remaining=fromPence(toPence(granted)-Math.sign(toPence(granted))*Math.abs(toPence(reversed)));const decision={decisionId:row.decision_id,runId:row.run_id,runReference:row.run_reference,authorityAllocationId:row.authority_allocation_id,sourceType:row.source_type,sourceReference:row.source_reference_snapshot,unsupportedAtSubmission:money(row.signed_unapproved_at_lock),authorityGranted:granted,reversedAmount:reversed,activeAuthority:remaining,status:toPence(reversed)===0?'active':Math.abs(toPence(reversed))>=Math.abs(toPence(granted))?'reversed':'partially_reversed',reason:row.basis,approvedBy:{userId:row.approved_by_user_id,membershipId:row.approved_by_membership_id,providerUserId:row.approved_by_provider_user_id,displayName:row.approved_by_display_name,roleKey:row.approved_role_key},approvedAt:row.approved_at};if(!map.has(row.assessment_id))map.set(row.assessment_id,[]);map.get(row.assessment_id).push(decision);return map;},new Map());
     const lines = [];
     for (const assessment of facts.assessments) {
@@ -194,7 +205,7 @@ async function listQueue(clientId, auth) {
         authorityEnvelope: money(snapshot.authorityClassification?.effectiveRecognisedAuthority || snapshot.priorAuthority || 0),
         unapprovedAtLock: money(snapshot.unapprovedAmount || 0),previouslyResolved:fromPence(resolved),unresolvedAmount:fromPence(toPence(snapshot.unapprovedAmount||0)-resolved),
         exceptionalAuthorityDecisions: exceptionalByAssessment.get(assessment.id)||[],
-        existingSupportOptions: await supportOptions({ query }, clientId, assessment) });
+        existingSupportOptions: await supportOptions({ query }, clientId, assessment, liveClassifications.get(assessment.id)) });
     }
     const sourceAuthority = facts.certificate.payload?.sourceAuthoritySnapshot || {};
     const application = facts.certificate.payload?.lockedApplicationSnapshot || {};
@@ -268,8 +279,11 @@ async function reverseDecision(clientId,decisionId,body,auth){
   requireActor(auth,PERMISSIONS.PAYMENT_AUTHORITY_REVERSE);
   const reason=clean(body.reason),key=clean(body.idempotencyKey);if(!reason||!key)return fail(400,'Reversal reason and idempotency key are required.');
   const db=await pool.connect();try{await db.query('BEGIN');
+    const integrityPackage=(await db.query('SELECT package_id FROM payment_authority_decisions WHERE client_id=$1 AND id=$2',[clientId,decisionId])).rows[0];
+    if(integrityPackage)await require('./variationCertificationIntegrity').lockPackage(db,clientId,integrityPackage.package_id);
     const original=(await db.query(`SELECT * FROM payment_authority_decisions WHERE client_id=$1 AND id=$2 AND decision_kind='authority' FOR UPDATE`,[clientId,decisionId])).rows[0];
     if(!original){await db.query('ROLLBACK');return fail(404,'Original Payment Authority not found.');}
+    if((await db.query('SELECT 1 FROM package_variation_account_authority_substitutions s JOIN package_variation_account_authority_allocations a ON a.client_id=s.client_id AND a.id=s.predecessor_allocation_id JOIN payment_authority_decision_lines l ON l.client_id=a.client_id AND l.id=a.payment_authority_decision_line_id WHERE s.client_id=$1 AND l.decision_id=$2 LIMIT 1',[clientId,decisionId])).rowCount){await db.query('ROLLBACK');return fail(409,'Payment Authority has been formalised. Commercial review is required before reversing cash and commercial authority together.');}
     if((await db.query('SELECT 1 FROM payment_authority_decisions WHERE client_id=$1 AND reverses_decision_id=$2',[clientId,decisionId])).rows[0]){await db.query('ROLLBACK');return fail(409,'Payment Authority has already been reversed.');}
     const run=(await db.query(`INSERT INTO payment_authority_runs(client_id,run_reference,idempotency_key,status,summary,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name,completed_at) VALUES($1,$2,$3,'completed','{}',$4,$5,$6,$7,NOW()) RETURNING *`,[clientId,`PAR-REV-${Date.now()}`,`run:${key}`,...actor(auth)])).rows[0];
     const reversalSnapshot=original.source_snapshot;
@@ -303,6 +317,11 @@ async function approveDecision(db, clientId, runId, input, auth, options = {}) {
     if(duplicate.certificate_id!==input.certificateId || (input.packageId && duplicate.package_id!==input.packageId))return fail(409,'Idempotency key belongs to another certificate/package.');
     return {ok:true,status:200,decisionId:duplicate.id,idempotent:true,...(preparation.enabled()?{noticePreparation:await preparation.resultForDecision(db,clientId,duplicate.id)}:{})};
   }
+  const history=await require('./variationCertificationIntegrity').loadPositions(db,clientId,facts.certificate.package_id);
+  const currentAssessments=await require('./variationAccountCertificateAssessmentRepository').listAssessments(clientId,facts.certificate.package_id,facts.certificate.id,db,history);
+  try{await require('./variationCertificationIntegrity').validateCertificate(db,clientId,facts.certificate.package_id,facts.certificate,currentAssessments,history);}catch(error){if(error.status)return fail(error.status,error.message);throw error;}
+  const currentAuthority=await require('./variationAccountCertificateAuthority').loadVariationAssessmentAuthority(clientId,facts.certificate.package_id,facts.certificate.id,currentAssessments,db,history);
+  for(const assessment of facts.assessments){const live=currentAuthority.get(assessment.id),frozen=assessment.source_authority_snapshot||{};if(!live||Math.abs(toPence(live.priorAuthority))<Math.abs(toPence(frozen.priorAuthority)))return fail(409,'Variation authority changed since certificate lock. Commercial reconciliation is required before Payment Authority.');}
   if (!ready.eligible) return fail(409, ready.reasons.join(' '));
   const cash = toPence(input.cashAmount), remainingCash = toPence(ready.intendedPayment) - toPence(facts.priorCash);
   if (!cash || Math.sign(cash) !== Math.sign(remainingCash) || Math.abs(cash) > Math.abs(remainingCash)) return fail(409, 'Cash authority exceeds the unresolved intended payment.');
@@ -311,20 +330,26 @@ async function approveDecision(db, clientId, runId, input, auth, options = {}) {
   for (const assessment of facts.assessments) {
     const line = requested.get(assessment.id), snapshot = assessment.source_authority_snapshot || {};
     if (!line) return fail(400, 'Every Locked VA assessment requires an explicit decision line.');
-    const unapproved = toPence(snapshot.unapprovedAmount || 0)-(await priorResolved(db,clientId,assessment.id)), options = await supportOptions(db, clientId, assessment), supports = [];
-    let supported = 0;
+    const unapproved = toPence(snapshot.unapprovedAmount || 0)-(await priorResolved(db,clientId,assessment.id)), options = await supportOptions(db, clientId, assessment, currentAuthority.get(assessment.id)), supports = [];
+    let supported = 0;const selectedSupport=new Set();
     for (const usage of line.supportUsages || []) {
       const source = options.find(option => option.id === usage.allocationId), amount = toPence(usage.amount);
+      if (selectedSupport.has(usage.allocationId))return fail(409,'The same support allocation cannot be selected twice.');selectedSupport.add(usage.allocationId);
       if (!source || !amount || Math.sign(amount) !== Math.sign(unapproved) || Math.abs(amount) > Math.abs(toPence(source.availableAmount))) return fail(409, 'Existing CE/VO support is invalid or exceeds available authority.');
       supported += amount; supports.push({ source, amount: fromPence(amount) });
     }
+    const frozenPrior=toPence(snapshot.priorAuthority),livePrior=toPence(currentAuthority.get(assessment.id)?.priorAuthority);
+    const additionalPrior=Math.sign(livePrior)===Math.sign(unapproved)?Math.max(0,Math.abs(livePrior)-Math.abs(frozenPrior)):0;
+    if(Math.abs(supported)>additionalPrior)return fail(409,'Existing support has already been consumed by certification or is not newly available for this locked assessment.');
     const newly = toPence(line.newCommercialAuthority);
+    const live=currentAuthority.get(assessment.id);
     const exceptionalDecision = clean(line.exceptionalAuthorityDecision);
     const exceptionalReason = clean(line.exceptionalAuthorityReason);
     if (unapproved && exceptionalDecision !== 'approve') return fail(400, 'Each unsupported VA assessment requires an explicit exceptional-authority decision.');
     if (newly && !exceptionalReason) return fail(400, 'A human commercial reason is required for exceptional authority.');
-    if ((supported || newly) && Math.sign(supported || newly) !== Math.sign(unapproved)) return fail(409, 'Authority sign must match the locked assessment.');
+    if ((supported && Math.sign(supported)!==Math.sign(unapproved)) || (newly && Math.sign(newly)!==Math.sign(unapproved))) return fail(409, 'Authority sign must match the locked assessment.');
     if (Math.abs(supported + newly) > Math.abs(unapproved)) return fail(409, 'Support plus new Payment Authority exceeds the locked unapproved assessment.');
+    if(live&&Math.abs(newly)>Math.abs(toPence(live.unapprovedAmount)))return fail(409,'New Payment Authority exceeds the currently unsupported assessment. Refresh and use existing formal support where applicable.');
     const basis = newly ? exceptionalReason : clean(line.basis);
     if (!basis) return fail(400, 'Each VA decision line requires a basis.');
     frozen.push({ assessment, snapshot, unapproved, supported, newly, supports, basis, exceptionalDecision: exceptionalDecision || null, exceptionalReason: exceptionalReason || null });
@@ -418,6 +443,7 @@ async function approveSubmittedCertificate(clientId, body, auth, options = {}) {
       const retry = (await query('SELECT id,run_id,certificate_id FROM payment_authority_decisions WHERE client_id=$1 AND idempotency_key=$2',[clientId,idempotencyKey])).rows[0];
       if (retry?.certificate_id === certificateId) return {ok:true,status:200,idempotent:true,decisionId:retry.id,runId:retry.run_id,certificateId,certificateStatus:'locked',...(preparation.enabled()?{noticePreparation:await preparation.resultForDecision({query},clientId,retry.id)}:{})};
     }
+    if(error.status||error.httpStatus)return fail(error.status||error.httpStatus,error.message);
     throw error;
   } finally { db.release(); }
 }
