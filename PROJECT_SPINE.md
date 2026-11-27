@@ -1,5 +1,10 @@
 # BuildLite Project Spine
 
+## Established deployment controls - 26 November 2026
+
+Established hosting control (Product Owner confirmed 26 November 2026): Render is ALWAYS deployed manually by selecting a specific commit. Netlify builds automatically after a push, but publication is manual. A push or successful Netlify build is not a live release. For schema releases, migrate before selecting the new Render commit, then manually publish the matching Netlify build after API readiness. Follow Operations Manual section 8 Category B for migration 073; no fresh restore or exhaustive comparisons. No hosted action is performed by this documentation update.
+
+
 ## 26 November 2026 - release procedure and Main checkpoint
 
 The [Technical Operations Manual, section 8](docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) is the single authoritative A/B/C release procedure. Routine additive migrations require current backup/recovery availability, not a fresh isolated restore and exhaustive source comparison every time.

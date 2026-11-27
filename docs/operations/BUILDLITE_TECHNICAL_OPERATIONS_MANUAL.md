@@ -209,7 +209,7 @@ PostgreSQL 18 (Render-managed)
 |---|---|---|---|
 | **GitHub** | Source control. Remote `origin` = `github.com/David-morris266/buildlite-po` | [V] git remote | Branch protection, collaborators, and whether pushes trigger deploys: **VERIFY** |
 | **Netlify** | Hosts the built SPA (`client/dist`) with `/* /index.html 200` fallback | [V] `client/public/_redirects`, `docs/HOSTED_PILOT_RUNBOOK.md` | Site names, base dir, build command, branch, `VITE_*` values, custom domains: **VERIFY** for each environment |
-| **Render (web service)** | Runs the API: `npm start` in `server/` | [V] `server/package.json`; documented host `buildlite-po-api.onrender.com` (`README.md`, `client/.env.example`) | Service names, build/start commands, root dir, health-check path, env vars, auto-deploy branch: **VERIFY**. The documented host is historical and may or may not be Owner-UAT's current API |
+| **Render (web service)** | Runs the API: `npm start` in `server/` | [V] `server/package.json`; documented host `buildlite-po-api.onrender.com` (`README.md`, `client/.env.example`) | Service names, build/start commands, root dir, health-check path, env vars, Render deployment is manual commit selection; Netlify builds automatically and publication is manual [O, 26 November 2026]. Other listed settings: **VERIFY**. The documented host is historical and may or may not be Owner-UAT's current API |
 | **Render PostgreSQL** | Commercial database. Major version 18 [O] | Historic name `buildlite_po_db` (`docs/DATABASE.md`, `README.md`) | Instance names, plan, backup/PITR policy, retention, region: **VERIFY**. Not documented anywhere |
 | **Clerk** | Identity: sign-in, sign-up, invitations, verified email | [V] `@clerk/express`, `@clerk/react`, `authAdapters.js` | Instances per environment (dev/prod keys), allowed origins/redirects, sign-in methods, administrators: **VERIFY** |
 | **Cloudflare** | **Not referenced anywhere in the repository** [V] | — | Role (DNS, proxy/WAF, registrar) and domains covered: **VERIFY** |
@@ -594,7 +594,7 @@ An additive filename alone does not establish category B: review constraints, tr
 **B - Routine additive migration**
 1. Review and test the migration using the existing runner locally and focused tests/build. Confirm old API compatibility while migration runs and matching frontend/API compatibility.
 2. With release authority covering the migration and target, commit/push the intended release. Confirm correct hosted database, current frontier and expected pending migrations. Confirm current backup/recovery availability (section 7.4).
-3. Apply the approved pending files with the existing transactional runner (section 7.2), **before activating the matching API**. Coordinate provider deployment controls so pushing cannot publish a schema-dependent API first. Use approved pre-deploy execution only if configured and verified under section 8.5; otherwise use the existing manual migration procedure before releasing the new API.
+3. Apply the approved pending files with the existing transactional runner (section 7.2), **before activating the matching API**. Render manual commit selection and Netlify manual publication are the established controls; pushing or building does not publish the new API/frontend. Use approved pre-deploy execution only if configured and verified under section 8.5; otherwise use the existing manual migration procedure before releasing the new API.
 4. Deploy the matching application(s); verify expected migration frontier and API `/health` ready, followed by a focused feature check. Record SHA alignment, backup reference and results.
 
 **C - High-risk/destructive migration**
@@ -607,6 +607,9 @@ A failed transaction is not an instruction to restore. Preserve evidence and fol
 
 ### 8.5 Render / Netlify execution and pre-deploy assessment
 
+**Established deployment arrangement (Product Owner confirmation, 26 November 2026):** Render is ALWAYS manually deployed by selecting the specific approved commit. Netlify builds automatically after Git pushes, but is manually published. Push/build does not activate either application tier. Do not treat this arrangement as unknown or require repeated infrastructure investigation without evidence of change. Apply migrations first, manually select the matching Render commit, verify API readiness, then manually publish its matching Netlify build.
+
+
 Deploy the approved SHA to the intended provider services; verify actual publication rather than assuming a push deployed. Keep authority flags and API URL bound to the correct environment. Render being live is insufficient: check `/health` for ready and the expected frontier. Check the affected frontend at normal zoom and its intended API connection. Record actual frontend/API SHAs or provider deploy IDs; never estimate them.
 
 Render documents pre-deploy commands for **paid** web services, private services and background workers. They run after build, before activation, in a separate instance without attached persistent disks; filesystem changes are not carried into the running service. Failure fails the deploy, preserving the previous successful deployment. Pre-deploy has a 30-minute limit. See [Render deploy documentation](https://render.com/docs/deploys#pre-deploy-command).
@@ -616,6 +619,10 @@ Render documents pre-deploy commands for **paid** web services, private services
 Until separately approved/configured, retain manual migrate-before-API-activation sequencing. Render pre-deploy can avoid `migration_behind` downtime only once its availability, permissions, compatibility and release controls are confirmed; it is not assumed enabled.
 
 Record release category, authority, target, SHA/deploy IDs, frontier before/after, applicable backup reference, checks and outcome in the release log and CURRENT_STATE. Do not duplicate provider checks across multiple checklists.
+
+#### Migration 073 historical checkpoint
+
+Product Owner subsequently confirmed deployment of `e99576907426e9acd7e3f5e60e1487f0a0cf37eb`, migration frontier 073 and API healthy. The earlier local external-connection attempt failed without executing a migration; its one-off command is superseded and is not a standing release procedure. Use section 8.4 for future releases. No migration or hosted verification is repeated by this documentation update.
 
 ### 8.6 Rollback
 
@@ -936,7 +943,7 @@ Each item must be answered from the provider dashboards or by the Product Owner.
 
 | ID | Question |
 |---|---|
-| V-D1 | Which branch, if any, auto-deploys on Render and Netlify for each environment? Manual or automatic? |
+| V-D1 | Resolved by Product Owner: Render ALWAYS uses manual deployment of a selected commit; Netlify builds automatically, with manual publication. See section 8.5. |
 | V-D2 | Render build/start commands, root directory, health-check path (`/health`?), and confirmation that `NODE_ENV=production` is set on every hosted API |
 | V-D3 | Exact `VITE_*` values on each Netlify site, especially CE/Matrix/Certificate/Ledger = `true` |
 | V-D4 | Resolved for Main: frontend/API alignment at `d0cb885231596dababbcc079c47e18d41c363425`, frontier 072 and health ready reported 26 November [O]. |
@@ -977,6 +984,10 @@ Each item must be answered from the provider dashboards or by the Product Owner.
 ---
 
 ## 16. Maintenance procedure and log
+
+### 26 November 2026 - deployment control clarification
+
+Product Owner confirmed Render manual deployment of a selected commit and Netlify automatic builds/manual publication. Recorded as established policy in section 8.5 and governing instructions. The one-off external-connection migration 073 instructions were superseded after connection failure and the owner-reported successful 073 release; see section 8.5. Documentation only; no hosted actions or activation.
 
 ### 26 November 2026 - version 1.2
 

@@ -1,5 +1,10 @@
 # BuildLite Current State
 
+## Established deployment controls - 26 November 2026
+
+Established hosting control (Product Owner confirmed 26 November 2026): Render is ALWAYS deployed manually by selecting a specific commit. Netlify builds automatically after a push, but publication is manual. A push or successful Netlify build is not a live release. For schema releases, migrate before selecting the new Render commit, then manually publish the matching Netlify build after API readiness. Historical migration 073 instructions below are superseded by the owner-reported 27 November checkpoint: e99576907426e9acd7e3f5e60e1487f0a0cf37eb deployed, frontier 073 and API healthy. Controlled UAT subsequently demonstrated automatic preparation; both dispatch suspensions remain enabled and provider approval remains false. No hosted action or activation is performed by this documentation/document-correction commit.
+
+
 ## 26 November 2026 - Slice 3 final closeout and controlled commit/push
 
 Authorised locally: approval-led initial notice issue, company email adapter, versioned dispatch settings, verified contractual recipients and Notice Outbox. Draft additive migration 073 tested only on guarded `buildlite_test`; hosted frontier remains the reported 072. Controlled commit/push authorised after final corrections and tests. No hosted/provider changes, live emails, deployment or activation authorised. All preparation/dispatch activation remains disabled; Wave C3 remains PAUSED.

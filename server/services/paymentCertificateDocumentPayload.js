@@ -41,7 +41,10 @@ async function buildPaymentCertificateRenderPayload(db, client, packageId, certi
   const previousCertified=schedule?schedule.totals.previousCertified:priorCertificates.reduce((sum,row)=>sum+Math.round(Number(row.gross_value)*100),0)/100;
   const certifiedToDate=schedule?schedule.totals.certifiedToDate:Math.round((previousCertified+money(certificate.gross_value))*100)/100;
   const supplierData={...object(supplier?.payload),name:supplier?.name||pkg.supplier_label||pkg.supplier_id};
-  const poData=object(po?.payload),developmentData=object(development?.payload),brand=await getBrandContextForClient(client.id,client,db);
+  // Resolve the contracting tenant even when a background worker has only its ID.
+  const company=(await db.query('SELECT id,name FROM clients WHERE id=$1',[client.id])).rows[0];
+  if(!company?.name?.trim())return {ok:false,status:409,message:'Contracting company identity is unavailable; no payer can be inferred.'};
+  const poData=object(po?.payload),developmentData=object(development?.payload),brand=await getBrandContextForClient(client.id,company,db);
   const application=object(payload.lockedApplicationSnapshot),terms=object(payload.lockedGoverningTermsSnapshot);
   const applicationAmount=money(application.comparison?.applicationCurrentGross??application.application?.currentPeriodGrossClaimed);
   const assessedGross=money(certificate.gross_value);
@@ -49,7 +52,7 @@ async function buildPaymentCertificateRenderPayload(db, client, packageId, certi
   const applicationDifference=applicationComparable?assessedGross-applicationAmount:null;
   const reference=`PC-${certificate.certificate_number}`;
   const presentation={
-    payer:{name:brand.company,address:brand.address,companyNumber:brand.companyNo,vatNumber:brand.vatNo,phone:brand.phone,email:brand.email,website:brand.website,logo:brand.logo,accentColor:brand.color,footer:brand.strapline},
+    payer:{name:brand.contractingCompany,address:brand.address,companyNumber:brand.companyNo,vatNumber:brand.vatNo,phone:brand.phone,email:brand.email,website:brand.website,logo:brand.logo,accentColor:brand.color,footer:brand.strapline},
     payee:{id:pkg.supplier_id,name:supplierData.name,address:addressOf(supplierData),contactName:supplierData.contactName||'',email:supplierData.email||supplierData.contactEmail||'',phone:supplierData.phone||supplierData.contactPhone||''},
     development:{id:development?.id||pkg.development_id,number:development?.job_number||pkg.development_number||'',name:development?.development_name||pkg.development_name||pkg.development_id,address:addressOf(developmentData.siteAddress||developmentData.address||developmentData)},
     package:{id:pkg.id,description:pkg.payload?.description||poData.description||poData.title||'',costCode:pkg.cost_code,poReference:po?.po_number||'',orderKey:pkg.order_key},

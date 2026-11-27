@@ -15,7 +15,8 @@ const clean = value => String(value ?? '').trim();
 const financialHash = c => hashCanonicalJson(Object.fromEntries(['gross_value','retention','recovery_signed','vat','net_value'].map(key=>[key,c[key]==null?null:Number(c[key])])));
 const actor = auth => ({userId:auth.userId,membershipId:auth.membershipId,providerUserId:auth.providerUserId,displayName:auth.displayName,roleKey:auth.roleKey});
 function basisFor(c) {
-  return `Certificate ${c.certificate_number}: measured works and individual variation assessments in the frozen certificate valuation. Gross GBP ${Number(c.gross_value).toFixed(2)}; retention GBP ${Number(c.retention).toFixed(2)}; recovery/contra GBP ${Number(c.recovery_signed).toFixed(2)}; VAT GBP ${Number(c.vat).toFixed(2)}; net GBP ${Number(c.net_value).toFixed(2)}. The locked valuation and assessment reasons form the calculation evidence.`;
+  const sterling=value=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(Number(value));
+  return `Certificate ${c.certificate_number}: assessed works and variations ${sterling(c.gross_value)}, less retention ${sterling(c.retention)}; recovery / contra adjustment ${sterling(c.recovery_signed)}; VAT ${sterling(c.vat)}. Notified sum: ${sterling(c.net_value)}. See the locked certificate valuation and individual assessment reasons for the calculation basis.`;
 }
 function evaluatePreparation(facts, auth, confirmed, now=new Date()) {
   const c=facts.certificate, d=facts.deadline, terms=d?.governing_terms_snapshot || {}, config=noticeReadiness(terms);
@@ -74,8 +75,10 @@ async function persist(db,clientId,decision,facts,auth,plan) {
   if(plan.dispatch && plan.dispatch.policyId!==(companyPolicy?.id||null))throw Object.assign(new Error('Company notice policy changed; refresh Payment Approval.'),{status:409});
   const contractualRecipient=await dispatch.recipientForInstruction(db,clientId,c.package_id);
   if(plan.dispatch && hashCanonicalJson(plan.dispatch.recipient)!==hashCanonicalJson(contractualRecipient))throw Object.assign(new Error('Contractual recipient changed; refresh Payment Approval.'),{status:409});
+  const commercialReference=plan.outcome==='prepare'?await require('./paymentNoticeReference').allocateNoticeReference(db,clientId,c.package_id,c.certificate_number,'payment_notice',presentation.package.poReference):null;
   const row={client_id:clientId,decision_id:decision.id,certificate_id:c.id,package_id:c.package_id,deadline_snapshot_id:facts.deadline?.id||null,outcome:plan.outcome,notified_sum:plan.notifiedSum??null,basis:plan.basis||null,owner_membership_id:auth.membershipId,
     authority:{contractualRecipient,schemaVersion:1,authorityRule:'approval_led_initial_notice_v1',companyPolicyVersion:companyPolicy?.id||null,actor:actor(auth),reasons:plan.reasons,documentType:plan.documentType||null,certificateVersion:Number(c.version),financialHash:financialHash(c),certificatePayloadHash:hashCanonicalJson(c.payload),termsHash:hashCanonicalJson(facts.deadline?.governing_terms_snapshot||{}),deadline:dateOnly(facts.deadline?.payment_notice_deadline),presentation,approvalSourceHash:decision.source_snapshot_sha256,existingNoticeSnapshotId:facts.paymentNotice?.id||null}};
+  row.authority.commercialReference=commercialReference;
   const instruction=(await db.query(`INSERT INTO payment_notice_instructions(client_id,decision_id,certificate_id,package_id,deadline_snapshot_id,outcome,notified_sum,basis,authority,authority_sha256,hash_scheme,owner_membership_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,[clientId,decision.id,c.id,c.package_id,row.deadline_snapshot_id,row.outcome,row.notified_sum,row.basis,JSON.stringify(row.authority),hashCanonicalJson(signed(row)),CANONICAL_JSON_SHA256_V1,auth.membershipId])).rows[0];
   if (instruction.outcome==='prepare') await db.query('INSERT INTO payment_notice_preparation_jobs(client_id,instruction_id) VALUES($1,$2)',[clientId,instruction.id]);
@@ -118,7 +121,7 @@ async function buildInstructionPayload(db,job) {
   const d=(await db.query('SELECT * FROM package_payment_certificate_deadline_snapshots WHERE client_id=$1 AND id=$2',[i.client_id,i.deadline_snapshot_id])).rows[0];
   if (!d || !dateOnly(d.payment_notice_deadline) || dateOnly(d.payment_notice_deadline)<londonDate(new Date())) throw new Error('Notice deadline has passed or is unavailable; commercial review is required before preparation.');
   if (Number(c.version)!==i.authority.certificateVersion || financialHash(c)!==i.authority.financialHash || hashCanonicalJson(c.payload)!==i.authority.certificatePayloadHash || hashCanonicalJson(d?.governing_terms_snapshot||{})!==i.authority.termsHash) throw new Error('Frozen certificate or terms evidence does not match the instruction.');
-  const reference=`PN-${i.id}`;
+  const reference=i.authority.commercialReference||`PN-${i.id}`;
   const notice={reference,status:'prepared',notifiedSum:Number(i.notified_sum),basisOfCalculation:i.basis,
     assessed:{gross:Number(c.gross_value),retention:Number(c.retention),recoveries:Number(c.recovery_signed),vat:Number(c.vat),net:Number(c.net_value)},
     timetable:{contractualValuationDate:dateOnly(d.contractual_valuation_date),dueDate:dateOnly(d.due_date),paymentNoticeDeadline:dateOnly(d.payment_notice_deadline),finalDateForPayment:dateOnly(d.final_date_for_payment)},terms:d.governing_terms_snapshot,

@@ -261,6 +261,62 @@ async function approveAndPrepareDispatch(f){
  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{confirmNoticePreparation:true}),f.auth);assert.equal(approved.ok,true,approved.message);
  await preparation.processOne({clientId:f.ids.client,render:fakePdf});return approved;
 }
+
+test('notice documents freeze the contracting payer and PO reference through preparation and final issue',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('DOCUMENT-IDENTITY',async f=>{
+  await pool.query('UPDATE clients SET name=$2 WHERE id=$1',[f.ids.client,'Valhalla Homes Ltd']);
+  await approveAndPrepareDispatch(f);
+  const instruction=(await pool.query('SELECT * FROM payment_notice_instructions WHERE client_id=$1',[f.ids.client])).rows[0];
+  const prepared=(await pool.query('SELECT * FROM commercial_documents WHERE client_id=$1',[f.ids.client])).rows[0];
+  const reference=instruction.authority.commercialReference;
+  assert.equal(reference,`PN-${prepared.render_payload.presentation.package.poReference}-01`);
+  assert.equal(prepared.document_reference,reference);
+  assert.equal(prepared.render_payload.presentation.payer.name,'Valhalla Homes Ltd');
+  assert.equal(prepared.render_payload.notice.basisOfCalculation,instruction.basis);
+  assert.match(instruction.basis,/£1,000.00/);assert.doesNotMatch(instruction.basis,/GBP/);
+  await pool.query('UPDATE clients SET name=$2 WHERE id=$1',[f.ids.client,'Changed company display']);
+  await dispatch.processOne({clientId:f.ids.client,render:fakePdf});
+  const job=await dispatchRow(f);assert.equal(job.status,'ready',job.reason);
+  const final=(await pool.query('SELECT * FROM commercial_documents WHERE id=$1',[job.document_id])).rows[0];
+  assert.equal(final.document_reference,reference);
+  assert.equal(final.render_payload.presentation.payer.name,'Valhalla Homes Ltd');
+  assert.equal(final.render_payload.notice.notifiedSum,1140);
+  assert.equal(final.render_payload.notice.basisOfCalculation,instruction.basis);
+  assert.deepEqual((await pool.query('SELECT binary_data FROM commercial_documents WHERE id=$1',[prepared.id])).rows[0].binary_data,prepared.binary_data);
+ });
+});
+
+test('legacy immutable instructions keep their original UUID reference, payer and authorised basis',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('LEGACY-DOCUMENT',async f=>{
+  await approveAndPrepareDispatch(f);
+  const legacy=structuredClone((await pool.query('SELECT * FROM payment_notice_instructions WHERE client_id=$1',[f.ids.client])).rows[0]);
+  delete legacy.authority.commercialReference;
+  legacy.authority.presentation.payer.name='Original frozen payer';
+  legacy.basis='Original authorised GBP 1140.00 basis';
+  const hash=require('../services/canonicalJsonIntegrity').hashCanonicalJson;
+  legacy.authority_sha256=hash({clientId:legacy.client_id,decisionId:legacy.decision_id,certificateId:legacy.certificate_id,packageId:legacy.package_id,deadlineSnapshotId:legacy.deadline_snapshot_id,outcome:legacy.outcome,notifiedSum:Number(legacy.notified_sum),basis:legacy.basis,ownerMembershipId:legacy.owner_membership_id,authority:legacy.authority});
+  const db={query(sql,args){return sql==='SELECT * FROM payment_notice_instructions WHERE client_id=$1 AND id=$2'?Promise.resolve({rows:[legacy]}):pool.query(sql,args);}};
+  const built=await preparation.buildInstructionPayload(db,{client_id:f.ids.client,instruction_id:legacy.id});
+  assert.equal(built.reference,`PN-${legacy.id}`);
+  assert.equal(built.payload.presentation.payer.name,'Original frozen payer');
+  assert.equal(built.payload.notice.basisOfCalculation,legacy.basis);
+ });
+});
+
+test('commercial references reserve revisions across manual and automated evidence without renumbering history',async t=>{
+ if(!isDbConfigured())return t.skip();await dispatchFixture('DOCUMENT-REFERENCE',async f=>{
+  await approveAndPrepareDispatch(f);
+  const instruction=(await pool.query('SELECT * FROM payment_notice_instructions WHERE client_id=$1',[f.ids.client])).rows[0];
+  const db=await pool.connect();try{await db.query('BEGIN');
+   const allocate=require('../services/paymentNoticeReference').allocateNoticeReference;
+   const po=instruction.authority.presentation.package.poReference;
+   assert.equal(await allocate(db,f.ids.client,f.ids.package,1,'payment_notice',po),`${instruction.authority.commercialReference}-R02`);
+   assert.equal(await allocate(db,f.ids.client,f.ids.package,1,'pay_less_notice',po),`PLN-${po}-01`);
+   assert.equal(await allocate(db,f.ids.client,f.ids.package,1,'payment_notice','S0017'),'PN-S0017-01');
+   await db.query('ROLLBACK');
+  }finally{db.release();}
+ });
+});
 async function withRecoveryPrincipal(f,work){
  const user=(await pool.query("INSERT INTO buildlite_users(auth_provider,provider_user_id,email_snapshot,display_name,status) VALUES('clerk',$1,'recovery@test.invalid','Authorised Recovery User','active') RETURNING *",['recovery-'+randomUUID()])).rows[0];
  const role=(await pool.query("SELECT id FROM roles WHERE key='commercial_manager'")).rows[0];
@@ -521,7 +577,7 @@ test('Slice 2 combined approval freezes one instruction/job; replay and concurre
   const again=await repository.approveSubmittedCertificate(fixture.ids.client,input,fixture.auth);assert.equal(again.noticePreparation.instructionId,original.instructionId);
   let renders=0;const render=async(...args)=>{renders++;return fakePdf(...args);};await Promise.all([preparation.processOne({clientId:fixture.ids.client,render}),preparation.processOne({clientId:fixture.ids.client,render})]);
   assert.equal(renders,1);const result=await preparation.resultForDecision(pool,fixture.ids.client,first.decisionId);assert.equal(result.status,'completed');
-  const doc=(await pool.query('SELECT * FROM commercial_documents WHERE id=$1',[result.documentId])).rows[0];assert.equal(doc.status,'generated');assert.equal(doc.issued_at,null);assert.equal(doc.render_payload.notice.notifiedSum,1140);assert.match(doc.render_payload.notice.basisOfCalculation,/Gross GBP 1000.00/);assert.equal(doc.source_authority_id,original.instructionId);
+  const doc=(await pool.query('SELECT * FROM commercial_documents WHERE id=$1',[result.documentId])).rows[0];assert.equal(doc.status,'generated');assert.equal(doc.issued_at,null);assert.equal(doc.render_payload.notice.notifiedSum,1140);assert.match(doc.render_payload.notice.basisOfCalculation,/assessed works and variations \u00a31,000.00/);assert.equal(doc.source_authority_id,original.instructionId);
   assert.equal(Number((await pool.query('SELECT count(*) n FROM package_payment_notices WHERE client_id=$1',[fixture.ids.client])).rows[0].n),0);
   await assert.rejects(pool.query("UPDATE payment_notice_instructions SET basis='rewritten' WHERE id=$1",[original.instructionId]),/immutable/);
   const issued=await require('../services/commercialDocumentRepository').issueDocument(fixture.ids.client,doc.id,{}, {auth:{...fixture.auth,permissions:[PERMISSIONS.DOCUMENT_ISSUE]}});assert.equal(issued.ok,false);assert.match(issued.message,/cannot be Issued/);

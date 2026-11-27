@@ -10,6 +10,7 @@ function mapBrandToPdfContext(brandRow, client, logo = null) {
   const address = [brandRow?.address_line1, brandRow?.address_line2, brandRow?.town, brandRow?.county, brandRow?.postcode].filter(Boolean).join(', ');
   return {
     company,
+    contractingCompany: brandRow?.legal_name?.trim() || client?.name?.trim() || null,
     address,
     companyNo: brandRow?.company_number || '',
     vatNo: brandRow?.vat_number || '',
