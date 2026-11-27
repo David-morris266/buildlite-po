@@ -12190,13 +12190,52 @@
 .payment-approval-table tbody tr.payment-approval-detail-row:hover > td { padding: 0; color: #e5edf1; background: #10171b; }
 .payment-approval-detail {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 1rem;
-  padding: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem 2rem;
+  padding: 1.25rem;
   color: #e5edf1;
   background: #10171b;
 }
 .payment-approval-detail section { min-width: 0; }
+.payment-approval-run > .po-table-scroll { container-type: inline-size; }
+.payment-approval-detail { white-space: normal; width: 100cqw; box-sizing: border-box; position: sticky; left: 0; }
+.payment-approval-detail__headline, .payment-approval-detail__decision,
+.payment-approval-detail__provenance { grid-column: 1 / -1; }
+.payment-approval-detail__headline dl, .payment-approval-confirm-totals { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 1rem; }
+.payment-approval-detail .payment-approval-detail__headline dl div, .payment-approval-confirm-totals > div { display: block; padding: .65rem; background: rgba(148,163,184,.07); border-radius: .4rem; }
+.payment-approval-detail .payment-approval-detail__headline dd { text-align: left; margin-top: .35rem; font-size: 1.15rem; }
+.payment-approval-detail dd, .payment-approval-confirm-totals dd { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.payment-approval-detail dt { min-width: 0; }
+.payment-approval-detail__decision { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .65rem 1.5rem; border-top: 1px solid #35434c; padding-top: 1rem; }
+.payment-approval-detail__decision h3, .payment-approval-detail__decision .po-list-feedback { grid-column: 1 / -1; }
+.payment-approval-detail__decision label { display: grid; gap: .35rem; }
+.payment-approval-detail__decision label:has(input[type="checkbox"]) { display: flex; align-items: center; }
+.payment-approval-detail input:not([type="radio"]):not([type="checkbox"]), .payment-approval-detail textarea, .payment-approval-detail select { box-sizing: border-box; width: 100%; min-width: 0; }
+.payment-authority-line--exception { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem 1.5rem; }
+.payment-authority-line--exception > strong, .payment-authority-line--exception > small { grid-column: 1 / -1; }
+.payment-authority-line--exception fieldset { margin: 0; min-width: 0; align-content: start; }
+.payment-authority-line--exception fieldset label { display: flex; align-items: flex-start; gap: .5rem; max-width: none; margin: .2rem 0; }
+.payment-authority-line--exception input[type="radio"] { width: auto; flex: 0 0 auto; margin: .2rem 0 0; }
+.payment-notice-disclosure p { margin: .4rem 0; overflow-wrap: anywhere; }
+.payment-notice-recipient { overflow-wrap: anywhere; }
+.payment-notice-exception { border-left: 3px solid #d89949; padding-left: .65rem; }
+.payment-approval-evidence { margin-top: .6rem; color: #c2ced7; }
+.payment-approval-evidence summary { cursor: pointer; color: #d7e5ed; padding: .3rem 0; }
+.payment-approval-confirm-modal.po-cert-delete { display: flex; flex-direction: column; width: min(960px,calc(100vw - 3rem)); max-width: 960px; max-height: calc(100vh - 3rem); overflow: hidden; box-sizing: border-box; }
+.payment-approval-confirm-modal > :not(.payment-approval-confirm-list) { flex-shrink: 0; }
+.payment-approval-confirm-list { overflow-y: auto; min-height: 0; }
+.payment-approval-confirm-totals { margin: 1rem 0; }
+.payment-approval-confirm-totals dt { color: #b9c8d2; }
+.payment-approval-confirm-totals dd { margin: .4rem 0 0; font-weight: 700; }
+.payment-approval-confirmation { border-top: 1px solid #35434c; padding: .75rem 0; }
+.payment-approval-confirmation h4 { margin: 0 0 .3rem; }
+.payment-approval-confirmation p { margin: .35rem 0; }
+.payment-approval-confirm-modal .modal-actions { border-top: 1px solid #35434c; padding: .75rem 0 0; }
+@media (max-width: 760px) {
+ .payment-approval-detail { grid-template-columns: minmax(0,1fr); }
+ .payment-approval-detail__headline dl, .payment-approval-confirm-totals { grid-template-columns: repeat(2,minmax(0,1fr)); }
+ .payment-authority-line--exception, .payment-approval-detail__decision { grid-template-columns: minmax(0,1fr); }
+}
 .payment-approval-detail h3 { margin: 0 0 .5rem; font-size: .9rem; }
 .payment-approval-detail dl { margin: 0; }
 .payment-approval-detail dl div { display: flex; justify-content: space-between; gap: 1rem; padding: .15rem 0; }

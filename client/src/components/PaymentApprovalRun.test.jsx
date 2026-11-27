@@ -39,6 +39,18 @@ describe('PaymentApprovalRun single commercial approval',()=>{
 });
 
 describe('Slice 1 notice disclosure',()=>{
+ it.each([
+  ['disabled',undefined,'configuration_exception','Automation is not offered'],
+  ['preparation',{outcome:'prepare',notifiedSum:950,basis:'Frozen basis',disclosureHash:'hash'},'future_preparation_supported','PDF only'],
+  ['exception',{outcome:'exception',reasons:['Missing governing configuration']},'configuration_exception','Missing governing configuration'],
+  ['existing',{outcome:'existing_notice'},'existing_issued_notice','Existing issued notice retained'],
+ ])('keeps %s notice consequences accurate without hiding genuine exceptions',async(_name,offer,classification,expected)=>{
+  permissions=['payment_approval_run.view','certificate.lock','payment_authority.approve'];
+  api.getPaymentApprovalQueue.mockResolvedValue([{...base,noticePreparationOffer:offer,noticeEvaluation:{classification,type:'payment_notice',terms:{familyName:'Bound terms'},deadline:{date:'2099-12-01',state:'upcoming'},messages:['A genuine authority restriction.']}}]);
+  const container=document.createElement('div');document.body.append(container);const app=createRoot(container);
+  try{await act(async()=>app.render(<PaymentApprovalRun/>));await act(async()=>button(container,'Review').click());expect(container.textContent).toContain(expected);expect(container.textContent).toContain('A genuine authority restriction.');expect(container.textContent).toContain('provider acceptance does not prove contractual service');expect(api.approveSubmittedCertificate).not.toHaveBeenCalled();}
+  finally{await act(async()=>app.unmount());container.remove();vi.clearAllMocks();}
+ });
  it('keeps notice rows compact and exposes complete evidence in Review and confirmation',async()=>{
   permissions=['payment_approval_run.view','certificate.lock','payment_authority.approve'];
   const noticeEvaluation={type:'payment_notice',classification:'future_preparation_supported',terms:{familyName:'Bound subcontract',versionLabel:'Rev 1'},deadline:{date:'2026-11-21',state:'approaching'},notifiedSum:6200,basis:'Frozen valuation basis',paymentNotice:{reference:'PN-TEST'},messages:['Review notice configuration.']};
@@ -51,13 +63,35 @@ describe('Slice 1 notice disclosure',()=>{
    await act(async()=>button(row,'Review').click());
    const detail=container.querySelector('.payment-approval-detail');expect(detail.textContent).toContain('Bound subcontract Rev 1');expect(detail.textContent).toContain('Frozen valuation basis');expect(detail.textContent).toContain('PN-TEST');expect(detail.textContent).toContain('Review notice configuration.');expect(detail.textContent).toContain('Service unverified');
    await act(async()=>container.querySelector('input[aria-label="Select certificate 1"]').click());await act(async()=>button(container,'Approve & Authorise Selected').click());
-   const dialog=container.querySelector('[role="dialog"]');expect(dialog.textContent).toContain('Bound subcontract Rev 1');expect(dialog.textContent).toContain('does not issue or send a new notice');
+   const dialog=container.querySelector('[role="dialog"]');expect(dialog.textContent).toContain('Bound subcontract Rev 1');expect(dialog.textContent).toContain('does not prepare or send a new notice');
    expect(api.approveSubmittedCertificate).not.toHaveBeenCalled();
   } finally {await act(async()=>app.unmount());container.remove();vi.clearAllMocks();}
  });
 });
 
 describe('Slice 2 preparation authority disclosure',()=>{
+ it('summarises a multi-certificate run without suppressing disclosure or replaying approvals',async()=>{
+  permissions=['payment_approval_run.view','certificate.lock','payment_authority.approve'];
+  const offer={outcome:'prepare',notifiedSum:950,basis:'Frozen authorised basis',disclosureHash:'unchanged-hash',dispatch:{automatic:false,recipient:{enabled:true,email:'owner@business.test'},message:'Outbox release required'}};
+  const noticeEvaluation={type:'payment_notice',classification:'future_preparation_supported',terms:{familyName:'Bound Rev 2'},deadline:{date:'2099-12-01',state:'upcoming'},messages:['Required notice is not issued. Use the existing notice workflow; approval does not prepare or send it.','A genuine configuration exception.']};
+  api.getPaymentApprovalQueue.mockResolvedValue([{...base,noticeEvaluation,noticePreparationOffer:offer},{...warning,noticePreparationOffer:{...offer,notifiedSum:1900,disclosureHash:'second-hash',dispatch:{...offer.dispatch,automatic:true}}}]);
+  api.approveSubmittedCertificate.mockResolvedValue({ok:true});
+  const container=document.createElement('div');document.body.append(container);const app=createRoot(container);
+  try{await act(async()=>app.render(<PaymentApprovalRun/>));await act(async()=>button(container,'Review').click());
+   expect(container.querySelector('.payment-approval-detail__headline').querySelectorAll('dd')).toHaveLength(4);
+   expect(container.querySelector('.payment-approval-detail').textContent).not.toContain('approval does not prepare or send it');
+   expect(container.textContent).toContain('A genuine configuration exception.');
+   await act(async()=>{container.querySelector('input[aria-label="Select certificate 1"]').click();container.querySelector('input[aria-label="Select certificate 2"]').click();});
+   await act(async()=>button(container,'Approve & Authorise Selected').click());const dialog=container.querySelector('[role="dialog"]');
+   expect(dialog.querySelector('.payment-approval-confirm-totals').textContent).toContain('Certificates2');
+   expect(dialog.textContent).toContain('£76,800.00');expect(dialog.textContent).toContain('£87,552.00');expect(dialog.textContent).toContain('£2,850.00');
+   expect(dialog.textContent).toContain('1 notice authorised for automatic dispatch (£1,900.00)');
+   expect(dialog.textContent).toContain('owner@business.test');expect(dialog.textContent).toContain('Outbox release');expect(dialog.textContent).toContain('Frozen authorised basis');
+   expect(api.approveSubmittedCertificate).not.toHaveBeenCalled();await act(async()=>button(container,'Approve & Authorise',true).click());
+   expect(api.approveSubmittedCertificate).toHaveBeenCalledTimes(2);expect(api.approveSubmittedCertificate.mock.calls.map(([body])=>body.noticePreparationDisclosureHash)).toEqual(['unchanged-hash','second-hash']);
+   expect(api.approveSubmittedCertificate.mock.calls.every(([body])=>body.confirmNoticePreparation===true)).toBe(true);
+  }finally{await act(async()=>app.unmount());container.remove();vi.clearAllMocks();}
+ });
  it('discloses company issue/email authority in the same approval only when the server offers it',async()=>{
   permissions=['payment_approval_run.view','certificate.lock','payment_authority.approve'];
   api.getPaymentApprovalQueue.mockResolvedValue([{...base,noticePreparationOffer:{outcome:'prepare',notifiedSum:43776,basis:'Frozen basis',disclosureHash:'policy-bound-disclosure',dispatch:{automatic:true,recipient:{id:'approved-recipient',email:'contract@subcontract.test',enabled:true,verificationBasis:'Signed subcontract notice clause'},message:'Authorise internal notice issue and company email dispatch after preparation.'}}}]);

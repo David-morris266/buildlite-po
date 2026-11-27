@@ -40,3 +40,13 @@ No implementation of these follow-ups is included in this release. The master wo
 ## Existing prepared instruction limitation
 
 The existing instruction cryptographically binds its payer presentation, reference convention and calculation basis. Its prepared PDF is immutable and completed preparation cannot simply be rerun. Final automated issue uses that same authority; normal manual recovery is blocked after successful preparation. There is no existing, non-financial presentation-correction authority route meeting all requested constraints. Do not edit instructions/jobs, overwrite PDFs, create a competing notice or lift sending suspensions. A separately authorised, audited presentation correction design would be required to correct this instruction while preserving its original evidence. No such route is added here.
+
+## Payment Approval polish — Phase 1 local implementation
+
+Owner-reported hosted UAT subsequently demonstrated PN-S0017-02 (£950): authorised Outbox release, final issued PDF, Resend dispatch, actual business-mailbox receipt and recipient-server acceptance. This records email transport success, not verified contractual service or general production activation acceptance.
+
+CERT-004 / CERT-008 (related UX-014): local Review now uses a four-value commercial headline, two-column breakdown, aligned exceptional-authority decisions, concise notice consequences and expandable supporting evidence. Confirmation summarises certificate count, gross assessment, payment authority and notice count/value, with individual recipient/deadline/consequence and exceptional decisions retained. Superseded legacy automation wording is replaced only where a server preparation offer exists; genuine configuration and contractual exceptions remain visible. Existing consent/hash payloads and server authority are unchanged.
+
+Status: locally implemented, awaiting Product Owner hosted acceptance; existing register requirements remain Partially Complete. No new IDs or closure claims. Local verification covers single/multi-certificate runs at 1280/1366/1600px and 100%/80%-equivalent zoom. Wave C3 remains paused; no Slice 4 work.
+
+All other recorded findings remain deferred to later polishing phases, including settings save feedback/discoverability, certificate panels, zero-ordered-works save sequence, valuation-date defaults, submitted key dates, Outbox preview/status and competing manual notice controls. The three nonblocking authority/reference/disclosure observations above remain open.
