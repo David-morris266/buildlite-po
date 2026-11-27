@@ -70,6 +70,22 @@ describe('Slice 1 notice disclosure',()=>{
 });
 
 describe('Slice 2 preparation authority disclosure',()=>{
+ it.each([
+  ['ready',[], 'Internally issued'],
+  ['accepted',[], 'Provider accepted'],
+  ['accepted',['email.delivered'], 'Recipient server accepted'],
+  ['failed',['email.delivered','email.bounced'], 'Email failed or bounced'],
+  ['uncertain',[], 'Email submission uncertain'],
+  ['accepted',['email.delivered'], 'Internally issued','OLD-PN'],
+ ])('uses current %s evidence ahead of completed preparation history',async(status,events,expected,reference='PN-S0017-02')=>{
+  permissions=['payment_approval_run.view','payment_notice.prepare','document.generate'];
+  api.getPaymentApprovalQueue.mockResolvedValue([{...authorised,noticeEvaluation:{classification:'existing_issued_notice',terms:{},deadline:{state:'internally_issued'},paymentNotice:{status:'issued',reference:'PN-S0017-02'},messages:[]},noticePreparationOffer:{outcome:'existing_notice',reasons:['An issued Payment Notice already exists; no duplicate initial notice will be prepared.']},noticePreparation:{instructionId:'original',status:'completed',owner:{displayName:'Approver'},dispatch:{status,events,reference}}}]);
+  const container=document.createElement('div');document.body.append(container);const app=createRoot(container);
+  try{await act(async()=>app.render(<PaymentApprovalRun/>));await act(async()=>button(container,'Payment Authorised').click());await act(async()=>button(container,'Review').click());
+   const lifecycle=container.querySelector('.payment-approval-detail__lifecycle');expect(lifecycle.querySelector('strong').textContent).toBe(expected);expect(lifecycle.textContent).not.toContain('unissued and unsent');expect(lifecycle.textContent).toContain('Original notice PDF preparation completed');expect(lifecycle.textContent).toContain('Contractual service unverified');expect(button(lifecycle,'Retry PDF preparation')).toBeUndefined();
+   const notice=container.querySelector('.payment-notice-disclosure');expect(notice.querySelector('.payment-notice-consequence').textContent).toBe('Existing issued notice retained.');expect(notice.querySelector('.payment-notice-exception')).toBeNull();expect(notice.querySelector('details').textContent).toContain('no duplicate initial notice');
+  }finally{await act(async()=>app.unmount());container.remove();vi.clearAllMocks();}
+ });
  it('summarises a multi-certificate run without suppressing disclosure or replaying approvals',async()=>{
   permissions=['payment_approval_run.view','certificate.lock','payment_authority.approve'];
   const offer={outcome:'prepare',notifiedSum:950,basis:'Frozen authorised basis',disclosureHash:'unchanged-hash',dispatch:{automatic:false,recipient:{enabled:true,email:'owner@business.test'},message:'Outbox release required'}};

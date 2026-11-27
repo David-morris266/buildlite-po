@@ -446,12 +446,16 @@ test('review B3: changed recipients are held and explicitly authorised without a
 });
 test('review: lost provider response is correlated by signed webhook; bounce overrides delivered and Pay Less stays blocked',async t=>{
  if(!isDbConfigured())return t.skip();await dispatchFixture('WEBHOOK-LOST',async f=>{
-  await approveAndPrepareDispatch(f);await dispatch.processOne({clientId:f.ids.client,render:fakePdf});
+  const approved=await approveAndPrepareDispatch(f);await dispatch.processOne({clientId:f.ids.client,render:fakePdf});
   const isolated=require('../services/noticeEmailTransport').isolatedTransport();await dispatch.processOne({clientId:f.ids.client,transport:{async send(...args){await isolated.send(...args);throw Error('Response lost');}}});let j=await dispatchRow(f);assert.equal(j.status,'uncertain');const message=[...isolated.messages.values()][0];
   const crypto=require('node:crypto'),secret=crypto.randomBytes(32),previous=process.env.RESEND_WEBHOOK_SECRET;process.env.RESEND_WEBHOOK_SECRET='whsec_'+secret.toString('base64');
   try{for(const [index,type] of ['email.delivered','email.bounced','email.delivered'].entries()){
    const raw=Buffer.from(JSON.stringify({type,created_at:new Date().toISOString(),data:{email_id:message.id,from:j.envelope.from,to:[j.envelope.to],subject:j.envelope.subject,tags:{buildlite_notice_job:j.id}}}));const timestamp=String(Math.floor(Date.now()/1000)),id=`lost-${j.id}-${index}`;
    const signature=crypto.createHmac('sha256',secret).update(`${id}.${timestamp}.`).update(raw).digest('base64');const headers={'svix-id':id,'svix-timestamp':timestamp,'svix-signature':`v1,${signature}`};await dispatch.webhook(raw,headers);await dispatch.webhook(raw,headers);
+   const view=await preparation.resultForDecision(pool,f.ids.client,approved.decisionId);
+   assert.equal(view.dispatch.status,index===0?'accepted':'failed');
+   assert(view.dispatch.events.includes(type));assert.match(view.dispatch.reference,/^PN-/);
+   assert.equal(await preparation.resultForDecision(pool,randomUUID(),approved.decisionId),null);
   }}finally{if(previous===undefined)delete process.env.RESEND_WEBHOOK_SECRET;else process.env.RESEND_WEBHOOK_SECRET=previous;}
   j=await dispatchRow(f);assert.equal(j.status,'failed');assert.equal(j.provider_id,message.id);assert.equal(isolated.messages.size,1);assert.equal(await dispatch.processOne({clientId:f.ids.client,transport:isolated}),false);
   const noticeRepo=require('../services/paymentNoticeRepository');await noticeRepo.createDecision(f.ids.client,f.ids.package,f.ids.certificate,{intendedAmount:1000,confirm:true,basis:'Later reduction decision',actor:f.auth.displayName},{auth:{...f.auth,permissions:[...f.auth.permissions,PERMISSIONS.INTENDED_PAYMENT_CONFIRM]}});

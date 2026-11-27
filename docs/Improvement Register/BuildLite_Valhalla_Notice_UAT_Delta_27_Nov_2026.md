@@ -50,3 +50,9 @@ CERT-004 / CERT-008 (related UX-014): local Review now uses a four-value commerc
 Status: locally implemented, awaiting Product Owner hosted acceptance; existing register requirements remain Partially Complete. No new IDs or closure claims. Local verification covers single/multi-certificate runs at 1280/1366/1600px and 100%/80%-equivalent zoom. Wave C3 remains paused; no Slice 4 work.
 
 All other recorded findings remain deferred to later polishing phases, including settings save feedback/discoverability, certificate panels, zero-ordered-works save sequence, valuation-date defaults, submitted key dates, Outbox preview/status and competing manual notice controls. The three nonblocking authority/reference/disclosure observations above remain open.
+
+### Phase 1 hosted review and focused refinement
+
+Owner reviewed hosted 82f7da3: significant improvement, acceptance withheld pending four refinements. CERT-004 / UX-014: reproduced a CSS specificity defect where hovering the expanded row removed generic cell padding and changed its dimensions; scoped padding and scrollbar styling now keep bounds stable while retaining horizontal scrolling. Financial label/value groups use bounded internal widths. CERT-008 / UX-002: current issue/dispatch evidence takes precedence over completed preparation history, keyed to the same active issued notice; delivery/failure events are a tenant-scoped read-only projection. Bounce/failure remains visible even after an earlier delivery event. Contractual service remains unverified. Repeated existing-notice wording is consolidated; original explanations and preparation failures remain accessible as history/evidence.
+
+Refinement remains local and awaits Product Owner hosted visual acceptance. No authority, dispatch writes or calculations changed; no migration. Master workbook reconciliation remains deferred until all three polishing phases are complete. Phase 2 and Slice 4 have not started; Wave C3 remains paused.

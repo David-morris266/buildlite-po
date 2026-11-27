@@ -12154,7 +12154,10 @@
 }
 
 .payment-approval-run { min-width: 0; max-width: 100%; }
-.payment-approval-run > .po-table-scroll { min-width: 0; max-width: 100%; overflow-x: auto; }
+.payment-approval-run > .po-table-scroll { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-gutter: stable; }
+.payment-approval-run > .po-table-scroll::-webkit-scrollbar { width: 12px; height: 12px; }
+.payment-approval-run > .po-table-scroll::-webkit-scrollbar-track { background: #151c20; }
+.payment-approval-run > .po-table-scroll::-webkit-scrollbar-thumb { background: #52616b; border: 2px solid #151c20; border-radius: 6px; }
 .payment-approval-table { width: 100%; min-width: 1200px; table-layout: auto; }
 .payment-approval-table th:first-child { width: 44px; }
 .payment-approval-table th:nth-child(2) { min-width: 200px; }
@@ -12186,7 +12189,7 @@
 .payment-approval-table td small { display: block; margin-top: .2rem; color: #aebdc6; }
 .payment-approval-table__identity { min-width: 0; }
 .payment-approval-table__certificate { min-width: 0; }
-.payment-approval-detail-row > td,
+.payment-approval-table tbody tr.payment-approval-detail-row > td,
 .payment-approval-table tbody tr.payment-approval-detail-row:hover > td { padding: 0; color: #e5edf1; background: #10171b; }
 .payment-approval-detail {
   display: grid;
@@ -12240,6 +12243,8 @@
 .payment-approval-detail dl { margin: 0; }
 .payment-approval-detail dl div { display: flex; justify-content: space-between; gap: 1rem; padding: .15rem 0; }
 .payment-approval-detail dd { margin: 0; font-weight: 700; text-align: right; }
+.payment-approval-detail > section:not(.payment-approval-detail__headline):not(.payment-approval-detail__exception) > dl { width: 100%; max-width: 27rem; }
+.payment-authority-line > dl { width: 100%; max-width: 27rem; }
 .payment-approval-detail__authority { grid-column: 1 / -1; }
 .payment-approval-detail__exception { grid-column: 1 / -1; border: 1px solid rgba(251, 146, 60, .65); border-left-width: 4px; border-radius: .6rem; padding: .85rem 1rem; background: rgba(124, 45, 18, .2); }
 .payment-approval-detail__exception > p { color: #fed7aa; }

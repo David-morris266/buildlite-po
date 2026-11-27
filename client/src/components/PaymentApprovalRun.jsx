@@ -11,7 +11,7 @@ function NoticeRecipient({offer}) {
 const legacyNoticeMessage='Required notice is not issued. Use the existing notice workflow; approval does not prepare or send it.';
 function noticeConsequence(item){
  const offer=item.noticePreparationOffer,notice=item.noticeEvaluation;
- if(notice?.classification==='existing_issued_notice'||offer?.outcome==='existing_notice')return 'Existing issued notice retained. No duplicate initial notice.';
+ if(notice?.classification==='existing_issued_notice'||offer?.outcome==='existing_notice')return 'Existing issued notice retained.';
  if(offer?.outcome==='prepare')return offer.dispatch?.automatic?'Prepare the Payment Notice and authorise company email dispatch, subject to current policy and sending controls.':offer.dispatch?'Prepare the Payment Notice for authorised Outbox release. It remains unissued and unsent until release.':'Prepare the Payment Notice PDF only; it remains unissued and unsent.';
  if(offer?.outcome==='exception')return 'Automatic preparation unavailable. Resolve the recorded exception through the existing notice workflow.';
  if(notice?.classification==='not_required'||offer?.outcome==='not_required')return 'No contractual notice required under the governing terms.';
@@ -26,9 +26,10 @@ function NoticeDisclosure({item}) {
   <NoticeRecipient offer={offer}/>
   {notice?.deadline?.date?<p>Notice deadline: <strong>{dateOnly(notice.deadline.date)}</strong>{['overdue','today','approaching'].includes(notice.deadline.state)?' · '+({overdue:'Overdue',today:'Due today',approaching:'Approaching'})[notice.deadline.state]:''}</p>:null}
   {messages.filter(message=>message!==legacyNoticeMessage).map((message,index)=><p className="payment-notice-exception" key={index}>{message}</p>)}
-  {offer?.reasons?.map(reason=><p className="payment-notice-exception" key={reason}>{reason}</p>)}
+  {offer?.outcome!=='existing_notice'&&offer?.reasons?.map(reason=><p className="payment-notice-exception" key={reason}>{reason}</p>)}
   <details className="payment-approval-evidence"><summary>Governing terms and calculation evidence</summary>
    {notice?<><p>{notice.terms?.familyName||'Governing terms unavailable'} {notice.terms?.versionLabel||(notice.terms?.revisionNumber!=null?'Revision '+notice.terms.revisionNumber:'')}</p><p>{notice.payLess?.reference||notice.paymentNotice?.reference}</p>{notice.proposedPayment!=null?<p>Proposed reduced payment {gbp(notice.proposedPayment)}</p>:null}<p>{notice.basis||notice.basisSource}</p></>:null}
+   {offer?.outcome==='existing_notice'?offer.reasons?.map(reason=><p key={reason}>{reason}</p>):null}
    {offer?.outcome==='prepare'?<><p>Also authorise automatic preparation. Basis: {offer.basis}</p><p>{offer.dispatch?.message}</p></>:null}
   </details><small>Service unverified. Internal issue or provider acceptance does not prove contractual service.</small>
  </div>;
@@ -39,8 +40,12 @@ function PreparationStatus({item,onRefresh}) {
  const result=item.noticePreparation;
  if(!result)return null;
  const labels={pending:'Notice preparation queued',running:'Preparing notice PDF',completed:'Notice PDF prepared · unissued and unsent',failed:'Notice preparation failed',exception:'Notice preparation requires review',existing_notice:'Existing issued notice retained',not_required:'No notice preparation required'};
+ const issued=item.noticeEvaluation?.paymentNotice?.status==='issued';
+ const dispatch=issued&&result.dispatch?.reference===item.noticeEvaluation.paymentNotice.reference?result.dispatch:null;
+ const deliveryFailed=dispatch?.status==='failed'||dispatch?.events?.some(kind=>['email.bounced','email.complained','email.failed'].includes(kind));
+ const current=issued?(deliveryFailed?'Email failed or bounced':dispatch?.status==='uncertain'?'Email submission uncertain':dispatch?.events?.includes('email.delivered')?'Recipient server accepted':dispatch?.status==='accepted'?'Provider accepted':'Internally issued'):null;
  const retry=async()=>{setBusy(true);try{const response=await retryNoticePreparation(result.instructionId);setFeedback(response.message);await onRefresh?.();}catch(error){setFeedback(error.message);}finally{setBusy(false);}};
- return <section><h3>Automatic notice preparation</h3><strong>{labels[result.status]||result.status}</strong>{result.reasons?.map(reason=><p key={reason}>{reason}</p>)}{result.failures?.length?<p>{result.failures.at(-1).reason}</p>:null}<p>Owner: {result.owner?.displayName||'Approving commercial user'}</p>{result.status==='failed'&&canPrepare&&canGenerate?<button type="button" disabled={busy} onClick={retry}>Retry PDF preparation</button>:null}{feedback?<p role="status">{feedback}</p>:null}</section>;
+ return <section className="payment-approval-detail__lifecycle"><h3>{issued?'Current notice status':'Automatic notice preparation'}</h3><strong>{current||labels[result.status]||result.status}</strong>{issued?<><p>{item.noticeEvaluation.paymentNotice.reference}</p><small>Contractual service unverified. See Notice Outbox for dispatch evidence.</small><details className="payment-approval-evidence"><summary>Preparation history</summary><p>{result.status==='completed'?'Original notice PDF preparation completed':labels[result.status]||result.status}</p>{result.reasons?.map(reason=><p key={reason}>{reason}</p>)}{result.failures?.map((failure,index)=><p key={index}>{failure.reason}</p>)}</details></>:<>{result.reasons?.map(reason=><p key={reason}>{reason}</p>)}{result.failures?.length?<p>{result.failures.at(-1).reason}</p>:null}</>}<p>Owner: {result.owner?.displayName||'Approving commercial user'}</p>{!issued&&result.status==='failed'&&canPrepare&&canGenerate?<button type="button" disabled={busy} onClick={retry}>Retry PDF preparation</button>:null}{feedback?<p role="status">{feedback}</p>:null}</section>;
 }
 function NoticeSummary({item}) {
  const notice=item.noticeEvaluation;

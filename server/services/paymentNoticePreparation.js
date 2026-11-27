@@ -55,10 +55,14 @@ async function evaluateForApproval(db,clientId,facts,auth,confirmed) {
 }
 const signed = row => ({clientId:row.client_id,decisionId:row.decision_id,certificateId:row.certificate_id,packageId:row.package_id,deadlineSnapshotId:row.deadline_snapshot_id,outcome:row.outcome,notifiedSum:row.notified_sum==null?null:Number(row.notified_sum),basis:row.basis,ownerMembershipId:row.owner_membership_id,authority:row.authority});
 async function resultForDecision(db,clientId,decisionId) {
-  const row=(await db.query(`SELECT i.id,i.outcome,i.authority,j.id job_id,j.status,j.document_id,j.attempts,j.failures
+  const row=(await db.query(`SELECT i.id,i.outcome,i.authority,j.id job_id,j.status,j.document_id,j.attempts,j.failures,
+    CASE WHEN d.id IS NOT NULL THEN jsonb_build_object('status',d.status,'reason',d.reason,'reference',n.notice_reference,
+      'events',(SELECT COALESCE(jsonb_agg(e.kind ORDER BY e.created_at),'[]'::jsonb) FROM payment_notice_dispatch_events e WHERE e.client_id=d.client_id AND e.job_id=d.id)) END dispatch
     FROM payment_notice_instructions i LEFT JOIN payment_notice_preparation_jobs j ON j.client_id=i.client_id AND j.instruction_id=i.id
+    LEFT JOIN payment_notice_dispatch_jobs d ON d.client_id=i.client_id AND d.instruction_id=i.id
+    LEFT JOIN package_payment_notices n ON n.client_id=d.client_id AND n.id=d.notice_id AND n.status='issued'
     WHERE i.client_id=$1 AND i.decision_id=$2`,[clientId,decisionId])).rows[0];
-  return row ? {instructionId:row.id,outcome:row.outcome,jobId:row.job_id||null,status:row.status||row.outcome,documentId:row.document_id||null,reasons:row.authority.reasons||[],owner:row.authority.actor,attempts:row.attempts||0,failures:row.failures||[]} : null;
+  return row ? {instructionId:row.id,outcome:row.outcome,jobId:row.job_id||null,status:row.status||row.outcome,documentId:row.document_id||null,reasons:row.authority.reasons||[],owner:row.authority.actor,attempts:row.attempts||0,failures:row.failures||[],dispatch:row.dispatch||null} : null;
 }
 async function persist(db,clientId,decision,facts,auth,plan) {
   const c=facts.certificate;
