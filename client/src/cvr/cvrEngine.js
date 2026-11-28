@@ -266,7 +266,8 @@ export function buildCvrRows(developmentId, options = {}) {
   const exposureDocument = options.period?.variationExposure?.document || options.period?.snapshot?.variationExposure?.document;
   const changeExposure = buildChangeExposureByCostCode(
     listCommercialEventsByDevelopment(developmentId),
-    exposureDocument?.items || []
+    exposureDocument?.items || [],
+    (options.period?.budgetSource?.document||options.period?.snapshot?.budgetSource?.document)?.absorbedChangeExposure||[]
   );
   const variationExposureByCostCode = new Map();
   const budgetDocument = options.period?.budgetSource?.document || options.period?.snapshot?.budgetSource?.document;

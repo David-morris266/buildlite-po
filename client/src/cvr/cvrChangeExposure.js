@@ -4,7 +4,7 @@ import { effectiveExpectedLiability } from '../commercialEvents/commercialEventE
 const pence = value => Math.round((Number(value) || 0) * 100);
 const money = value => Math.round(value) / 100;
 
-export function buildChangeExposureByCostCode(events = [], variationItems = []) {
+export function buildChangeExposureByCostCode(events = [], variationItems = [], absorbedItems = []) {
   const submitted = new Map(events.filter(event => event.status === 'submitted').map(event => [String(event.id), event]));
   const consumed = new Set();
   const totals = new Map();
@@ -33,5 +33,7 @@ export function buildChangeExposureByCostCode(events = [], variationItems = []) 
     const key = normaliseCostCodeKey(ce.costCode);
     if (key) { const amount = effectiveExpectedLiability(ce); add(key, amount, { linked: false, commercialEvent: ce, resultingExposure: amount }); }
   }
+  const absorbed=new Map(absorbedItems.map(i=>[i.identity,Number(i.amountPence||0)/100]));
+  for(const [key,items] of evidence){const adjusted=items.map(e=>{const ce=e.commercialEvent?.id||e.va?.sourceCommercialEventId,identity=ce?'ce:'+ce:e.va?'va:'+(e.va.variationAccountItemId||e.va.id):null;if(!absorbed.has(identity))return e;const amount=absorbed.get(identity),v=pence(e.resultingExposure),a=pence(amount);return {...e,absorbedAtSiteStart:amount,incrementalExposure:money(!a||Math.sign(v)!==Math.sign(a)?v:v>0?Math.max(0,v-a):Math.min(0,v-a))};});evidence.set(key,adjusted);totals.set(key,money(adjusted.reduce((sum,e)=>sum+pence(e.incrementalExposure??e.resultingExposure),0)));}
   return { totals, evidence, blockers };
 }

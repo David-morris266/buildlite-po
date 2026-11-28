@@ -756,6 +756,7 @@ async function prepareApprovalInputsUnchecked(dbClient, {
   const variationAssessments=await listVariationAssessments(clientId,packageId,row.id,dbClient,history);
   try{await require('./variationCertificationIntegrity').validateCertificate(dbClient,clientId,packageId,row,variationAssessments,history);}catch(error){if(error.status)return {ok:false,status:error.status,message:error.message};throw error;}
   const variationAuthorityClassifications=await loadVariationAssessmentAuthority(clientId,packageId,row.id,variationAssessments,dbClient,history);
+  const creditConflict=[...variationAuthorityClassifications.values()].find(c=>c.creditConflict);if(creditConflict)return {ok:false,status:409,message:creditConflict.creditConflict};
 
   if (payload.variationOnlyConfirmation) {
     const error=variationOnlyError({matrix,progress:payload.progress,confirmation:payload.variationOnlyConfirmation,lockedCertificates:locked,valuationSnapshot:payload.valuationSnapshot});
@@ -834,6 +835,14 @@ async function lockCertificateInTransaction(dbClient, clientId, packageId, certi
       return prepared;
     }
 
+    // Net cash cannot hide gross unsupported commercial expenditure. The
+    // existing PA decision requires non-zero cash, so a commercial-only grant
+    // needs a separately agreed workflow; do not manufacture a cash decision.
+    if (Math.round(Number(prepared.snapshot.totals.netPayment)*100) === 0 &&
+        (prepared.sourceAuthority.evidence?.variationAssessments||[]).some(a=>Math.round(Number(a.unapprovedAmount||0)*100)!==0)) {
+      return {ok:false,status:409,message:'This zero-net certificate contains unsupported variation expenditure. Obtain formal authority for each affected variation before lock; net cash cannot authorise it. A commercial-only exceptional authority decision is not currently supported.'};
+    }
+
     const frozen = documentToLockedColumns(prepared.snapshot.totals);
     const nextPayload = {
       ...prepared.payload,
@@ -889,6 +898,7 @@ async function lockCertificateInTransaction(dbClient, clientId, packageId, certi
       ]
     );
 
+    await require('./paymentAuthorityCreditRetirement').retireLockedCertificate(dbClient,clientId,updated.rows[0],auth);
     await insertAudit(dbClient, {
       clientId,
       certificateId,

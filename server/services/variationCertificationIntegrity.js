@@ -20,7 +20,7 @@ function buildPositions({items=[],allocations=[],substitutions=[],supportUsages=
   // An allocation is a bounded share of authority, not an identity equivalence.
   // In particular a split CE must not merge its recipient VA items.
   const reversals=new Map();for(const a of allocations)if(a.reverses_allocation_id)reversals.set(a.reverses_allocation_id,(reversals.get(a.reverses_allocation_id)||0)+toPence(a.signed_allocated_amount));
-  const effectiveAllocations=allocations.filter(a=>a.allocation_kind!=='reversal'&&toPence(a.signed_allocated_amount)+(reversals.get(a.id)||0)!==0);
+  const effectiveAllocations=allocations.filter(a=>!['reversal','credit_retirement'].includes(a.allocation_kind)&&toPence(a.signed_allocated_amount)+(reversals.get(a.id)||0)!==0);
   for(const l of voLines){link(node('vo',l.id),node('va',l.direct_item_id));link(node('vo',l.id),node('ce',l.normal_source_commercial_event_id));}
   for(const l of ceLinks)link(node('vo',l.variation_order_line_id),node('ce',l.commercial_event_id));
   const byOrder=new Map();for(const l of voLines){const rows=byOrder.get(l.variation_order_id)||[];rows.push(l);byOrder.set(l.variation_order_id,rows);}
@@ -61,7 +61,7 @@ function buildPositions({items=[],allocations=[],substitutions=[],supportUsages=
       if(problems.has(source))message=problems.get(source);
       for(const e of sourceEntries)entries.set(e.evidenceId,e);
     }
-    if(type!=='va')for(const a of allocations.filter(a=>a.allocation_kind!=='reversal'&&(a.commercial_event_id||a.variation_order_line_id)&&sourceKey(a)===key)){
+    if(type!=='va')for(const a of allocations.filter(a=>!['reversal','credit_retirement'].includes(a.allocation_kind)&&(a.commercial_event_id||a.variation_order_line_id)&&sourceKey(a)===key)){
       const vaKey=root(node('va',a.variation_account_item_id));if(vaKey===key)continue;
       for(const e of group(vaKey).entries){
         const amount=(e.snapshot?.authorityClassification?.supportingSources||e.snapshot?.supportingSources||[]).filter(s=>s.allocationId===a.id).reduce((sum,s)=>sum+toPence(s.appliedAmount),0);

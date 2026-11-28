@@ -6,7 +6,7 @@ const {
   fromPence,
 } = require('./variationAccountAuthorityRepository');
 
-const CALCULATION_VERSION = 'va_expected_exposure_v2';
+const CALCULATION_VERSION = 'va_expected_exposure_v3';
 
 const EXCEPTIONS = Object.freeze({
   FORECAST_BELOW_RECOGNISED_AUTHORITY: 'forecast_below_recognised_authority',
@@ -49,8 +49,11 @@ function calculateVariationExposure({
   substitutions = [],
   lockedAssessments = [],
   draftAssessments = [],
+  certificationPosition = null,
 } = {}) {
   const exceptions = [];
+  const historicalCreditExceptions=require('./paymentAuthorityCreditRetirement').historicalCreditExceptions(lockedAssessments,allocations);
+  if(historicalCreditExceptions.length)exceptions.push(EXCEPTIONS.INCOMPLETE_SOURCE_PROVENANCE);
   const itemCostCode = String(item?.costCode || '').trim();
   const canonicalPackageCostCode = String(packageCostCode || '').trim();
   if (!itemCostCode || !canonicalPackageCostCode || itemCostCode.toLowerCase() !== canonicalPackageCostCode.toLowerCase()) {
@@ -61,6 +64,7 @@ function calculateVariationExposure({
     !allocation?.id || !allocation?.sourceType || allocation.allocatedAmount == null ||
     !allocation.sourceReference || !allocation.sourceStatus
   );
+  if(certificationPosition?.conflict)exceptions.push(EXCEPTIONS.INCOMPLETE_SOURCE_PROVENANCE);
   const incompleteAssessment = lockedAssessments.some((assessment) =>
     !assessment?.id || !assessment?.certificateId || assessment.currentAssessment == null || !assessment.lockedAt
   );
@@ -82,7 +86,7 @@ function calculateVariationExposure({
   });
   const forecastPence = forecastPending ? null : toPence(item?.qsForecast);
   const recognisedPence = toPence(projection.effectiveRecognisedAuthority);
-  const certifiedPence = lockedAssessments.reduce(
+  const certifiedPence = certificationPosition ? toPence(certificationPosition.previousCertified) : lockedAssessments.reduce(
     (sum, assessment) => sum + toPence(assessment.currentAssessment),
     0
   );
@@ -122,6 +126,7 @@ function calculateVariationExposure({
   }, 0);
 
   return {
+    historicalCreditExceptions,
     calculationVersion: CALCULATION_VERSION,
     ready: !cannotCalculate,
     variationAccountItemId: item?.id || null,
@@ -166,7 +171,7 @@ function calculateVariationExposure({
     // Draft identity/version is not submitted evidence. Its monetary effect is
     // represented by the classification and exceptions above, so harmless
     // draft autosaves cannot invalidate a Submitted CVR.
-    provenance: { allocations, substitutions, lockedAssessments },
+    provenance: { allocations, substitutions, lockedAssessments,...(certificationPosition?{certificationEntries:certificationPosition.entries}:{} ) },
   };
 }
 
@@ -227,7 +232,9 @@ async function loadVariationExposureFacts(db, clientId, developmentId) {
   const claims = new Map(claimRows.map((row) => [row.variation_account_item_id, row.contractor_claim]));
   const supersededCeIds = new Set(supersededCeRows.map((row) => String(row.commercial_event_id)));
 
+  const histories=new Map();for(const row of itemRows)if(!histories.has(row.package_id))histories.set(row.package_id,await require('./variationCertificationIntegrity').loadPositions(db,clientId,row.package_id));
   return itemRows.map((row) => calculateVariationExposure({
+    certificationPosition:histories.get(row.package_id).position('va',row.id),
     item: {
       id: row.id,
       reference: row.variation_reference,
@@ -271,7 +278,7 @@ async function loadVariationExposureFacts(db, clientId, developmentId) {
       certificateId: assessment.certificate_id,
       applicationVariationLineId: assessment.application_variation_line_id,
       currentAssessment: Number(assessment.signed_current_assessment),
-      previousCertifiedAtLock: Number(assessment.previous_certified_at_lock),
+      previousCertifiedAtLock: assessment.previous_certified_at_lock==null?null:Number(assessment.previous_certified_at_lock),
       cumulativeCertifiedAtLock: Number(assessment.cumulative_certified_at_lock),
       sourceAuthoritySnapshot: assessment.source_authority_snapshot,
       lockedAt: assessment.locked_at,

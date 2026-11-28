@@ -35,8 +35,8 @@ function classifyVariationAssessmentAuthority({ assessment, projection, paymentA
   const supportedMagnitude=correctionMagnitude+generalSupported;
 
   let remaining = generalSupported;
-  const explicitPriorSupport = [...priorSupportByAllocation.values()].reduce((sum, value) => sum + directionalPence(value, direction), 0);
-  let priorToConsume = Math.max(0, Math.min(generalMagnitude, priorGeneralConsumption) - Math.min(priorGeneralConsumption, explicitPriorSupport));
+  const explicitPriorSupport = [...priorSupportByAllocation.values()].reduce((sum, value) => sum + direction*toPence(value), 0);
+  let priorToConsume = Math.max(0, Math.min(generalMagnitude, priorGeneralConsumption) - explicitPriorSupport);
   let effectivePoolRemaining = generalMagnitude;
   const supportingSources = [];
   const candidates = (projection.allocations || [])
@@ -47,7 +47,7 @@ function classifyVariationAssessmentAuthority({ assessment, projection, paymentA
     if (!remaining || !effectivePoolRemaining) break;
     let sourceAvailable = Math.min(effectivePoolRemaining, directionalPence(source.effectiveAmount, direction));
     effectivePoolRemaining -= sourceAvailable;
-    sourceAvailable = Math.max(0, sourceAvailable - directionalPence(priorSupportByAllocation.get(source.id), direction));
+    sourceAvailable = Math.max(0, sourceAvailable - direction*toPence(priorSupportByAllocation.get(source.id)));
     const priorApplied = Math.min(priorToConsume, sourceAvailable);
     priorToConsume -= priorApplied;
     sourceAvailable -= priorApplied;
@@ -67,7 +67,7 @@ function classifyVariationAssessmentAuthority({ assessment, projection, paymentA
   const supportedPence=direction*(correctionMagnitude+generalSupported-remaining);
   const unapprovedPence=currentPence-supportedPence;
   return {
-    calculationVersion: 'va_certificate_authority_v2',
+    calculationVersion: 'va_certificate_authority_v3',
     correctionOfPriorCertification:fromPence(direction*correctionMagnitude),
     effectiveRecognisedAuthority: projection.effectiveRecognisedAuthority,
     effectiveCeAuthority: projection.effectiveCeAuthority,
@@ -94,7 +94,7 @@ async function loadVariationAssessmentAuthority(clientId, packageId, certificate
   const itemIds = [...new Set(assessments.map(item => item.variationAccountItemId))];
   const [itemsResult, allocationsResult, substitutionsResult, priorAssessmentsResult, supportUsagesResult] = await Promise.all([
     run(db, `SELECT id,variation_reference,current_qs_forecast,forecast_status FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=ANY($3::uuid[])`, [clientId, packageId, itemIds]),
-    run(db, `SELECT a.*,l.assessment_id payment_authority_assessment_id,ce.value live_source_value,
+    run(db, `SELECT a.*,COALESCE(a.credit_assessment_id,l.assessment_id) payment_authority_assessment_id,ce.value live_source_value,
       CASE WHEN a.source_type<>'variation_order_line' THEN TRUE
            WHEN vo.status<>'issued' THEN FALSE
            WHEN vo.reverses_id IS NOT NULL THEN FALSE
@@ -111,7 +111,7 @@ async function loadVariationAssessmentAuthority(clientId, packageId, certificate
       WHERE a.client_id=$1 AND a.package_id=$2 AND a.variation_account_item_id=ANY($3::uuid[])
       ORDER BY a.created_at,a.id`, [clientId, packageId, itemIds]),
     run(db, `SELECT * FROM package_variation_account_authority_substitutions WHERE client_id=$1 AND package_id=$2 AND variation_account_item_id=ANY($3::uuid[]) ORDER BY created_at,id`, [clientId, packageId, itemIds]),
-    run(db, `SELECT a.id,a.variation_account_item_id
+    run(db, `SELECT a.id,a.variation_account_item_id,a.signed_current_assessment,a.source_authority_snapshot,a.previous_certified_at_lock
       FROM package_variation_account_certificate_assessments a
       JOIN package_payment_certificates prior ON prior.client_id=a.client_id AND prior.id=a.certificate_id
       JOIN package_payment_certificates current ON current.client_id=a.client_id AND current.id=$3
@@ -167,7 +167,32 @@ async function loadVariationAssessmentAuthority(clientId, packageId, certificate
       const value=type==='vo'?positions.formalVoTotal(type,id):Number(row.live_source_value);
       sourceRemaining.set(row.id,p.conflict?0:fromPence(toPence(value)-toPence(p.previousCertified)));
     }
-    result.set(assessment.id, classifyVariationAssessmentAuthority({ assessment, projection, paymentAuthorityByAssessment, priorSupportByAllocation, sourceRemaining }));
+    for(const prior of priorAssessmentsResult.rows.filter(r=>r.variation_account_item_id===assessment.variationAccountItemId)){for(const support of prior.source_authority_snapshot?.authorityClassification?.supportingSources||[]){priorSupportByAllocation.set(support.allocationId,fromPence(toPence(priorSupportByAllocation.get(support.allocationId))+toPence(support.appliedAmount)));}}
+    for(const sub of projection.substitutions){const prior=projection.allocations.find(a=>a.id===sub.predecessorAllocationId);if(!prior||prior.sourceType==='payment_authority')continue;const used=toPence(priorSupportByAllocation.get(prior.id)),moved=Math.sign(used)*Math.min(Math.abs(used),Math.abs(toPence(sub.substitutedAmount)));if(moved){priorSupportByAllocation.set(prior.id,fromPence(used-moved));priorSupportByAllocation.set(sub.successorAllocationId,fromPence(toPence(priorSupportByAllocation.get(sub.successorAllocationId))+moved));}}
+    const classification=classifyVariationAssessmentAuthority({ assessment, projection, paymentAuthorityByAssessment, priorSupportByAllocation, sourceRemaining });
+    if(classification.correctionOfPriorCertification){
+      const audit=(await run(db,"SELECT detail FROM package_variation_account_certificate_assessment_audit WHERE client_id=$1 AND assessment_id=$2 AND action IN('created','revised') ORDER BY created_at DESC,id DESC LIMIT 1",[clientId,assessment.id])).rows[0];
+      const attribution=audit?.detail?.creditAttribution||assessment.sourceAuthoritySnapshot?.authorityClassification?.creditAttribution;
+      if(attribution)classification.creditAttribution=attribution;
+      const retirement=require('./paymentAuthorityCreditRetirement'),originals=priorAssessmentsResult.rows.filter(r=>r.variation_account_item_id===assessment.variationAccountItemId),projected={...projection,allocations:projection.allocations.map(a=>({...a,assessmentId:rows.find(r=>r.id===a.id)?.payment_authority_assessment_id}))};
+      const alreadyRetired=rows.filter(r=>r.allocation_kind==='credit_retirement'&&r.payment_authority_assessment_id===assessment.id).reduce((sum,r)=>sum+Math.abs(toPence(r.signed_allocated_amount)),0)/100;
+      try{
+        const plan=retirement.planRetirements({assessment:{id:assessment.id,variation_account_item_id:assessment.variationAccountItemId,source_authority_snapshot:{creditAttribution:attribution}},classification,allocations:projected.allocations,substitutions:projection.substitutions,originalAssessments:originals,alreadyRetired});
+        const priorPa=[...paymentAuthorityByAssessment.values()].reduce((sum,v)=>sum+(Math.sign(toPence(v))===Math.sign(toPence(assessment.previousCertified))?Math.abs(toPence(v)):0),0);
+        const direction=Math.sign(toPence(assessment.previousCertified));
+        const originalUnapproved=originals.reduce((sum,a)=>sum+direction*(toPence(a.source_authority_snapshot?.unapprovedAmount)+toPence(a.source_authority_snapshot?.authorityClassification?.creditOfUnapprovedCertification)),0);
+        const originalGrants=rows.filter(r=>r.source_type==='payment_authority'&&r.allocation_kind!=='credit_retirement'&&priorIds.has(r.payment_authority_assessment_id)).reduce((sum,r)=>sum+direction*toPence(r.signed_allocated_amount),0);
+        const lateSupport=supportUsagesResult.rows.filter(r=>r.variation_account_item_id===assessment.variationAccountItemId&&priorIds.has(r.assessment_id)).reduce((sum,r)=>sum+direction*toPence(r.signed_applied_amount),0);
+        const unsupportedPrior=Math.max(0,originalUnapproved-originalGrants-lateSupport);
+        const releases=retirement.planFormalCreditSources({assessment,projection:projected,priorConsumption:priorSupportByAllocation,priorPa,originals,substitutions:projection.substitutions,attribution,retirements:plan,alreadyRetired,unsupportedPrior});
+        classification.supportingSources.push(...releases);
+        if(releases.unapprovedCreditAmount)classification.creditOfUnapprovedCertification=releases.unapprovedCreditAmount;
+        classification.creditRetirements=plan;classification.creditRetirementEvaluationVersion='locked_credit_retirement_v1';
+      }catch(error){if(!error.status)throw error;classification.creditConflict=error.message;}
+    }
+    const historical=require('./paymentAuthorityCreditRetirement').historicalCreditExceptions(priorAssessmentsResult.rows.filter(r=>r.variation_account_item_id===assessment.variationAccountItemId),projection.allocations);
+    if(historical.length)classification.creditConflict=historical[0].reason;
+    result.set(assessment.id,classification);
   }
   return result;
 }

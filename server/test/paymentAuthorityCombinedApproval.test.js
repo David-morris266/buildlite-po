@@ -1078,7 +1078,70 @@ test('CHALLENGE C5: two additive CEs on one VA can each be certified to their ow
  log('C5 certify CE2 £5,000 after CE1 £3,000:',err?'REJECTED '+err:'ok');assert.equal(err,null);
 });
 
-test('N1 diagnostic (deferred to Phase 2A.2): credit cycle overstates recognised PA by 2000',async t=>{
+test('N1 repeated partial/full credit cycles, signed omissions and immutable PA provenance',async t=>{
+ if(!isDbConfigured())return t.skip();for(const sign of [1,-1]){
+  const f=await seed('CREDIT-CYCLES-'+sign),a=await addVaAssessment(f,sign*5000);
+  if(sign<0){
+   await pool.query("UPDATE package_order_matrices SET committed_value=20000,payload=jsonb_set(payload,'{plots,0,values}','[20000]') WHERE client_id=$1 AND package_id=$2",[f.ids.client,f.ids.package]);
+   await pool.query("UPDATE purchase_orders SET payload=jsonb_set(jsonb_set(jsonb_set(payload,'{subtotal}','20000'),'{totals,net}','20000'),'{items,0,amount}','20000') WHERE client_id=$1",[f.ids.client]);
+  }
+  await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=$2,current_contractor_value=$3 WHERE id=$1',[a.va,sign*8000,sign*10000]);
+  const first=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:((sign<0?20000:1000)+sign*5000)*1.14,lines:[{assessmentId:a.assessment,newCommercialAuthority:sign*5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Verified original expenditure',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(first.ok,true,first.message);
+  const original=(await pool.query('SELECT * FROM payment_authority_decisions WHERE id=$1',[first.decisionId])).rows[0];
+  for(const [index,value] of [-2000,2000,-5000,5000,-1000,1000].entries()){
+   await nextIntegrityCertificate(f,index+2);const current=sign*value;
+   const saved=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:current,basis:'Audited credit/reassessment cycle'},integrityAuth(f));assert.equal(saved.ok,true,saved.message);await submit(f);
+   const newAuthority=value>0?current:0,input=body(f,{cashAmount:current*1.14,lines:[{assessmentId:saved.assessment.id,newCommercialAuthority:newAuthority,...(newAuthority?{exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Fresh current expenditure only'}:{}),basis:'Credit or fresh assessment',supportUsages:[]}]});
+   const results=value===-2000?await Promise.all([repository.approveSubmittedCertificate(f.ids.client,input,f.auth),repository.approveSubmittedCertificate(f.ids.client,{...input,idempotencyKey:randomUUID()},f.auth)]):[await repository.approveSubmittedCertificate(f.ids.client,input,f.auth)];
+   const result=results.find(r=>r.ok);assert.ok(result,JSON.stringify(results));if(results.length===2)assert.equal(results.filter(r=>r.ok).length,1,'Competing approvals must not retire twice');
+   const replay=await repository.approveSubmittedCertificate(f.ids.client,{...input,idempotencyKey:(await pool.query('SELECT idempotency_key FROM payment_authority_decisions WHERE id=$1',[result.decisionId])).rows[0].idempotency_key},f.auth);assert.equal(replay.idempotent,true);
+   const expected=sign*(value<0?5000+value:5000)||0;assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,expected);
+   const line=(await pool.query('SELECT * FROM payment_authority_decision_lines WHERE decision_id=$1',[result.decisionId])).rows[0];assert.equal(Number(line.signed_new_commercial_authority),newAuthority);
+  }
+  assert.deepEqual((await pool.query('SELECT * FROM payment_authority_decisions WHERE id=$1',[first.decisionId])).rows[0],original);
+  const audit=(await pool.query("SELECT detail FROM package_variation_account_authority_audit WHERE client_id=$1 AND action='credit_retired'",[f.ids.client])).rows;assert.equal(audit.length,4,'Full credit can retire two remaining grants');assert.ok(audit.every(r=>r.detail.cashReversal===false));
+ }
+});
+
+test('governed explicit formal-credit attribution preserves PA; unattributed mixed credit is PA-first',async t=>{
+ if(!isDbConfigured())return t.skip();for(const explicit of [true,false]){
+  const f=await seed('CREDIT-ATTRIBUTION-'+explicit),a=await addVaAssessment(f,5000),event=await ce(f,3000),auth=integrityAuth(f);
+  const allocation=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'commercial_event',sourceId:event,allocatedAmount:3000,reason:'Additional formal scope'},auth);assert.equal(allocation.ok,true,allocation.message);const formal=allocation.projection.allocations.find(x=>x.commercialEventId===event);
+  const first=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6840,lines:[{assessmentId:a.assessment,newCommercialAuthority:2000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Unsupported balance only',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(first.ok,true,first.message);
+  await nextIntegrityCertificate(f,2);
+  const invalid=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:-1000,basis:'Foreign source is invalid',creditAttribution:[{assessmentId:randomUUID(),amount:-1000}]},auth);assert.equal(invalid.status,409);
+  const credit=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:-1000,basis:'Correct original formal expenditure',...(explicit?{creditAttribution:[{assessmentId:a.assessment,allocationId:formal.id,amount:-1000}]}:{})},auth);assert.equal(credit.ok,true,credit.message);await submit(f);
+  const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:-1140,lines:[{assessmentId:credit.assessment.id,newCommercialAuthority:0,basis:'Approved correction',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
+  const p=await authRepo().getProjection(f.ids.client,a.va,auth);assert.equal(p.effectivePaymentAuthority,explicit?2000:1000);assert.equal(p.effectiveCeAuthority,3000);
+  const frozen=(await pool.query('SELECT source_authority_snapshot FROM package_variation_account_certificate_assessments WHERE id=$1',[credit.assessment.id])).rows[0].source_authority_snapshot;if(explicit)assert.equal(frozen.authorityClassification.creditAttribution[0].allocationId,formal.id);
+  if(!explicit){
+   const current=(await pool.query('SELECT * FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0],line=(await pool.query('SELECT * FROM payment_authority_decision_lines WHERE decision_id=$1',[approved.decisionId])).rows[0],retired=p.allocations.find(x=>x.allocationKind==='credit_retirement');
+   await assert.rejects(require('../services/paymentAuthorityCreditRetirement').persistCreditRetirements(pool,f.ids.client,current,{id:credit.assessment.id,variation_account_item_id:a.va},[{originalAllocationId:retired.reversesAllocationId,amount:-5000,originalAssessmentId:a.assessment}],'Invalid excess credit',auth),/retirement|effective/i);
+   await assert.rejects(pool.query('UPDATE package_variation_account_authority_allocations SET reason=$2 WHERE id=$1',[retired.id,'Rewrite']),/append-only/i);
+   const reversed=await repository.reverseDecision(f.ids.client,first.decisionId,{reason:'Cannot mix credit retirement with cash reversal',idempotencyKey:randomUUID()},auth);assert.equal(reversed.status,409);assert.match(reversed.message,/credit retirement/);
+  }
+  await nextIntegrityCertificate(f,3);const next=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:1000,basis:'Reassessed expenditure'},auth);assert.equal(next.ok,true,next.message);await submit(f);
+  const fresh=explicit?0:1000,result=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:1140,lines:[{assessmentId:next.assessment.id,newCommercialAuthority:fresh,...(fresh?{exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Fresh current exceptional expenditure'}:{}),basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(result.ok,true,result.message);
+  assert.equal((await authRepo().getProjection(f.ids.client,a.va,auth)).effectivePaymentAuthority,2000);
+ }
+});
+
+test('credit after partial/full formalisation retires only effective PA and preserves VO commitment',async t=>{
+ if(!isDbConfigured())return t.skip();for(const formalAmount of [4000,8000]){
+  const f=await seed('CREDIT-FORMAL-'+formalAmount),a=await addVaAssessment(f,5000);await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=10000,current_contractor_value=10000 WHERE id=$1',[a.va]);
+  const first=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6840,lines:[{assessmentId:a.assessment,newCommercialAuthority:5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Original verified expenditure',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(first.ok,true,first.message);
+  const vo=await integrityVo(f,a.va,formalAmount),formal=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:formalAmount,reason:'Explicit formalisation',...(await replacementInput(f,a.va,formalAmount))},integrityAuth(f));assert.equal(formal.ok,true,formal.message);
+  await nextIntegrityCertificate(f,2);const credit=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:-2000,basis:'Correction against previous expenditure'},integrityAuth(f));assert.equal(credit.ok,true,credit.message);await submit(f);
+  const result=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:-2280,lines:[{assessmentId:credit.assessment.id,newCommercialAuthority:0,basis:'Credit',supportUsages:[]}]}),f.auth);assert.equal(result.ok,true,result.message);
+  const projection=await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f));assert.equal(projection.effectivePaymentAuthority,0);assert.equal(projection.effectiveVoAuthority,formalAmount);
+  const retired=Number((await pool.query("SELECT COALESCE(SUM(ABS(signed_allocated_amount)),0) amount FROM package_variation_account_authority_allocations WHERE client_id=$1 AND allocation_kind='credit_retirement'",[f.ids.client])).rows[0].amount);assert.equal(retired,formalAmount===4000?1000:0);
+  await nextIntegrityCertificate(f,3);const current=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:2000,basis:'Reassess completed expenditure'},integrityAuth(f));assert.equal(current.ok,true,current.message);await submit(f);
+  const needed=formalAmount===4000?1000:0,approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:2280,lines:[{assessmentId:current.assessment.id,newCommercialAuthority:needed,...(needed?{exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Only expenditure exceeding formal authority'}:{}),basis:'Current assessment',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
+  assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,needed);
+ }
+});
+
+test('N1 credit retirement: repeated certification recognises 5000 PA, never 7000',async t=>{
  if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C6'),a=await addVaAssessment(f,5000);
  await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=8000,current_contractor_value=10000 WHERE id=$1',[a.va]);
  const c1=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6000*1.14,lines:[{assessmentId:a.assessment,newCommercialAuthority:5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Current',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(c1.ok,true,c1.message);
@@ -1089,8 +1152,96 @@ test('N1 diagnostic (deferred to Phase 2A.2): credit cycle overstates recognised
  log('C6 cert3 +£2,000 after £5,000 PA and −£2,000 credit: unapproved £',map.get(up.assessment.id).unapprovedAmount);
  const c3=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:2000*1.14,lines:[{assessmentId:up.assessment.id,newCommercialAuthority:2000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Re-done',basis:'Re-done',supportUsages:[]}]}),f.auth);log('C6 cert3 approval',c3.ok,c3.message||'');
  const p=await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f));log('C6 effective PA £',p.effectivePaymentAuthority,'vs cumulative certified £5,000');
- assert.equal(p.effectivePaymentAuthority,7000,'Known N1 diagnostic: Phase 2A.2 must retire credit-related PA explicitly');
+ assert.equal(p.effectivePaymentAuthority,5000,'Credit retirement must prevent recognised PA overstatement');
  assert.equal(c3.ok,true,c3.message);
+});
+
+// Maintained equivalents of the independent XREV1/XREV5 lifecycle challenges.
+async function originalRetirementFixture(label){
+ const f=await seed(label),a=await addVaAssessment(f,5000);
+ await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=8000,current_contractor_value=10000 WHERE id=$1',[a.va]);
+ const original=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6840,lines:[{assessmentId:a.assessment,newCommercialAuthority:5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Original governed expenditure',basis:'Original',supportUsages:[]}]}),f.auth);
+ assert.equal(original.ok,true,original.message);await nextIntegrityCertificate(f,2);
+ const credit=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:-2000,basis:'Correction of earlier expenditure'},integrityAuth(f));assert.equal(credit.ok,true,credit.message);
+ return {f,a,credit,original};
+}
+const retirementRows=async f=>(await pool.query("SELECT * FROM package_variation_account_authority_allocations WHERE client_id=$1 AND allocation_kind='credit_retirement'",[f.ids.client])).rows;
+
+test('XREV1: lock-only credit retires PA before delayed cash approval, with replay and concurrency protection',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,a,credit}=await originalRetirementFixture('XREV1');await submit(f);
+ const certs=require('../services/paymentCertificateRepository'),lockAuth={...f.auth,permissions:[PERMISSIONS.CERTIFICATE_LOCK]};
+ const outcomes=await Promise.all([1,2].map(()=>certs.approveCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2},{actor:f.auth.displayName,auth:lockAuth})));
+ assert.equal(outcomes.filter(r=>r.ok).length,1);assert.equal(outcomes.find(r=>!r.ok).status,409);
+ assert.equal((await counts(f.ids.certificate)).decisions,0,'Lock cannot invent cash authority');
+ assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,3000);
+ const retired=await retirementRows(f);assert.equal(retired.length,1);assert.equal(retired[0].credit_assessment_id,credit.assessment.id);assert.equal(retired[0].payment_authority_decision_line_id,null);
+ const locked=(await pool.query('SELECT * FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0];
+ const decision=body(f,{certificateVersion:locked.version,cashAmount:-2280,lines:[{assessmentId:credit.assessment.id,newCommercialAuthority:0,basis:'Delayed cash decision',supportUsages:[]}]});
+ const result=await repository.approveRun(f.ids.client,{idempotencyKey:randomUUID(),decisions:[decision]},f.auth);assert.equal(result.results[0].ok,true,result.results[0].message);
+ assert.equal((await retirementRows(f)).length,1,'Cash approval cannot retire twice');
+ const replay=await repository.approveRun(f.ids.client,{idempotencyKey:randomUUID(),decisions:[decision]},f.auth);assert.equal(replay.results[0].idempotent,true);
+ assert.equal((await retirementRows(f)).length,1);
+});
+
+test('XREV5: offsetting zero-net variations retire credit but cannot hide unsupported positive expenditure',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,a}=await originalRetirementFixture('XREV5'),positive=await addVaAssessment(f,2000,'VA-OFFSETTING');await submit(f);
+ const certs=require('../services/paymentCertificateRepository'),options={actor:f.auth.displayName,auth:f.auth};
+ const denied=await certs.approveCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2},options);assert.equal(denied.status,409);assert.match(denied.message,/zero-net.*unsupported/);
+ assert.equal((await retirementRows(f)).length,0);assert.equal((await counts(f.ids.certificate)).certificate.status,'submitted');
+ assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,5000);
+ const event=await ce(f,2000),formal=await authRepo().allocateAuthority(f.ids.client,positive.va,{sourceType:'commercial_event',sourceId:event,allocatedAmount:2000,reason:'Independent additional formal authority'},integrityAuth(f));assert.equal(formal.ok,true,formal.message);
+ const allowed=await certs.approveCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2},options);assert.equal(allowed.ok,true,allowed.message);
+ const facts=await counts(f.ids.certificate);assert.equal(Number(facts.certificate.net_value),0);assert.equal(facts.decisions,0);
+ assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,3000);
+ const p=await authRepo().getProjection(f.ids.client,positive.va,integrityAuth(f));assert.equal(p.effectiveCeAuthority,2000);assert.equal(p.effectivePaymentAuthority,0);
+ assert.equal((await retirementRows(f)).length,1);
+});
+
+test('lock retirement and certificate evidence roll back together; wrong tenant cannot lock or retire',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,a}=await originalRetirementFixture('CREDIT-ROLLBACK');await submit(f);
+ const certs=require('../services/paymentCertificateRepository'),db=await pool.connect();
+ try{await db.query('BEGIN');const locked=await certs.lockCertificateInTransaction(db,f.ids.client,f.ids.package,f.ids.certificate,{version:2},{actor:f.auth.displayName,auth:f.auth});assert.equal(locked.ok,true,locked.message);assert.equal((await db.query("SELECT count(*) n FROM package_variation_account_authority_allocations WHERE client_id=$1 AND allocation_kind='credit_retirement'",[f.ids.client])).rows[0].n,'1');await db.query('ROLLBACK');}finally{db.release();}
+ assert.equal((await retirementRows(f)).length,0);assert.equal((await counts(f.ids.certificate)).certificate.status,'submitted');assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,5000);
+ const other=await seed('CREDIT-OTHER-TENANT'),denied=await certs.approveCertificateForPackage(other.ids.client,f.ids.package,f.ids.certificate,{version:2},{actor:other.auth.displayName,auth:other.auth});assert.equal(denied.status,404);assert.equal((await retirementRows(f)).length,0);
+});
+
+test('one lock retires multiple variations independently in both signed directions without cash authority',async t=>{
+ if(!isDbConfigured())return t.skip();for(const sign of [1,-1]){
+  const f=await seed('MULTI-LOCK-'+sign),a=await addVaAssessment(f,sign*5000,'VA-FIRST'),b=await addVaAssessment(f,sign*3000,'VA-SECOND');
+  if(sign<0){await pool.query("UPDATE package_order_matrices SET committed_value=20000,payload=jsonb_set(payload,'{plots,0,values}','[20000]') WHERE client_id=$1 AND package_id=$2",[f.ids.client,f.ids.package]);await pool.query("UPDATE purchase_orders SET payload=jsonb_set(jsonb_set(jsonb_set(payload,'{subtotal}','20000'),'{totals,net}','20000'),'{items,0,amount}','20000') WHERE client_id=$1",[f.ids.client]);}
+  const first=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:((sign<0?20000:1000)+sign*8000)*1.14,lines:[a,b].map((v,i)=>({assessmentId:v.assessment,newCommercialAuthority:sign*(i?3000:5000),exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Original independent expenditure',basis:'Current',supportUsages:[]}))}),f.auth);assert.equal(first.ok,true,first.message);
+  await nextIntegrityCertificate(f,2);for(const [v,amount] of [[a,2000],[b,1000]]){const saved=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:v.va,currentAssessment:-sign*amount,basis:'Signed correction'},integrityAuth(f));assert.equal(saved.ok,true,saved.message);}await submit(f);
+  const result=await require('../services/paymentCertificateRepository').approveCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2},{actor:f.auth.displayName,auth:f.auth});assert.equal(result.ok,true,result.message);
+  assert.equal((await retirementRows(f)).length,2);assert.equal((await counts(f.ids.certificate)).decisions,0);assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,sign*3000);assert.equal((await authRepo().getProjection(f.ids.client,b.va,integrityAuth(f))).effectivePaymentAuthority,sign*2000);
+ }
+});
+
+test('a credit can lock before original cash authority; later grant against unreconciled earlier expenditure stays held',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CREDIT-BEFORE-ORIGINAL-CASH'),a=await addVaAssessment(f,5000),certs=require('../services/paymentCertificateRepository');
+ const originalCertificate=f.ids.certificate,first=await certs.approveCertificateForPackage(f.ids.client,f.ids.package,originalCertificate,{version:2},{actor:f.auth.displayName,auth:f.auth});assert.equal(first.ok,true,first.message);
+ await nextIntegrityCertificate(f,2);const credit=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:-2000,basis:'Correct earlier unsupported expenditure'},integrityAuth(f));assert.equal(credit.ok,true,credit.message);await submit(f);
+ const locked=await certs.approveCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2},{actor:f.auth.displayName,auth:f.auth});assert.equal(locked.ok,true,locked.message);
+ const frozen=(await pool.query('SELECT source_authority_snapshot FROM package_variation_account_certificate_assessments WHERE id=$1',[credit.assessment.id])).rows[0].source_authority_snapshot;assert.equal(frozen.authorityClassification.creditOfUnapprovedCertification,-2000);assert.equal((await retirementRows(f)).length,0);assert.equal((await counts(f.ids.certificate)).decisions,0);
+ const result=await repository.approveRun(f.ids.client,{idempotencyKey:randomUUID(),decisions:[body(f,{certificateId:originalCertificate,certificateVersion:3,cashAmount:6840,lines:[{assessmentId:a.assessment,newCommercialAuthority:5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Delayed original grant',basis:'Original',supportUsages:[]}]})]},f.auth);
+ assert.equal(result.results[0].status,409);assert.match(result.results[0].message,/Later Locked credits/);assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,0);
+});
+
+test('historical credit without any cash decision is disclosed locally in VA/CVR and blocks only affected certification',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,a,credit}=await originalRetirementFixture('HISTORICAL-NO-CASH');
+ // A pre-074 locked credit: create frozen legacy fixture evidence once. Do not
+ // call the corrected lock routine and then delete or rewrite its evidence.
+ const snapshot={id:credit.assessment.id,previousCertified:5000,priorAuthority:-2000,unapprovedAmount:0,authorityClassification:{correctionOfPriorCertification:-2000,effectivePaymentAuthority:5000,supportingSources:[]}};
+ await pool.query("UPDATE package_variation_account_certificate_assessments SET status='locked',previous_certified_at_lock=5000,cumulative_certified_at_lock=3000,source_authority_snapshot=$2,locked_at=NOW(),locked_by_user_id=$3 WHERE id=$1",[credit.assessment.id,JSON.stringify(snapshot),f.auth.userId]);
+ await pool.query("UPDATE package_payment_certificates SET status='locked',gross_value=-2000,net_value=-2280,matrix_gross=0,commercial_event_gross=-2000,recovery_signed=0,retention=-100,vat=-380,retention_rate=.05,vat_rate=.2,approved_at=NOW(),approved_by='Legacy approver' WHERE id=$1",[f.ids.certificate]);
+ assert.equal((await counts(f.ids.certificate)).decisions,0);
+ const projection=await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f));assert.equal(projection.historicalCreditExceptions.length,1);assert.equal(projection.historicalCreditExceptions[0].unretiredAmount,2000);
+ const diagnostic=require('fs').readFileSync(require('path').join(__dirname,'../scripts/phase2a2_predeployment_readonly.sql'),'utf8').replace(/^\\set.*$/gm,'').replaceAll(":'client_id'",`'${f.ids.client}'`);
+ const diagnosticDb=await pool.connect();try{const results=await diagnosticDb.query(diagnostic),review=results.flatMap(r=>r.rows||[]).find(r=>r.assessment_id===credit.assessment.id);assert.ok(review);assert.equal(review.retirement_audit_entries,'0');}finally{await diagnosticDb.query('ROLLBACK');diagnosticDb.release();}
+ const facts=await require('../services/cvrVariationExposure').loadVariationExposureFacts(pool,f.ids.client,f.ids.development);const affected=facts.find(v=>v.variationAccountItemId===a.va);assert.equal(affected.ready,false);assert.equal(affected.historicalCreditExceptions.length,1);
+ await nextIntegrityCertificate(f,3);const unaffected=await addVaAssessment(f,100,'VA-UNRELATED');assert.deepEqual((await authRepo().getProjection(f.ids.client,unaffected.va,integrityAuth(f))).historicalCreditExceptions,[]);
+ const current=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:2000,basis:'New expenditure'},integrityAuth(f));assert.equal(current.ok,true,current.message);await submit(f);
+ const denied=await require('../services/paymentCertificateRepository').approveCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2},{actor:f.auth.displayName,auth:f.auth});assert.equal(denied.status,409);assert.match(denied.message,/Historical Locked credit/);
+ assert.equal((await retirementRows(f)).length,0,'No historical backfill');
 });
 
 test('CHALLENGE C7: normal VA certification without CE/VO still works and pending forecast is not zero',async t=>{

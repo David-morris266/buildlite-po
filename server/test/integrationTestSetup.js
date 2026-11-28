@@ -194,6 +194,8 @@ async function prepareIntegrationTestDatabase(pool) {
       'utf8'
     ));
   }
+  const hasCreditRetirement=await pool.query("SELECT 1 FROM pg_constraint WHERE conrelid='package_variation_account_authority_allocations'::regclass AND conname='chk_va_credit_retirement_source' AND pg_get_functiondef('validate_va_payment_authority_source()'::regprocedure) LIKE '%NEW.credit_assessment_id%' AND pg_get_functiondef('validate_va_payment_authority_source()'::regprocedure) LIKE '%FOR UPDATE OF a%' AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='trg_va_no_credit_retirement_substitution') AND EXISTS(SELECT 1 FROM pg_constraint WHERE conname='chk_va_credit_retirement_audit_action' AND conrelid='package_variation_account_authority_audit'::regclass)");
+  if(!hasCreditRetirement.rowCount){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','074_payment_authority_credit_retirement.sql'),'utf8'));await db.query('COMMIT');}catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}}
   const activeClientId = await ensureActiveTestClient(pool);
   await ensureDefaultTestPrincipal(pool, activeClientId);
 }

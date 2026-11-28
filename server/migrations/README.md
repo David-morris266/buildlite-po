@@ -176,3 +176,41 @@ Adds immutable approval-linked notice instructions, leased preparation jobs, int
 The existing `npm run migrate` process (`server/scripts/migrate.js`) executes each SQL file and its `schema_migrations` entry inside one `BEGIN`/`COMMIT`, with rollback on failure. Migration 072 uses that transaction boundary; do not execute selected statements independently. API `db.init()` is not the migration runner. Hosted execution requires separate approval and target-database verification; no hosted execution is implied by this entry.
 
 **Release restriction:** `BUILDLITE_NOTICE_PREPARATION_ENABLED` must remain false/unset in every hosted environment until an authorised issue route exists and activation is explicitly approved. Deploying this schema/code does not authorise activation.
+
+### 074_payment_authority_credit_retirement.sql
+
+Phase 2A.2: adds the distinct append-only `credit_retirement` allocation kind and
+`credit_retired` authority audit action to the existing structures. Original PA,
+current Locked credit, tenant/package/VA, sign, remaining unsubstituted authority,
+cumulative credit and retry boundaries are validated; retirement entries cannot
+be substituted as reusable authority. No table, financial backfill, cash reversal,
+certificate cancellation, formal VO change or notice side effect is introduced.
+
+Following the targeted review, retirement is bound directly to the immutable
+Locked assessment through the additive `credit_assessment_id` FK. It is written
+inside the shared certificate-lock transaction, independently of cash Payment
+Authority, including lock-only and supported zero-net certificates. The original
+PA retains its decision-line reference; retirement has no credit-certificate cash
+decision-line FK. The unique replay key is tenant + credit assessment + original
+allocation. Subsequent cash approval reads this evidence and does not retire it
+again. Offsetting unsupported positive variations cannot acquire authority from a
+zero net cash amount; the affected lock is held for formal authority or a future
+explicitly agreed commercial-only decision workflow.
+
+Before deployment, use `server/scripts/phase2a2_predeployment_readonly.sql` with
+the existing psql client and an authorised tenant UUID to review historical
+credits (including those without PA decisions) and Submitted CVRs on an older
+variation calculation version. The diagnostic is SELECT-only in a read-only
+transaction and works before migration 074. No automatic historical retirement,
+rejection, resubmission or unlocking is authorised. Affected nonempty Submitted
+CVRs must use the governed return/reassessment/resubmission route before the
+matching release, with product-owner approval for any hosted action.
+
+Use the existing transactional migration runner under Technical Operations Manual
+section 8 Category B, after independent migration review and explicit hosted
+release approval. Migration must precede the matching API. This local slice does
+not authorise hosted execution, deployment or notice activation. Old API/schema
+compatibility holds before any retirement rows are written; after new retirement
+evidence exists, application rollback requires commercial review rather than
+assuming old code understands the new authority kind. No historical evidence is
+to be deleted to make rollback possible.

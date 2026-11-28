@@ -257,9 +257,11 @@ test('loader returns deterministic source/version facts from persisted-shape row
     [],
     [{ id: 'history-uuid', variation_account_item_id: 'va-uuid', prior_qs_forecast: '16000.00', new_qs_forecast: '17000.00', reason: 'Revised forecast', item_version: 4, actor_user_id: 'user-uuid', actor_membership_id: 'membership-uuid', actor_provider_user_id: 'provider-user', actor_display_name: 'QS', created_at: '2026-09-02' }],
   ];
-  const db = { query: async () => ({ rows: responses.shift() }) };
+  responses.push(responses[0],responses[1],[],[],[],[],[],[{id:'certificate-uuid',certificate_number:1,status:'locked',payload:{}}],[{...responses[3][0],status:'locked'}],[]);
+  const db = { query: async () => {assert.ok(responses.length,'Unexpected history query');return { rows: responses.shift() };} };
   const [result] = await loadVariationExposureFacts(db, 'client-uuid', 'dev-1');
   assert.equal(result.contractorClaim, 10000);
+  assert.equal(result.cumulativeLockedCertification,8000);
   assert.equal(result.effectiveVaExposure, 17000);
   assert.equal(result.effectiveRecognisedAuthority, 8000);
   assert.deepEqual(result.sourceVersions, {

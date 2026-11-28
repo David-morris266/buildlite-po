@@ -186,7 +186,8 @@ async function listQueue(clientId, auth) {
       d.id decision_id,d.run_id,d.approved_by_user_id,d.approved_by_membership_id,d.approved_by_provider_user_id,d.approved_by_display_name,d.approved_role_key,d.approved_at,
       r.run_reference,a.id authority_allocation_id,a.source_type,a.source_reference_snapshot,
       COALESCE((SELECT SUM(ABS(reversal.signed_allocated_amount)) FROM package_variation_account_authority_allocations reversal
-        WHERE reversal.client_id=a.client_id AND reversal.reverses_allocation_id=a.id),0) reversed_amount
+        WHERE reversal.client_id=a.client_id AND reversal.reverses_allocation_id=a.id AND reversal.allocation_kind='reversal'),0) reversed_amount,
+      COALESCE((SELECT SUM(ABS(retirement.signed_allocated_amount)) FROM package_variation_account_authority_allocations retirement WHERE retirement.client_id=a.client_id AND retirement.reverses_allocation_id=a.id AND retirement.allocation_kind='credit_retirement'),0) retired_amount
       FROM payment_authority_decision_lines l
       JOIN payment_authority_decisions d ON d.id=l.decision_id AND d.client_id=l.client_id AND d.decision_kind='authority'
       JOIN payment_authority_runs r ON r.id=d.run_id AND r.client_id=d.client_id
@@ -194,7 +195,7 @@ async function listQueue(clientId, auth) {
       WHERE l.client_id=$1 AND l.certificate_id=$2 AND l.signed_new_commercial_authority<>0 ORDER BY d.approved_at,d.id,l.id`,[clientId,id])).rows;
     const currentAssessments=await require('./variationAccountCertificateAssessmentRepository').listAssessments(clientId,facts.certificate.package_id,facts.certificate.id);
     const liveClassifications=await require('./variationAccountCertificateAuthority').loadVariationAssessmentAuthority(clientId,facts.certificate.package_id,facts.certificate.id,currentAssessments);
-    const exceptionalByAssessment=exceptionalRows.reduce((map,row)=>{const granted=money(row.signed_new_commercial_authority),reversed=money(row.reversed_amount),remaining=fromPence(toPence(granted)-Math.sign(toPence(granted))*Math.abs(toPence(reversed)));const decision={decisionId:row.decision_id,runId:row.run_id,runReference:row.run_reference,authorityAllocationId:row.authority_allocation_id,sourceType:row.source_type,sourceReference:row.source_reference_snapshot,unsupportedAtSubmission:money(row.signed_unapproved_at_lock),authorityGranted:granted,reversedAmount:reversed,activeAuthority:remaining,status:toPence(reversed)===0?'active':Math.abs(toPence(reversed))>=Math.abs(toPence(granted))?'reversed':'partially_reversed',reason:row.basis,approvedBy:{userId:row.approved_by_user_id,membershipId:row.approved_by_membership_id,providerUserId:row.approved_by_provider_user_id,displayName:row.approved_by_display_name,roleKey:row.approved_role_key},approvedAt:row.approved_at};if(!map.has(row.assessment_id))map.set(row.assessment_id,[]);map.get(row.assessment_id).push(decision);return map;},new Map());
+    const exceptionalByAssessment=exceptionalRows.reduce((map,row)=>{const granted=money(row.signed_new_commercial_authority),reversed=money(row.reversed_amount),retired=money(row.retired_amount),remaining=fromPence(toPence(granted)-Math.sign(toPence(granted))*(Math.abs(toPence(reversed))+Math.abs(toPence(retired))));const decision={decisionId:row.decision_id,runId:row.run_id,runReference:row.run_reference,authorityAllocationId:row.authority_allocation_id,sourceType:row.source_type,sourceReference:row.source_reference_snapshot,unsupportedAtSubmission:money(row.signed_unapproved_at_lock),authorityGranted:granted,reversedAmount:reversed,creditRetiredAmount:retired,activeAuthority:remaining,status:toPence(retired)?(toPence(remaining)?'partially_retired':'retired'):toPence(reversed)===0?'active':Math.abs(toPence(reversed))>=Math.abs(toPence(granted))?'reversed':'partially_reversed',reason:row.basis,approvedBy:{userId:row.approved_by_user_id,membershipId:row.approved_by_membership_id,providerUserId:row.approved_by_provider_user_id,displayName:row.approved_by_display_name,roleKey:row.approved_role_key},approvedAt:row.approved_at};if(!map.has(row.assessment_id))map.set(row.assessment_id,[]);map.get(row.assessment_id).push(decision);return map;},new Map());
     const lines = [];
     for (const assessment of facts.assessments) {
       const snapshot = assessment.source_authority_snapshot || {};
@@ -283,6 +284,7 @@ async function reverseDecision(clientId,decisionId,body,auth){
     if(integrityPackage)await require('./variationCertificationIntegrity').lockPackage(db,clientId,integrityPackage.package_id);
     const original=(await db.query(`SELECT * FROM payment_authority_decisions WHERE client_id=$1 AND id=$2 AND decision_kind='authority' FOR UPDATE`,[clientId,decisionId])).rows[0];
     if(!original){await db.query('ROLLBACK');return fail(404,'Original Payment Authority not found.');}
+    if((await db.query(`SELECT 1 FROM package_variation_account_authority_allocations r LEFT JOIN package_variation_account_certificate_assessments credit ON credit.client_id=r.client_id AND credit.id=r.credit_assessment_id LEFT JOIN payment_authority_decisions credit_cash ON credit_cash.client_id=credit.client_id AND credit_cash.certificate_id=credit.certificate_id LEFT JOIN package_variation_account_authority_allocations origin ON origin.client_id=r.client_id AND origin.id=r.reverses_allocation_id LEFT JOIN payment_authority_decision_lines old ON old.client_id=origin.client_id AND old.id=origin.payment_authority_decision_line_id WHERE r.client_id=$1 AND r.allocation_kind='credit_retirement' AND (credit_cash.id=$2 OR old.decision_id=$2) LIMIT 1`,[clientId,decisionId])).rowCount){await db.query('ROLLBACK');return fail(409,'Payment Authority has credit retirement evidence. A governed commercial unwind is required before reversing this cash decision.');}
     if((await db.query('SELECT 1 FROM package_variation_account_authority_substitutions s JOIN package_variation_account_authority_allocations a ON a.client_id=s.client_id AND a.id=s.predecessor_allocation_id JOIN payment_authority_decision_lines l ON l.client_id=a.client_id AND l.id=a.payment_authority_decision_line_id WHERE s.client_id=$1 AND l.decision_id=$2 LIMIT 1',[clientId,decisionId])).rowCount){await db.query('ROLLBACK');return fail(409,'Payment Authority has been formalised. Commercial review is required before reversing cash and commercial authority together.');}
     if((await db.query('SELECT 1 FROM payment_authority_decisions WHERE client_id=$1 AND reverses_decision_id=$2',[clientId,decisionId])).rows[0]){await db.query('ROLLBACK');return fail(409,'Payment Authority has already been reversed.');}
     const run=(await db.query(`INSERT INTO payment_authority_runs(client_id,run_reference,idempotency_key,status,summary,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name,completed_at) VALUES($1,$2,$3,'completed','{}',$4,$5,$6,$7,NOW()) RETURNING *`,[clientId,`PAR-REV-${Date.now()}`,`run:${key}`,...actor(auth)])).rows[0];
@@ -321,7 +323,7 @@ async function approveDecision(db, clientId, runId, input, auth, options = {}) {
   const currentAssessments=await require('./variationAccountCertificateAssessmentRepository').listAssessments(clientId,facts.certificate.package_id,facts.certificate.id,db,history);
   try{await require('./variationCertificationIntegrity').validateCertificate(db,clientId,facts.certificate.package_id,facts.certificate,currentAssessments,history);}catch(error){if(error.status)return fail(error.status,error.message);throw error;}
   const currentAuthority=await require('./variationAccountCertificateAuthority').loadVariationAssessmentAuthority(clientId,facts.certificate.package_id,facts.certificate.id,currentAssessments,db,history);
-  for(const assessment of facts.assessments){const live=currentAuthority.get(assessment.id),frozen=assessment.source_authority_snapshot||{};if(!live||Math.abs(toPence(live.priorAuthority))<Math.abs(toPence(frozen.priorAuthority)))return fail(409,'Variation authority changed since certificate lock. Commercial reconciliation is required before Payment Authority.');}
+  for(const assessment of facts.assessments){const live=currentAuthority.get(assessment.id);if(live?.creditConflict)return fail(409,live.creditConflict);const frozen=assessment.source_authority_snapshot||{};if(!live||Math.abs(toPence(live.priorAuthority))<Math.abs(toPence(frozen.priorAuthority)))return fail(409,'Variation authority changed since certificate lock. Commercial reconciliation is required before Payment Authority.');}
   if (!ready.eligible) return fail(409, ready.reasons.join(' '));
   const cash = toPence(input.cashAmount), remainingCash = toPence(ready.intendedPayment) - toPence(facts.priorCash);
   if (!cash || Math.sign(cash) !== Math.sign(remainingCash) || Math.abs(cash) > Math.abs(remainingCash)) return fail(409, 'Cash authority exceeds the unresolved intended payment.');
@@ -352,13 +354,15 @@ async function approveDecision(db, clientId, runId, input, auth, options = {}) {
     if(live&&Math.abs(newly)>Math.abs(toPence(live.unapprovedAmount)))return fail(409,'New Payment Authority exceeds the currently unsupported assessment. Refresh and use existing formal support where applicable.');
     const basis = newly ? exceptionalReason : clean(line.basis);
     if (!basis) return fail(400, 'Each VA decision line requires a basis.');
-    frozen.push({ assessment, snapshot, unapproved, supported, newly, supports, basis, exceptionalDecision: exceptionalDecision || null, exceptionalReason: exceptionalReason || null });
+    if(newly)await require('./paymentAuthorityCreditRetirement').assertNoUnretiredLegacyCredit(db,clientId,facts.certificate,assessment);
+    const creditRetirements=snapshot.authorityClassification?.creditRetirements||[];
+    frozen.push({ assessment, snapshot, unapproved, supported, newly, supports, basis, creditRetirements, exceptionalDecision: exceptionalDecision || null, exceptionalReason: exceptionalReason || null });
   }
   const sourceSnapshot = { certificateId: facts.certificate.id, certificateVersion: Number(facts.certificate.version), noticeMode: ready.noticeMode,
     deadlineSnapshotId: facts.deadline?.id || null, paymentNoticeSnapshotId: facts.paymentNotice?.id || null, payLessSnapshotId: facts.payLess?.id || null,
     intendedPaymentDecisionId: facts.intended?.id || null, intendedPaymentDecisionVersion: facts.intended?.decision_version || null,
     approvalWarnings: options.approvalWarnings || [],
-    lines: frozen.map(item => ({ assessmentId: item.assessment.id, sourceAuthoritySnapshot: item.snapshot, supports: item.supports,
+    lines: frozen.map(item => ({ assessmentId: item.assessment.id, sourceAuthoritySnapshot: item.snapshot, supports: item.supports, creditRetirements:item.creditRetirements,
       exceptionalAuthorityDecision: item.exceptionalDecision, exceptionalAuthorityReason: item.exceptionalReason })) };
   const c = facts.certificate;
   const decision = (await db.query(`INSERT INTO payment_authority_decisions(
@@ -376,7 +380,7 @@ async function approveDecision(db, clientId, runId, input, auth, options = {}) {
       variation_account_item_id,assessment_id,signed_assessment,signed_unapproved_at_lock,signed_existing_support,signed_unresolved_amount,
       signed_new_commercial_authority,basis,source_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
       [clientId,decision.id,c.package_id,c.id,item.assessment.variation_account_item_id,item.assessment.id,item.assessment.signed_current_assessment,
-        fromPence(item.unapproved),fromPence(item.supported),fromPence(item.unapproved-item.supported),fromPence(item.newly),item.basis,JSON.stringify(item.snapshot)])).rows[0];
+        fromPence(item.unapproved),fromPence(item.supported),fromPence(item.unapproved-item.supported),fromPence(item.newly),item.basis,JSON.stringify({...item.snapshot,creditRetirements:item.creditRetirements})])).rows[0];
     for (const support of item.supports) await db.query(`INSERT INTO payment_authority_support_usages
       (client_id,decision_line_id,authority_allocation_id,signed_applied_amount,source_snapshot) VALUES($1,$2,$3,$4,$5)`,
       [clientId,line.id,support.source.id,support.amount,JSON.stringify(support.source)]);

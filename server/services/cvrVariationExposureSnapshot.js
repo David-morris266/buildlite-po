@@ -131,15 +131,11 @@ async function compareSubmittedVariationExposure(db, { clientId, developmentId, 
   if (!integrity.valid) staleReasons.push('submitted_snapshot_integrity_invalid');
   if (submitted.calculation_version === CALCULATION_VERSION) {
     if (live.hash !== submitted.source_snapshot_sha256) staleReasons.push('variation_exposure_sources_changed');
-  } else if (submitted.calculation_version === 'va_expected_exposure_v1') {
-    // V2 adds the fully-instructed classification. Existing v1 submissions that
-    // have the same material authority, certification and exposure remain
-    // lockable; no submitted evidence is rewritten.
-    if (hashCanonicalJson(materialExposureDocument(live.document)) !== hashCanonicalJson(materialExposureDocument(submitted.source_snapshot))) {
-      staleReasons.push('variation_exposure_sources_changed');
-    }
+  } else if (!(submitted.source_snapshot?.items||[]).length && !live.document.items.length) {
+    // Empty historical exposure has no changed variation calculation to approve.
   } else {
     staleReasons.push('calculation_version_changed');
+    if(hashCanonicalJson(materialExposureDocument(live.document))!==hashCanonicalJson(materialExposureDocument(submitted.source_snapshot)))staleReasons.push('variation_exposure_sources_changed');
   }
   staleReasons.push(...live.blockers.map((blocker) => blocker.reason));
   return { captured: true, legacy: false, stale: staleReasons.length > 0, staleReasons: [...new Set(staleReasons)], submitted, live, integrity };

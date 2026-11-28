@@ -80,7 +80,7 @@ test('Payment Release and irrelevant display metadata cannot make submitted evid
   assert.equal(compared.integrity.valid, true);
 });
 
-test('v1 submission remains lock-compatible when its material commercial evidence is unchanged', async () => {
+test('legacy v1 variation submission requires return/resubmit under the corrected forecast methodology', async () => {
   const db = memoryDb();
   const source = { calculationVersion:'va_expected_exposure_v1',items:[exposure()] };
   db.rows.push({ id:'v1-submission',calculation_version:'va_expected_exposure_v1',source_snapshot:source,
@@ -88,8 +88,8 @@ test('v1 submission remains lock-compatible when its material commercial evidenc
   const compared = await compareSubmittedVariationExposure(db,{clientId:'client-1',developmentId:'dev-1',periodId:'period-1',loadFacts:async()=>[{
     ...exposure(),calculationVersion:'va_expected_exposure_v2',exposureClassification:'forecast_assessed',
   }]});
-  assert.equal(compared.stale,false);
-  assert.deepEqual(compared.staleReasons,[]);
+  assert.equal(compared.stale,true);
+  assert.deepEqual(compared.staleReasons,['calculation_version_changed']);
 });
 
 test('v1 submission becomes stale when live material authority changes', async () => {
