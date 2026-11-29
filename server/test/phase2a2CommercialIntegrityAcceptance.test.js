@@ -6,14 +6,14 @@ const {sourceOk}=require('../services/cvrCloseSources');
 const {calculateVariationExposure}=require('../services/cvrVariationExposure');
 const {buildSubcontractOrderKey}=require('../services/packageKey');
 
-async function candidate({budget=0,commitment=0,orderedCertified=0,variationCertified=0,formal=0,actual=0,accrual=0,adjustment=0,forecast=8000,absorbed=0,extraVariations=[],otherPackage=null,linkedCe=null}={}){
+async function candidate({budget=0,commitment=0,orderedCertified=0,variationCertified=0,formal=0,actual=0,accrual=0,adjustment=0,forecast=8000,pending=false,absorbed=0,extraVariations=[],otherPackage=null,linkedCe=null}={}){
  const developmentId='phase2a2-synthetic',orderKey=buildSubcontractOrderKey(developmentId,'supplier','4330');
- const item={id:'va',reference:'VA-ACCEPTANCE',status:'active',packageId:'package',developmentId,costCode:'4330',qsForecast:forecast,...(linkedCe?{sourceCommercialEventId:linkedCe.id}:{})};
+ const item={id:'va',reference:'VA-ACCEPTANCE',status:'active',packageId:'package',developmentId,costCode:'4330',qsForecast:pending?null:forecast,...(linkedCe?{sourceCommercialEventId:linkedCe.id}:{})};
  const allocations=[];const substitutions=[];
  if(variationCertified)allocations.push({id:'pa',sourceType:'payment_authority',allocatedAmount:variationCertified,sourceReference:'PA',sourceStatus:'approved'});
  if(formal){allocations.push({id:'formal',sourceType:'variation_order_line',allocatedAmount:formal,sourceReference:'VO',sourceStatus:'issued',representedInCurrentContract:true});if(variationCertified)substitutions.push({id:'replacement',predecessorAllocationId:'pa',successorAllocationId:'formal',substitutedAmount:Math.sign(formal)*Math.min(Math.abs(formal),Math.abs(variationCertified))});}
  const exposure=calculateVariationExposure({item,packageCostCode:'4330',allocations,substitutions,lockedAssessments:variationCertified?[{id:'assessment',certificateId:'certificate',currentAssessment:variationCertified,lockedAt:'2026-11-28T00:00:00Z'}]:[]});
- assert.equal(exposure.ready,true,JSON.stringify(exposure.exceptions));
+ assert.equal(exposure.ready,!pending,JSON.stringify(exposure.exceptions));
  const sources={
   development:sourceOk({id:developmentId}),period:sourceOk({id:'period',periodKey:'P01',status:'draft',commentary:{}}),
   inputs:sourceOk([{costCodeKey:'4330',originalBudget:budget,currentBudget:budget,manualAccrual:accrual,commercialAdjustment:adjustment,adjustmentReason:adjustment?'Explicit QS EFC judgement':''}]),
@@ -105,3 +105,6 @@ test('signed omissions preserve the existing budget allowance and respect an exp
  assert.equal((await candidate({budget:100000,commitment:100000,orderedCertified:100000,forecast:-8000,variationCertified:-2000})).finalForecast,92000);
  assert.equal((await candidate({budget:100000,commitment:100000,orderedCertified:100000,forecast:-8000,variationCertified:-2000,formal:-4000,adjustment:-4000})).finalForecast,92000);
 });
+
+test('Phase 2B Certificate 4 forecast: progressive VA3 certification 1500 to 8000 preserves package EFC 21000',async()=>{for(const variationCertified of [1500,8000]){const row=await candidate({commitment:10000,variationCertified,forecast:8000,extraVariations:[{forecast:2000,certified:2000},{forecast:1000,certified:1000}]});assert.equal(row.finalForecast,21000);assert.equal(row.certified,3000+variationCertified);}});
+test('Phase 2B pending forecast keeps known minimum counted once without inferring final liability',async()=>{for(const [input,expected] of [[{variationCertified:3000},3000],[{budget:10000,variationCertified:3000},13000],[{commitment:10000,variationCertified:3000},13000],[{commitment:10000,orderedCertified:10000,variationCertified:3000},13000],[{budget:3000,variationCertified:3000,absorbed:3000},3000],[{variationCertified:-2000},-2000]]){const row=await candidate({...input,pending:true});assert.equal(row.finalForecast,expected);assert.equal(row.displayMetadata.forecastOverlap.minimumOnly,true);assert.equal(row.changeExposureEvidence[0].va.qsForecast,null);assert.equal(row.changeExposureEvidence[0].va.finalForecastPending,true);assert.equal(row.uncommittedForecast,Math.max((input.budget||0)-row.recognisedObligation,0));}});

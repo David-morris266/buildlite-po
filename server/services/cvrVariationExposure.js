@@ -6,7 +6,7 @@ const {
   fromPence,
 } = require('./variationAccountAuthorityRepository');
 
-const CALCULATION_VERSION = 'va_expected_exposure_v3';
+const CALCULATION_VERSION = 'va_expected_exposure_v4';
 
 const EXCEPTIONS = Object.freeze({
   FORECAST_BELOW_RECOGNISED_AUTHORITY: 'forecast_below_recognised_authority',
@@ -16,6 +16,7 @@ const EXCEPTIONS = Object.freeze({
   COST_CODE_MAPPING_AMBIGUOUS: 'cost_code_mapping_ambiguous',
   INCOMPLETE_SOURCE_PROVENANCE: 'incomplete_source_provenance',
   FORECAST_UNASSESSED: 'forecast_unassessed',
+  PAYMENT_AUTHORITY_CERTIFICATION_REVIEW: 'payment_authority_certification_review',
 });
 
 function sameMaterialDirection(values) {
@@ -90,6 +91,20 @@ function calculateVariationExposure({
     (sum, assessment) => sum + toPence(assessment.currentAssessment),
     0
   );
+  // Formal additional authority may legitimately precede expenditure. Exceptional
+  // PA in the current workflow is certificate-backed, not an advance commitment.
+  // Preserve every fact/forecast, but do not certify a pending minimum from an
+  // unexplained excess (including unretired historical credits).
+  const exceptionalPence=toPence(projection.effectivePaymentAuthority);
+  // Signed formal additions/omissions can offset exceptional expenditure in
+  // net certification. Do not mistake that legitimate mixed-source position
+  // for an unretired exceptional credit by comparing PA with the net alone.
+  const opposingFormalPence=projection.allocations.filter(a=>['commercial_event','variation_order_line'].includes(a.sourceType)&&Math.sign(toPence(a.effectiveAmount))===-Math.sign(exceptionalPence)).reduce((sum,a)=>sum+toPence(a.effectiveAmount),0);
+  const certificationCapacityPence=certifiedPence-opposingFormalPence;
+  const authorityCertificationReview=exceptionalPence!==0&&
+    (certificationCapacityPence===0||Math.sign(exceptionalPence)!==Math.sign(certificationCapacityPence)||Math.abs(exceptionalPence)>Math.abs(certificationCapacityPence))
+    ? {reason:'Effective exceptional Payment Authority exceeds corresponding signed locked certification after allowing for opposing formal authority. Review original decisions, credits and substitutions for this variation; no evidence has been rewritten.',effectivePaymentAuthority:fromPence(exceptionalPence),lockedCertification:fromPence(certifiedPence),opposingFormalAuthority:fromPence(opposingFormalPence)}:null;
+  if(authorityCertificationReview)exceptions.push(EXCEPTIONS.PAYMENT_AUTHORITY_CERTIFICATION_REVIEW);
   const withinAuthority = value => {
     const amount = toPence(value);
     if (!amount) return true;
@@ -104,7 +119,7 @@ function calculateVariationExposure({
     withinAuthority(fromPence(certifiedPence)) && draftAssessments.every(entry => withinAuthority(fromPence(certifiedPence + toPence(entry.currentAssessment))));
   if (forecastPending && !fullyInstructed) exceptions.push(EXCEPTIONS.FORECAST_UNASSESSED);
   const facts = fullyInstructed ? [recognisedPence, certifiedPence].map(fromPence) : forecastPending ? [recognisedPence, certifiedPence].map(fromPence) : [forecastPence, recognisedPence, certifiedPence].map(fromPence);
-  const opposingSigns = !forecastPending && !sameMaterialDirection(facts);
+  const opposingSigns = !sameMaterialDirection(facts);
   if (opposingSigns) exceptions.push(EXCEPTIONS.OPPOSING_SIGN_EXPOSURE);
 
   if (!forecastPending && !opposingSigns && belowInDirection(fromPence(forecastPence), fromPence(recognisedPence))) {
@@ -128,7 +143,8 @@ function calculateVariationExposure({
   return {
     historicalCreditExceptions,
     calculationVersion: CALCULATION_VERSION,
-    ready: !cannotCalculate,
+    ready: !cannotCalculate&&!authorityCertificationReview,
+    authorityCertificationReview,
     variationAccountItemId: item?.id || null,
     sourceCommercialEventId: item?.sourceCommercialEventId || null,
     reference: item?.reference || null,
@@ -148,6 +164,9 @@ function calculateVariationExposure({
     exposureClassification: fullyInstructed ? 'fully_instructed' : forecastPending ? 'unassessed' : 'qs_forecast',
     effectiveRecognisedAuthority: fromPence(recognisedPence),
     cumulativeLockedCertification: fromPence(certifiedPence),
+    knownMinimumExposure: forecastPending&&!authorityCertificationReview&&!opposingSigns&&!exceptions.includes(EXCEPTIONS.COST_CODE_MAPPING_AMBIGUOUS)&&!exceptions.includes(EXCEPTIONS.INCOMPLETE_SOURCE_PROVENANCE)?directionalEnvelope([fromPence(recognisedPence),fromPence(certifiedPence)]):null,
+    knownMinimumUplift: forecastPending&&!authorityCertificationReview&&!opposingSigns&&!exceptions.includes(EXCEPTIONS.COST_CODE_MAPPING_AMBIGUOUS)&&!exceptions.includes(EXCEPTIONS.INCOMPLETE_SOURCE_PROVENANCE)?fromPence(toPence(directionalEnvelope([fromPence(recognisedPence),fromPence(certifiedPence)]))-authorityInCurrentContractPence):null,
+    finalForecastPending: forecastPending&&!fullyInstructed,
     effectiveVaExposure: effectiveExposure,
     authorityAlreadyInCurrentContract: fromPence(authorityInCurrentContractPence),
     vaExposureUplift: effectiveExposure == null

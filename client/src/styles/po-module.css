@@ -13400,3 +13400,18 @@
     font-size: 1.125rem;
   }
 }
+
+/* Phase 2B compact commercial registers. */
+.po-variation-table-scroll{max-width:100%;overflow-x:auto;scrollbar-gutter:stable}
+.po-variation-register{width:100%;min-width:960px;border-collapse:collapse;table-layout:fixed}
+.po-variation-register th,.po-variation-register td{padding:9px 8px;text-align:left;vertical-align:top;border-bottom:1px solid #e1e6ed;overflow-wrap:normal;word-break:normal}
+.po-variation-register th:first-child{width:23%}.po-variation-register th:last-child{width:20%}
+.po-variation-register input,.po-variation-register select{box-sizing:border-box;width:100%;min-width:0;padding:7px;font:inherit;border:1px solid #b8c4d0;border-radius:5px}
+.po-variation-register .po-money{white-space:nowrap;font-variant-numeric:tabular-nums}
+.po-variation-register small,.po-variation-description{display:block;margin-top:4px}.po-variation-register button{margin:5px 4px 0 0;padding:5px 8px}
+.po-variation-register details{margin-top:6px}.po-variation-register summary{cursor:pointer;color:#295b80}
+.po-variation-row-evidence{min-width:180px;padding:8px 0}.po-variation-row-evidence label{display:block;margin:8px 0}
+.po-variation-register details .po-cert-application__form{grid-template-columns:1fr}
+.po-variation-register-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}.po-variation-register-heading p{margin:4px 0 12px;color:#526475}.po-variation-saved-summary{padding:10px 0}
+
+.po-variation-register .po-variation-claim-note{min-height:2.5em}.po-variation-register td>small{min-height:1.25em}

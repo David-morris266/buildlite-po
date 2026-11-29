@@ -54,8 +54,10 @@ async function listItems(clientId, { packageId, status = null } = {}, auth, db =
     : [];
   const exposureById = new Map(exposureRows.map(item => [item.variationAccountItemId, item]));
   return Promise.all(items.map(async item => {
-    const storedAuthority = await authority.getProjection(clientId,item.id,auth,db);
     const live = exposureById.get(item.id);
+    const storedAuthority = live?.provenance ? authority.buildProjection({item:{id:item.id,reference:item.reference,qsForecast:item.qsForecast,forecastStatus:item.forecastStatus},allocations:live.provenance.allocations,substitutions:live.provenance.substitutions}) : await authority.getProjection(clientId,item.id,auth,db);
+    if(live?.historicalCreditExceptions?.length){storedAuthority.historicalCreditExceptions=live.historicalCreditExceptions;storedAuthority.exception=live.historicalCreditExceptions[0].reason;}
+    if(live?.authorityCertificationReview&&!live?.historicalCreditExceptions?.length)storedAuthority.exception=live.authorityCertificationReview.reason;
     const liveAuthority = live ? {
       ...storedAuthority,
       effectiveCeAuthority: live.authorityComposition.effectiveCommercialEvent,

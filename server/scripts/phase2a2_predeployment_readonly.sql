@@ -42,7 +42,7 @@ FROM review ORDER BY package_id,certificate_number,id;
 -- Missing snapshots need review; unchanged empty snapshots can remain compatible.
 SELECT p.id AS period_id,p.development_id,p.period_key,s.calculation_version,
        CASE WHEN s.id IS NULL THEN 'review_missing_submission_evidence'
-            WHEN s.calculation_version='va_expected_exposure_v3' THEN 'current_method_review_source_freshness'
+            WHEN s.calculation_version='va_expected_exposure_v4' THEN 'current_method_review_source_freshness'
             WHEN jsonb_array_length(COALESCE(s.source_snapshot->'items','[]'::jsonb))=0 THEN 'empty_snapshot_check_live_exposure'
             ELSE 'return_reassess_resubmit_required' END AS deployment_action
 FROM cvr_periods p

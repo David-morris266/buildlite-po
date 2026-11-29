@@ -143,17 +143,17 @@ export function applyCostCentreSaveToCvrRow(row, savedCentre = {}) {
 function variationForecastOverlap(row, recognised, system, currentCost) {
   const p=v=>Math.round((Number(v)||0)*100), m=v=>v/100;
   const evidence=row.changeExposureEvidence||[];
-  const identified=evidence.filter(e=>e.va&&e.va.effectiveVaExposure!=null&&e.va.cumulativeLockedCertification!=null);
+  const identified=evidence.filter(e=>e.va&&(e.va.effectiveVaExposure??e.va.knownMinimumExposure)!=null&&e.va.cumulativeLockedCertification!=null);
   if(!identified.length)return null;
   const seen=new Set();let formal=0,certified=0,full=0,positive=0,negative=0,raw=0;
   function incremental(value,absorbed){const v=p(value),a=p(absorbed);return !a||Math.sign(v)!==Math.sign(a)?v:(v>0?Math.max(0,v-a):Math.min(0,v-a));}
   for(const e of evidence){
     const original=p(e.incrementalExposure??e.resultingExposure);raw+=original;
     let value=original;
-    if(e.va&&e.va.effectiveVaExposure!=null&&e.va.cumulativeLockedCertification!=null){
+    if(e.va&&(e.va.effectiveVaExposure??e.va.knownMinimumExposure)!=null&&e.va.cumulativeLockedCertification!=null){
       const id=e.va.variationAccountItemId||e.va.id;if(!id||seen.has(id))return null;seen.add(id);
       formal+=p(e.va.authorityAlreadyInCurrentContract);certified+=p(e.va.cumulativeLockedCertification);
-      let envelope=e.suppressedByTreatment?0:p(e.va.effectiveVaExposure);
+      let envelope=e.suppressedByTreatment?0:p(e.va.effectiveVaExposure??e.va.knownMinimumExposure);
       const expected=p(e.expectedLiability);
       if(!e.suppressedByTreatment&&expected){if(envelope&&Math.sign(expected)!==Math.sign(envelope))return null;envelope=expected>0?Math.max(envelope,expected):Math.min(envelope,expected);}
       value=incremental(m(envelope),e.absorbedAtSiteStart);
@@ -169,7 +169,7 @@ function variationForecastOverlap(row, recognised, system, currentCost) {
   const change=full-overlap;
   const nonAccountingBase=Math.max(0,p(row.committed)-formal,p(row.certified)-certified);
   const floor=Math.max(p(recognised)+allNegative,nonAccountingBase+full);
-  return {calculationVersion:'cvr_va_overlap_v1',rawChangeExposure:m(raw),fullIncrementalExposure:m(full),formalAuthority:m(formal),certifiedVariation:m(certified),systemOverlap:m(overlap),netChangeExposure:m(change),forecastFloor:m(floor),accountingOverlapUncertain:row.actualCost==null||p(currentCost)>nonAccountingBase,reason:row.actualCost==null||p(currentCost)>nonAccountingBase?'Accounting/accrual overlap with anticipated variation liability is unverified. QS Projected Adjustment and reason may reconcile it; accounting evidence is unchanged.':null,variationIds:[...seen]};
+  return {calculationVersion:'cvr_va_overlap_v1',minimumOnly:evidence.some(e=>e.va?.finalForecastPending),rawChangeExposure:m(raw),fullIncrementalExposure:m(full),formalAuthority:m(formal),certifiedVariation:m(certified),systemOverlap:m(overlap),netChangeExposure:m(change),forecastFloor:m(floor),accountingOverlapUncertain:row.actualCost==null||p(currentCost)>nonAccountingBase,reason:evidence.some(e=>e.va?.finalForecastPending)?'Known minimum liability only; final QS Forecast remains unassessed. Accounting overlap, where relevant, still requires QS judgement.':row.actualCost==null||p(currentCost)>nonAccountingBase?'Accounting/accrual overlap with anticipated variation liability is unverified. QS Projected Adjustment and reason may reconcile it; accounting evidence is unchanged.':null,variationIds:[...seen]};
 }
 
 export function enrichCvrForecastRow(row) {

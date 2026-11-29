@@ -214,3 +214,25 @@ compatibility holds before any retirement rows are written; after new retirement
 evidence exists, application rollback requires commercial review rather than
 assuming old code understands the new authority kind. No historical evidence is
 to be deleted to make rollback possible.
+
+### 075 — Cumulative variation assessment evidence
+
+`075_cumulative_variation_assessment.sql` distinguishes an assessed signed draw,
+explicit rejection and no current draw. Existing nonzero assessments retain their
+intent; immutable certificate snapshots are not rewritten. Locked zero/rejection
+rows must carry consistent previous and cumulative frozen certification evidence.
+
+The existing application-variation audit gains a tenant-unique workflow request
+UUID. This is the durable receipt for the entire transactional row operation,
+including initial VA creation and claim-only saves; it is not financial authority.
+Unassessed claims remain separate from explicit zero assessment decisions, and
+withdrawal retains the existing append-only assessment history.
+
+Use the existing transactional runner and Operations Manual section 8 Category B
+only after independent review and explicit hosted release approval. Local rehearsal
+includes repeat SQL application and historical-row preservation. No hosted migration
+or release is authorised by Phase 2B implementation. New zero decisions require the
+matching application; do not roll back to code that treats every assessment as a
+nonzero draw without reviewing affected evidence. Submitted CVRs frozen under the
+older variation exposure calculation require governed reassessment before release;
+pending final forecasts remain a close blocker despite an evidenced minimum.

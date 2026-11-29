@@ -19,7 +19,7 @@ vi.mock('../api/paymentCertificates', () => ({
   withdrawVariationAssessment: mocks.withdraw,
 }));
 vi.mock('../payments/paymentCertificateServerCache', () => ({ refreshCertificatesForPackage: mocks.refresh }));
-import PaymentCertificateVariationsWorkspace from './PaymentCertificateVariationsWorkspace';
+import {LegacyVariationEvidence as PaymentCertificateVariationsWorkspace} from './PaymentCertificateVariationsWorkspace';
 import PaymentCertificateApplication from './PaymentCertificateApplication';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;

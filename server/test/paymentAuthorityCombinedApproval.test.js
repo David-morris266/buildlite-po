@@ -235,9 +235,9 @@ test.after(async()=>{
     await pool.query(`ALTER TABLE package_payment_certificate_deadline_snapshots ENABLE TRIGGER USER`);
     await pool.query(`DELETE FROM package_payment_certificate_audit WHERE client_id=$1`,[fixture.client]);
     for(const table of ['package_variation_account_forecast_history','package_variation_account_contractor_positions','package_variation_account_lifecycle_audit','package_variation_account_change_identity_audit']){await pool.query('ALTER TABLE '+table+' DISABLE TRIGGER USER');await pool.query('DELETE FROM '+table+' WHERE client_id=$1',[fixture.client]);await pool.query('ALTER TABLE '+table+' ENABLE TRIGGER USER');}
-    for(const table of ['package_variation_account_certificate_assessment_audit','package_variation_account_certificate_assessments','package_variation_account_items']) await pool.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
-    for(const table of ['package_variation_account_certificate_assessment_audit','package_variation_account_certificate_assessments','package_variation_account_items']) await pool.query(`DELETE FROM ${table} WHERE client_id=$1`,[fixture.client]);
-    for(const table of ['package_variation_account_certificate_assessment_audit','package_variation_account_certificate_assessments','package_variation_account_items']) await pool.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
+    for(const table of ['package_variation_account_certificate_assessment_audit','package_variation_account_certificate_assessments','subcontract_payment_application_variation_audit','subcontract_payment_application_variation_lines','package_variation_account_items']) await pool.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
+    for(const table of ['package_variation_account_certificate_assessment_audit','package_variation_account_certificate_assessments','subcontract_payment_application_variation_audit','subcontract_payment_application_variation_lines','package_variation_account_items']) await pool.query(`DELETE FROM ${table} WHERE client_id=$1`,[fixture.client]);
+    for(const table of ['package_variation_account_certificate_assessment_audit','package_variation_account_certificate_assessments','subcontract_payment_application_variation_audit','subcontract_payment_application_variation_lines','package_variation_account_items']) await pool.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
     await pool.query('DELETE FROM subcontract_payment_application_audit WHERE client_id=$1',[fixture.client]);
     await pool.query('ALTER TABLE subcontract_payment_applications DISABLE TRIGGER USER');
     await pool.query('DELETE FROM subcontract_payment_applications WHERE client_id=$1',[fixture.client]);
@@ -1255,4 +1255,142 @@ test('CHALLENGE C8: tenant isolation — another tenant cannot lock or read this
  if(!isDbConfigured())return t.skip();const f=await seed('CHAL-C8'),g=await seed('CHAL-C8-OTHER');await addVaAssessment(f,200);
  assert.equal(await integ().lockPackage(pool,g.ids.client,f.ids.package),undefined);
  const p=await integ().loadPositions(pool,g.ids.client,f.ids.package);assert.equal(p.position('va','anything').item,null);
+});
+
+async function cumulativeFixture(label){
+ const f=await seed(label);await pool.query("UPDATE package_payment_certificates SET status='draft' WHERE id=$1",[f.ids.certificate]);const auth=integrityAuth(f);
+ const app=await require('../services/paymentApplicationRepository').createApplication(f.ids.client,f.ids.package,{certificateId:f.ids.certificate,applicationReference:'One overall application',receivedAt:'2026-09-29',applicationBasis:'current_period_gross',currentPeriodGrossClaimed:8000},{actor:auth.displayName,auth});assert.equal(app.ok,true,app.message);
+ return {f,auth,app:app.application,service:require('../services/cumulativeCertificateVariations')};
+}
+test('Phase 2B transaction creates one pending VA, claim and agreed assessment; replay, conflict and rejection retain evidence',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CUMULATIVE-CREATE');
+ let state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);
+ const input={requestId:randomUUID(),applicationId:app.id,expectedToken:state.baseToken,description:'New dayworks, no CE or VO',claimToDate:2000,assessmentToDate:2000};
+ const results=await Promise.all([service.save(f.ids.client,f.ids.package,f.ids.certificate,input,auth),service.save(f.ids.client,f.ids.package,f.ids.certificate,input,auth)]);assert.ok(results.every(r=>r.ok),JSON.stringify(results));assert.equal(results.filter(r=>r.replayed).length,1);
+ state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.equal(state.rows.length,1);const row=state.rows[0];assert.equal(row.forecastStatus,'pending');assert.equal(row.qsForecast,null);assert.equal(row.assessment.currentAssessment,2000);assert.equal(row.assessment.basis,'Agreed cumulative application assessment');
+ assert.equal(Number((await pool.query('SELECT count(*) n FROM subcontract_payment_applications WHERE client_id=$1',[f.ids.client])).rows[0].n),1,'Stage 1 remains one overall application');
+ const changed=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,description:'Different payload'},auth);assert.equal(changed.status,409);
+ const stale=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,requestId:randomUUID(),variationAccountItemId:row.variationAccountItemId,expectedToken:state.baseToken},auth);assert.equal(stale.status,409);
+ const rejected={requestId:randomUUID(),applicationId:app.id,variationAccountItemId:row.variationAccountItemId,expectedToken:row.token,claimToDate:2000,assessmentToDate:0,decision:'rejected'};
+ assert.equal((await service.save(f.ids.client,f.ids.package,f.ids.certificate,rejected,auth)).status,400,'Material decisions require a reason');
+ assert.equal((await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...rejected,requestId:randomUUID(),basis:'Work not evidenced'},auth)).ok,true);
+ state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.equal(state.rows[0].assessment.currentAssessment,0);assert.equal(state.rows[0].assessment.decision,'rejected');
+ const old=(await pool.query('SELECT count(*) n FROM package_variation_account_certificate_assessment_audit WHERE client_id=$1',[f.ids.client])).rows[0];assert.equal(Number(old.n),2,'One create and one revision, no duplicate assessments on replay');
+ const other=await seed('CUMULATIVE-FOREIGN');const isolated=await service.save(other.ids.client,f.ids.package,f.ids.certificate,{...input,requestId:randomUUID()},integrityAuth(other));assert.equal(isolated.status,404);
+});
+test('Phase 2B claim-only, explicit zero, no draw, rollback and operation permissions remain distinct',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CUMULATIVE-DECISIONS');let state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);
+ const base={applicationId:app.id,expectedToken:state.baseToken,description:'Unassessed application evidence',claimToDate:100};
+ const denied=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...base,requestId:randomUUID(),assessmentToDate:100},{...auth,permissions:[PERMISSIONS.VARIATION_ACCOUNT_VIEW,PERMISSIONS.VARIATION_ACCOUNT_CREATE]});assert.equal(denied.status,403);assert.equal((await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows.length,0);
+ const invalid=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...base,requestId:randomUUID(),assessmentToDate:101},auth);assert.equal(invalid.status,400);assert.equal((await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows.length,0,'Validation rolls back the VA and claim too');
+ const result=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...base,requestId:randomUUID(),assessmentToDate:''},auth);assert.equal(result.ok,true,result.message);
+ state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.equal(state.rows[0].assessment,null);
+ const r=state.rows[0],saved=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{applicationId:app.id,variationAccountItemId:r.variationAccountItemId,expectedToken:r.token,requestId:randomUUID(),claimToDate:100,assessmentToDate:0,decision:'no_current_draw',basis:'Not included in this application assessment'},auth);assert.equal(saved.ok,true,saved.message);assert.equal(saved.assessment.decision,'no_current_draw');
+ await assessRepo().withdrawAssessment(f.ids.client,f.ids.package,f.ids.certificate,saved.assessment.id,auth);const withdrawn=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0];assert.equal(withdrawn.assessment,null);assert.equal(withdrawn.withdrawnDraft,true);
+ assert.equal((await pool.query('SELECT status FROM package_variation_account_certificate_assessments WHERE id=$1',[saved.assessment.id])).rows[0].status,'withdrawn');
+});
+test('Phase 2B Certificate 4: previous 1500, cumulative claim/assessment 8000, current 6500, cumulative package certification 11000',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,service}=await cumulativeFixture('CUMULATIVE-UAT-C4');
+ await pool.query("UPDATE package_order_matrices SET committed_value=10000,payload=jsonb_set(payload,'{plots,0,values}','[10000]') WHERE client_id=$1 AND package_id=$2",[f.ids.client,f.ids.package]);
+ await pool.query("UPDATE purchase_orders SET payload=jsonb_set(jsonb_set(jsonb_set(payload,'{subtotal}','10000'),'{totals,net}','10000'),'{items,0,amount}','10000') WHERE client_id=$1",[f.ids.client]);
+ await pool.query("UPDATE package_payment_certificates SET payload=jsonb_set(payload,'{progress}','{}') WHERE id=$1",[f.ids.certificate]);
+ const a=await addVaAssessment(f,2000,'VA-0001'),b=await addVaAssessment(f,1000,'VA-0002'),c=await addVaAssessment(f,1500,'VA-0003');
+ await pool.query('UPDATE package_variation_account_items SET current_qs_forecast=8000 WHERE id=$1',[c.va]);
+ const originalQuote=(await pool.query(`INSERT INTO package_variation_account_contractor_positions(client_id,variation_account_item_id,contractor_value,reason,item_version,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,1500,'Original quotation',1,$3,$4,$5,$6) RETURNING *`,[f.ids.client,c.va,auth.userId,auth.membershipId,auth.providerUserId,auth.displayName])).rows[0];
+ const currentApp=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).application;
+ const claims=require('../services/applicationVariationRepository');const previousLine=await claims.addLine(f.ids.client,f.ids.package,currentApp.id,{description:'VA-0003 original claim',contractorValue:1500,previousClaim:0,currentClaim:1500,cumulativeClaim:1500},auth);assert.equal(previousLine.ok,true,previousLine.message);await claims.matchLine(f.ids.client,f.ids.package,currentApp.id,previousLine.line.id,c.va,auth);
+ await submit(f);const initial=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:5130,lines:[[a,2000],[b,1000],[c,1500]].map(([v,amount])=>({assessmentId:v.assessment,newCommercialAuthority:amount,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Original verified expenditure',basis:'Current',supportUsages:[]}))}),f.auth);assert.equal(initial.ok,true,initial.message);
+ await nextIntegrityCertificate(f,4);const app=await require('../services/paymentApplicationRepository').createApplication(f.ids.client,f.ids.package,{certificateId:f.ids.certificate,applicationReference:'Certificate 4 overall application',receivedAt:'2026-09-29',applicationBasis:'current_period_gross',currentPeriodGrossClaimed:6500},{actor:auth.displayName,auth});assert.equal(app.ok,true,app.message);
+ let state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);let row=state.rows.find(r=>r.variationAccountItemId===c.va);assert.equal(row.previousCertified,1500);assert.equal(row.previousClaim,1500);
+ const input={requestId:randomUUID(),applicationId:app.application.id,variationAccountItemId:c.va,expectedToken:row.token,claimToDate:8000,assessmentToDate:8000,reconcileContractorPosition:true};
+ const saved=await service.save(f.ids.client,f.ids.package,f.ids.certificate,input,auth);assert.equal(saved.ok,true,saved.message);assert.equal(saved.assessment.currentAssessment,6500);assert.equal(saved.assessment.cumulativeCertified,8000);
+ const claimEvidence=(await pool.query('SELECT previous_claim,current_claim,cumulative_claim FROM subcontract_payment_application_variation_lines WHERE id=$1',[saved.claimLineId])).rows[0];assert.deepEqual(Object.values(claimEvidence).map(Number),[1500,6500,8000]);
+ assert.equal(Number((await pool.query('SELECT current_period_gross_claimed FROM subcontract_payment_applications WHERE id=$1',[app.application.id])).rows[0].current_period_gross_claimed),6500,'The single overall Stage 1 amount is not rewritten');
+ assert.equal((await authRepo().getProjection(f.ids.client,c.va,auth)).effectivePaymentAuthority,1500,'Claim reconciliation grants no new authority');
+ assert.equal(Number((await pool.query('SELECT current_contractor_value FROM package_variation_account_items WHERE id=$1',[c.va])).rows[0].current_contractor_value),8000);
+ const provenance=(await pool.query('SELECT * FROM package_variation_account_contractor_positions WHERE variation_account_item_id=$1 ORDER BY created_at',[c.va])).rows;assert.ok(provenance.some(r=>Number(r.contractor_value)===8000));
+ assert.deepEqual(provenance.find(r=>r.id===originalQuote.id),originalQuote,'Revised payment claim must not rewrite quotation evidence');
+ const submitted=await require('../services/paymentCertificateRepository').submitCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2},{actor:auth.displayName,auth});assert.equal(submitted.ok,true,submitted.message);
+ const approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{certificateVersion:3,cashAmount:7410,lines:[{assessmentId:saved.assessment.id,newCommercialAuthority:6500,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Cumulative verified expenditure above prior certification',basis:'Current',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
+ const total=Number((await pool.query("SELECT SUM(gross_value) total FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND status='locked'",[f.ids.client,f.ids.package])).rows[0].total);assert.equal(total,11000);
+ const live=await require('../services/cvrVariationExposure').loadVariationExposureFacts(pool,f.ids.client,f.ids.development),exposure=require('../services/cvrChangeExposure').buildChangeExposureByCostCode([],live);
+ const commitment=Number((await pool.query('SELECT payload FROM purchase_orders WHERE client_id=$1',[f.ids.client])).rows[0].payload.totals.net);
+ const forecast=require('../services/cvrCloseFormulas').enrichCvrForecastRow({committed:commitment,certified:total,currentBudget:0,actualCost:0,changeExposure:exposure.totals.get('4330'),changeExposureEvidence:exposure.evidence.get('4330')});assert.equal(commitment,10000);assert.equal(forecast.finalForecast,21000,'Real frozen certification and live VA evidence retain package EFC');
+ state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);row=state.rows.find(r=>r.variationAccountItemId===c.va);assert.equal(row.assessmentToDate,8000);
+});
+
+test('Phase 2B formal VO without CE is linked once through the cumulative workflow',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CUMULATIVE-FORMAL'),vo=await integrityVo(f,null,1000);
+ const state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.ok(state.sources.find(s=>s.id==='vo:'+vo.line.id));
+ const result=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{requestId:randomUUID(),applicationId:app.id,expectedToken:state.sources.find(s=>s.id==='vo:'+vo.line.id).token,description:'Independent issued VO',claimToDate:1000,assessmentToDate:1000,sourceCandidateId:'vo:'+vo.line.id},auth);assert.equal(result.ok,true,result.message);
+ const next=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.equal(next.rows.length,1);assert.equal(next.rows[0].authority.effectiveVoAuthority,1000);assert.equal(next.rows[0].assessment.currentAssessment,1000);assert.equal(next.rows[0].authority.effectivePaymentAuthority,0);
+});
+
+test('Phase 2B a partial payment claim does not reduce the quotation or infer final entitlement',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CUMULATIVE-PARTIAL-CLAIM');
+ const created=await require('../services/variationAccountRepository').createItem(f.ids.client,f.ids.package,{description:'Quoted pipework',contractorValue:8500,qsForecast:6200,reason:'Original quotation and independent QS forecast'},auth);assert.equal(created.ok,true,created.message);
+ const row=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0];
+ const saved=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{requestId:randomUUID(),applicationId:app.id,variationAccountItemId:row.variationAccountItemId,expectedToken:row.token,claimToDate:1500,assessmentToDate:1500},auth);assert.equal(saved.ok,true,saved.message);
+ const current=(await pool.query('SELECT current_contractor_value,current_qs_forecast FROM package_variation_account_items WHERE id=$1',[row.variationAccountItemId])).rows[0];assert.equal(Number(current.current_contractor_value),8500);assert.equal(Number(current.current_qs_forecast),6200);assert.equal(saved.assessment.currentAssessment,1500);
+});
+
+test('Phase 2B rejection at cumulative zero creates a signed correction and retires PA at lock',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,a}=await originalRetirementFixture('CUMULATIVE-REJECT-PRIOR'),auth=integrityAuth(f),service=require('../services/cumulativeCertificateVariations');
+ const app=await require('../services/paymentApplicationRepository').createApplication(f.ids.client,f.ids.package,{certificateId:f.ids.certificate,applicationReference:'Credit application',receivedAt:'2026-09-29',applicationBasis:'current_period_gross',currentPeriodGrossClaimed:-5000},{actor:auth.displayName,auth});assert.equal(app.ok,true,app.message);
+ const row=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0];
+ const saved=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{requestId:randomUUID(),applicationId:app.application.id,variationAccountItemId:a.va,expectedToken:row.token,claimToDate:5000,assessmentToDate:0,decision:'rejected',basis:'Original works rejected after investigation'},auth);assert.equal(saved.ok,true,saved.message);assert.equal(saved.assessment.currentAssessment,-5000);assert.equal(saved.assessment.cumulativeCertified,0);
+ await submit(f);const locked=await require('../services/paymentCertificateRepository').approveCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2},{actor:auth.displayName,auth});assert.equal(locked.ok,true,locked.message);assert.equal((await authRepo().getProjection(f.ids.client,a.va,auth)).effectivePaymentAuthority,0);
+ const evidence=(await pool.query('SELECT assessment_decision,status,source_authority_snapshot FROM package_variation_account_certificate_assessments WHERE id=$1',[saved.assessment.id])).rows[0];assert.equal(evidence.assessment_decision,'rejected');assert.equal(evidence.status,'locked');assert.equal(evidence.source_authority_snapshot.decision,'rejected');
+});
+
+test('Phase 2B recovery: committed request replay is authoritative, rechecks grants, and identical descriptions can be genuinely new',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CUMULATIVE-RECOVERY');
+ const initial=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth),request={requestId:randomUUID(),applicationId:app.id,expectedToken:initial.baseToken,description:'Same description is not identity',claimToDate:100,assessmentToDate:100};
+ const committed=await service.save(f.ids.client,f.ids.package,f.ids.certificate,request,auth);assert.equal(committed.ok,true,committed.message);
+ // Model a committed response discarded by a gateway. A later independent HTTP
+ // request carries exactly the original UUID/payload, not newly generated input.
+ const replay=await service.save(f.ids.client,f.ids.package,f.ids.certificate,JSON.parse(JSON.stringify(request)),auth);
+ assert.equal(replay.replayed,true);assert.equal(replay.variationAccountItemId,committed.variationAccountItemId);assert.equal(replay.assessment.id,committed.assessment.id);
+ const audits=Number((await pool.query('SELECT count(*) n FROM subcontract_payment_application_variation_audit WHERE client_id=$1',[f.ids.client])).rows[0].n);
+ await assert.rejects(service.save(f.ids.client,f.ids.package,f.ids.certificate,request,{...auth,permissions:[PERMISSIONS.VARIATION_ACCOUNT_VIEW]}),{status:403});
+ const revoked=await service.save(f.ids.client,f.ids.package,f.ids.certificate,request,{...auth,permissions:[PERMISSIONS.VARIATION_ACCOUNT_VIEW,PERMISSIONS.VARIATION_ACCOUNT_CREATE]});assert.equal(revoked.status,403);
+ assert.equal(Number((await pool.query('SELECT count(*) n FROM subcontract_payment_application_variation_audit WHERE client_id=$1',[f.ids.client])).rows[0].n),audits);
+ const existing=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0],revision={...request,requestId:randomUUID(),variationAccountItemId:existing.variationAccountItemId,expectedToken:existing.token,claimToDate:200,assessmentToDate:200,reconcileContractorPosition:true};
+ assert.equal((await service.save(f.ids.client,f.ids.package,f.ids.certificate,revision,auth)).ok,true);
+ const replayWithoutClaimGrant=await service.save(f.ids.client,f.ids.package,f.ids.certificate,revision,{...auth,permissions:auth.permissions.filter(key=>key!==PERMISSIONS.VARIATION_ACCOUNT_CREATE)});
+ assert.equal(replayWithoutClaimGrant.status,403,'Replay must check the original claim mutation grant even though this row now has matching saved claim evidence');
+ const second=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...request,requestId:randomUUID()},auth);assert.equal(second.ok,true,second.message);assert.notEqual(second.variationAccountItemId,committed.variationAccountItemId);
+ const rows=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.equal(rows.rows.length,2);assert.equal(rows.rows.filter(r=>r.assessment).length,2);
+});
+
+test('Phase 2B claim-only revision never turns previous certification into a fresh assessment',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,a,credit}=await originalRetirementFixture('CUMULATIVE-CLAIM-ONLY'),auth=integrityAuth(f),service=require('../services/cumulativeCertificateVariations');
+ await assessRepo().withdrawAssessment(f.ids.client,f.ids.package,f.ids.certificate,credit.assessment.id,auth);
+ const app=await require('../services/paymentApplicationRepository').createApplication(f.ids.client,f.ids.package,{certificateId:f.ids.certificate,applicationReference:'Current claim, not QS decision',receivedAt:'2026-09-29',applicationBasis:'current_period_gross',currentPeriodGrossClaimed:3000},{actor:auth.displayName,auth});assert.equal(app.ok,true,app.message);
+ let row=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0];assert.equal(row.previousCertified,5000);assert.equal(row.assessmentToDate,null);
+ const input={requestId:randomUUID(),applicationId:app.application.id,variationAccountItemId:a.va,expectedToken:row.token,claimToDate:8000};
+ const result=await service.save(f.ids.client,f.ids.package,f.ids.certificate,input,auth);assert.equal(result.ok,true,result.message);assert.equal(result.assessment,null);
+ row=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0];assert.equal(row.claimToDate,8000);assert.equal(row.previousCertified,5000);assert.equal(row.assessment,null);assert.equal(row.assessmentToDate,null);
+ const implicit=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,requestId:randomUUID(),expectedToken:row.token,assessmentToDate:5000},auth);assert.equal(implicit.status,400,'Different claim/no-draw is a deliberate material decision needing a reason');
+ const deliberate=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,requestId:randomUUID(),expectedToken:row.token,assessmentToDate:5000,decision:'no_current_draw',basis:'Further claimed work not yet evidenced'},auth);assert.equal(deliberate.ok,true,deliberate.message);assert.equal(deliberate.assessment.currentAssessment,0);
+});
+
+test('Phase 2B multi-line CE/VO review cannot be bypassed using a direct VO candidate',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CUMULATIVE-MULTILINE');
+ const ceId=await ce(f,5000),vo=await integrityVo(f,null,3000);
+ await pool.query('UPDATE variation_orders SET normal_source_commercial_event_id=$1 WHERE id=$2',[ceId,vo.row.id]);
+ await pool.query('INSERT INTO variation_order_commercial_events(client_id,variation_order_id,commercial_event_id) VALUES($1,$2,$3)',[f.ids.client,vo.row.id,ceId]);
+ const second=(await pool.query("INSERT INTO variation_order_lines(client_id,variation_order_id,line_number,cost_code,description,net_value) VALUES($1,$2,2,'4330','Second allocated line',2000) RETURNING *",[f.ids.client,vo.row.id])).rows[0];
+ const state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.equal(state.sources.find(s=>s.id==='authority:'+ceId)?.reviewRequired,true);
+ for(const id of [vo.line.id,second.id]){assert.ok(!state.sources.some(s=>s.id==='vo:'+id));const saved=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{requestId:randomUUID(),applicationId:app.id,expectedToken:state.baseToken,sourceCandidateId:'vo:'+id,description:'Bypass attempt',claimToDate:1000,assessmentToDate:1000},auth);assert.equal(saved.status,409);}
+ assert.equal((await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows.length,0);
+});
+
+test('Phase 2B predeployment diagnostic executes read-only before 075 and identifies in-flight claim evidence',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CUMULATIVE-DIAGNOSTIC');
+ const state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth),saved=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{requestId:randomUUID(),applicationId:app.id,expectedToken:state.baseToken,description:'Claim requiring deliberate QS decision',claimToDate:100},auth);assert.equal(saved.ok,true,saved.message);
+ const unmatched=await require('../services/applicationVariationRepository').addLine(f.ids.client,f.ids.package,app.id,{description:'Unmatched claim',contractorValue:50,previousClaim:0,currentClaim:50,cumulativeClaim:50},auth);assert.equal(unmatched.ok,true,unmatched.message);
+ const sql=require('fs').readFileSync(require('path').join(__dirname,'../scripts/phase2b_predeployment_readonly.sql'),'utf8');assert.doesNotMatch(sql,/assessment_decision|workflow_request_id/);
+ const db=await pool.connect();try{const results=await db.query(sql.replace(/^\\set.*$/gm,'').replaceAll(":'client_id'",`'${f.ids.client}'`));const rows=results.flatMap(result=>result.rows||[]);assert.ok(rows.some(r=>r.claim_line_id===saved.claimLineId&&r.review_reason==='matched_claim_without_assessment'));assert.ok(rows.some(r=>r.claim_line_id===unmatched.line.id&&r.review_reason==='unmatched_application_claim'));assert.ok(rows.some(r=>r.claim_line_id===saved.claimLineId&&r.review_reason==='prior_claim_evidence_unavailable'));}finally{await db.query('ROLLBACK');db.release();}
+ assert.equal((await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0].assessment,null);
 });

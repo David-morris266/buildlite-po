@@ -6,6 +6,7 @@ const BLOCKING_EXCEPTIONS = new Set([
   'cost_code_mapping_ambiguous',
   'incomplete_source_provenance',
   'forecast_unassessed',
+  'payment_authority_certification_review',
 ]);
 const ACKNOWLEDGEABLE_EXCEPTIONS = new Set([
   'forecast_below_recognised_authority',

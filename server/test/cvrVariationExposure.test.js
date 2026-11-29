@@ -222,6 +222,26 @@ test('zero facts remain a ready exact-zero exposure', () => {
   assert.deepEqual(result.exceptions, []);
 });
 
+test('pending minimum and assessed exposure both withhold ambiguous cost-code attribution',()=>{
+ for(const pending of [true,false]){
+  const result=calculate({item:item({costCode:'OTHER',qsForecast:pending?null:8000,forecastStatus:pending?'pending':'assessed'}),allocations:[allocation('payment_authority',3000)],lockedAssessments:[assessment(3000)]});
+  assert.equal(result.ready,false);assert.ok(result.exceptions.includes(EXCEPTIONS.COST_CODE_MAPPING_AMBIGUOUS));assert.equal(result.effectiveVaExposure,null);assert.equal(result.knownMinimumExposure,null);assert.equal(result.knownMinimumUplift,null);
+  const exposure=require('../services/cvrChangeExposure').buildChangeExposureByCostCode([],[result]);assert.equal(exposure.totals.size,0);
+ }
+});
+
+test('pending formal authority may exceed certification; unexplained exceptional PA instead requires identity-local reconciliation',()=>{
+ const formal=calculate({item:item({qsForecast:null,forecastStatus:'pending'}),allocations:[allocation('commercial_event',8000)],lockedAssessments:[assessment(1500)]});
+ assert.equal(formal.knownMinimumExposure,8000);assert.equal(formal.authorityCertificationReview,null);
+ const pa=calculate({item:item({qsForecast:null,forecastStatus:'pending'}),allocations:[allocation('payment_authority',8000)],lockedAssessments:[assessment(1500)]});
+ assert.equal(pa.effectiveRecognisedAuthority,8000);assert.equal(pa.cumulativeLockedCertification,1500);assert.equal(pa.knownMinimumExposure,null);assert.equal(pa.ready,false);assert.ok(pa.exceptions.includes(EXCEPTIONS.PAYMENT_AUTHORITY_CERTIFICATION_REVIEW));assert.match(pa.authorityCertificationReview.reason,/original decisions/);
+ const unrelated=calculate({item:item({qsForecast:null,forecastStatus:'pending'}),allocations:[allocation('payment_authority',1500)],lockedAssessments:[assessment(1500)]});assert.equal(unrelated.knownMinimumExposure,1500);assert.equal(unrelated.authorityCertificationReview,null);
+ for(const [exceptional,formal,certified] of [[5000,-3000,2000],[-3000,8000,5000]]){
+  const mixed=calculate({item:item({qsForecast:null,forecastStatus:'pending'}),allocations:[allocation('payment_authority',exceptional),allocation('variation_order_line',formal)],lockedAssessments:[assessment(certified)]});
+  assert.equal(mixed.authorityCertificationReview,null,'Opposing formal authority can explain a legitimate signed mixed-source net');assert.equal(mixed.knownMinimumExposure,certified);
+ }
+});
+
 test('incomplete authority provenance fails closed', () => {
   const result = calculate({ allocations: [{ id: 'allocation', sourceType: 'payment_authority', allocatedAmount: 8000 }] });
   assert.equal(result.ready, false);

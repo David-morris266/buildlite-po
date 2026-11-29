@@ -76,6 +76,8 @@ async function authorityCandidates(db, clientId, packageId) {
         currentSource: successor ? 'issued_variation_order' : 'approved_commercial_event' },
     });
   }
+  const direct=(await db.query(`SELECT l.*,vo.source_po_number,vo.variation_order_number FROM variation_order_lines l JOIN variation_orders vo ON vo.client_id=l.client_id AND vo.id=l.variation_order_id WHERE vo.client_id=$1 AND vo.package_id=$2 AND vo.status='issued' AND vo.reverses_id IS NULL AND vo.normal_source_commercial_event_id IS NULL AND NOT EXISTS(SELECT 1 FROM variation_order_commercial_events ce_link WHERE ce_link.client_id=vo.client_id AND ce_link.variation_order_id=vo.id) AND NOT EXISTS(SELECT 1 FROM variation_order_line_commercial_event_allocations ce_line WHERE ce_line.client_id=l.client_id AND ce_line.variation_order_line_id=l.id) AND NOT EXISTS(SELECT 1 FROM variation_orders n WHERE n.client_id=vo.client_id AND n.status='issued' AND (n.supersedes_id=vo.id OR n.reverses_id=vo.id))`,[clientId,packageId])).rows;
+  for(const l of direct)if(l.id&&!voRows.some(row=>row.source_id===l.id)&&!candidates.some(c=>c.sourceId===l.id))candidates.push({id:'vo:'+l.id,kind:'existing_approved',description:l.description,reference:l.variation_order_number,currentAuthority:Number(l.net_value),sourceType:'variation_order_line',sourceId:l.id,sourceReference:l.source_po_number+'/'+l.variation_order_number,provenance:{currentSource:'issued_variation_order'}});
   return candidates;
 }
 
@@ -134,13 +136,11 @@ async function createPendingItem(db, { clientId, packageId, pkg, cert, line, aut
   return item;
 }
 
-async function reconcileAndAssess(clientId, packageId, certificateId, applicationId, lineId, body, auth) {
+async function reconcileAndAssessInTransaction(db,clientId, packageId, certificateId, applicationId, lineId, body, auth) {
   requireWorkflowPermissions(auth);
-  const assessment = money(body.currentAssessment), basis = text(body.basis), candidateId = text(body.candidateId) || 'new';
-  if (!toPence(assessment) || !basis) return fail(400, 'A non-zero signed QS assessment and basis are required.');
-  const db = await pool.connect();
-  try {
-    await db.query('BEGIN');
+  let assessment = money(body.currentAssessment); const basis = text(body.basis), candidateId = text(body.candidateId) || 'new';
+  if (!body.skipAssessment && body.assessmentToDate==null && (!Number.isFinite(assessment)||(!toPence(assessment)&&!['rejected','no_current_draw'].includes(body.decision))||!basis)) return fail(400, 'A non-zero signed QS assessment and basis are required.');
+
     await require('./variationCertificationIntegrity').lockPackage(db,clientId,packageId);
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`certificate-variation:${clientId}:${lineId}`]);
     const pkg = (await db.query('SELECT * FROM packages WHERE client_id=$1 AND id=$2 FOR NO KEY UPDATE', [clientId, packageId])).rows[0];
@@ -149,18 +149,18 @@ async function reconcileAndAssess(clientId, packageId, certificateId, applicatio
       JOIN subcontract_payment_applications a ON a.id=l.application_id AND a.client_id=l.client_id
       WHERE l.client_id=$1 AND l.package_id=$2 AND l.application_id=$3 AND l.id=$4 AND a.certificate_id=$5 AND a.status='recorded' FOR UPDATE OF l`,
     [clientId, packageId, applicationId, lineId, certificateId])).rows[0];
-    if (!pkg || !cert || !line) { await db.query('ROLLBACK'); return fail(404, 'Draft application variation was not found.'); }
-    if (cert.status !== 'draft') { await db.query('ROLLBACK'); return fail(409, 'Variations can only be assessed on a Draft certificate.'); }
+    if (!pkg || !cert || !line) {  return fail(404, 'Draft application variation was not found.'); }
+    if (cert.status !== 'draft') {  return fail(409, 'Variations can only be assessed on a Draft certificate.'); }
 
     let item = null;
     let source = null;
     if (candidateId.startsWith('va:')) {
       item = (await db.query("SELECT * FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3 AND status='active' FOR UPDATE", [clientId, packageId, candidateId.slice(3)])).rows[0];
-      if (!item) { await db.query('ROLLBACK'); return fail(409, 'The selected variation is no longer available. Refresh and retry.'); }
-    } else if (candidateId.startsWith('authority:')) {
+      if (!item) {  return fail(409, 'The selected variation is no longer available. Refresh and retry.'); }
+    } else if (candidateId.startsWith('authority:')||candidateId.startsWith('vo:')) {
       const candidates = await authorityCandidates(db, clientId, packageId);
       const candidate = candidates.find(entry => entry.id === candidateId);
-      if (!candidate || candidate.reviewRequired) { await db.query('ROLLBACK'); return fail(409, candidate?.reviewReason || 'The selected commercial authority is no longer available.'); }
+      if (!candidate || candidate.reviewRequired) {  return fail(409, candidate?.reviewReason || 'The selected commercial authority is no longer available.'); }
       source = candidate;
       const column = source.sourceType === 'commercial_event' ? 'commercial_event_id' : 'variation_order_line_id';
       const representedIds = (await db.query(`SELECT DISTINCT a.variation_account_item_id
@@ -173,7 +173,7 @@ async function reconcileAndAssess(clientId, packageId, certificateId, applicatio
           WHERE client_id=$1 AND package_id=$2 AND id=ANY($3::uuid[]) AND status='active' FOR UPDATE`,
         [clientId, packageId, representedIds])).rows
         : [];
-      if (represented.length > 1) { await db.query('ROLLBACK'); return fail(409, 'This authority is represented by more than one variation and requires review.'); }
+      if (represented.length > 1) {  return fail(409, 'This authority is represented by more than one variation and requires review.'); }
       item = represented[0] || null;
     }
     if (!item) item = await createPendingItem(db, { clientId, packageId, pkg, cert, line, auth, reason: source ? `Created internally for ${source.reference}` : 'Created from an unapproved application variation' });
@@ -183,7 +183,7 @@ async function reconcileAndAssess(clientId, packageId, certificateId, applicatio
       const existing = (await db.query(`SELECT * FROM package_variation_account_authority_allocations WHERE client_id=$1 AND ${column}=$2 FOR UPDATE`, [clientId, source.sourceId])).rows;
       const alreadyForItem = existing.find(entry => entry.variation_account_item_id === item.id);
       if (!alreadyForItem) {
-        if (existing.length) { await db.query('ROLLBACK'); return fail(409, 'This authority is already allocated elsewhere and requires review.'); }
+        if (existing.length) {  return fail(409, 'This authority is already allocated elsewhere and requires review.'); }
         const allocation = (await db.query(`INSERT INTO package_variation_account_authority_allocations
           (client_id,development_id,package_id,variation_account_item_id,source_type,commercial_event_id,variation_order_line_id,signed_allocated_amount,reason,source_status_snapshot,source_value_snapshot,source_reference_snapshot,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
@@ -199,7 +199,7 @@ async function reconcileAndAssess(clientId, packageId, certificateId, applicatio
       }
     }
 
-    if (line.variation_account_item_id && line.variation_account_item_id !== item.id) { await db.query('ROLLBACK'); return fail(409, 'This application variation is already matched to another variation.'); }
+    if (line.variation_account_item_id && line.variation_account_item_id !== item.id) {  return fail(409, 'This application variation is already matched to another variation.'); }
     if (!line.variation_account_item_id) {
       await db.query("UPDATE subcontract_payment_application_variation_lines SET variation_account_item_id=$1,reconciliation_state='matched',updated_at=NOW() WHERE id=$2", [item.id, line.id]);
       await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
@@ -207,31 +207,11 @@ async function reconcileAndAssess(clientId, packageId, certificateId, applicatio
     }
     const positions=await require('./variationCertificationIntegrity').loadPositions(db,clientId,packageId);
     const previous=positions.assertPosition('va',item.id,cert.certificate_number).previousCertified;
-    const cumulative=money(previous+assessment);
-    require('./variationCertificationIntegrity').assertCeiling(item,cumulative);
-    const existingAssessment = (await db.query(`SELECT * FROM package_variation_account_certificate_assessments
-      WHERE client_id=$1 AND certificate_id=$2 AND variation_account_item_id=$3 AND status='draft' FOR UPDATE`, [clientId, certificateId, item.id])).rows[0];
-    let saved, action;
-    if (existingAssessment) {
-      saved = (await db.query(`UPDATE package_variation_account_certificate_assessments SET application_variation_line_id=$1,signed_current_assessment=$2,assessment_basis=$3,version=version+1,updated_by_user_id=$4,updated_by_membership_id=$5,updated_by_provider_user_id=$6,updated_by_display_name=$7,updated_at=NOW() WHERE id=$8 RETURNING *`, [line.id, assessment, basis, ...actor(auth), existingAssessment.id])).rows[0];
-      action = 'revised';
-    } else {
-      saved = (await db.query(`INSERT INTO package_variation_account_certificate_assessments
-        (client_id,development_id,package_id,certificate_id,variation_account_item_id,application_variation_line_id,signed_current_assessment,assessment_basis,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name,updated_by_user_id,updated_by_membership_id,updated_by_provider_user_id,updated_by_display_name)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$9,$10,$11,$12) RETURNING *`, [clientId, pkg.development_id, packageId, certificateId, item.id, line.id, assessment, basis, ...actor(auth)])).rows[0];
-      action = 'created';
-    }
-    await db.query(`INSERT INTO package_variation_account_certificate_assessment_audit
-      (client_id,assessment_id,certificate_id,variation_account_item_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [clientId, saved.id, certificateId, item.id, action,
-      JSON.stringify({ signedCurrentAssessment: assessment, previousCertified: previous, cumulativeCertified: cumulative, applicationVariationLineId: line.id, certificateWorkflow: true }), ...actor(auth)]);
-    await db.query('COMMIT');
-    return { ok: true, status: 200, variationAccountItemId: item.id, assessmentId: saved.id, forecastStatus: item.forecast_status || 'assessed' };
-  } catch (error) {
-    await db.query('ROLLBACK');
-    if (error.status) return fail(error.status, error.message);
-    throw error;
-  } finally { db.release(); }
-}
+    if(body.assessmentToDate!=null)assessment=money(Number(body.assessmentToDate)-previous);else if(body.decision==='rejected')assessment=-previous;
+    let savedAssessmentId=null;
+    if(!body.skipAssessment){const result=await require('./variationAccountCertificateAssessmentRepository').saveAssessmentInTransaction(db,clientId,packageId,certificateId,{...body,variationAccountItemId:item.id,applicationVariationLineId:line.id,currentAssessment:assessment,basis},auth);if(!result.ok)return result;savedAssessmentId=result.assessment.id;}
 
-module.exports = { listCandidates, reconcileAndAssess, authorityCandidates };
+    return { ok: true, status: 200, variationAccountItemId: item.id, assessmentId: savedAssessmentId, forecastStatus: item.forecast_status || 'assessed' };
+}
+async function reconcileAndAssess(clientId,packageId,certificateId,applicationId,lineId,body,auth){const db=await pool.connect();try{await db.query('BEGIN');const r=await reconcileAndAssessInTransaction(db,clientId,packageId,certificateId,applicationId,lineId,{...body,skipAssessment:false},auth);await db.query(r.ok?'COMMIT':'ROLLBACK');return r;}catch(e){await db.query('ROLLBACK');if(e.status)return fail(e.status,e.message);throw e;}finally{db.release();}}
+module.exports = { listCandidates, reconcileAndAssess, reconcileAndAssessInTransaction, createPendingItem, authorityCandidates };

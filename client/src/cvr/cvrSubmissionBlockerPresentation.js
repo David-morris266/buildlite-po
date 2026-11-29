@@ -1,4 +1,5 @@
 const BLOCKER_MESSAGES = {
+  payment_authority_certification_review: (reference) => `${reference} has exceptional Payment Authority inconsistent with locked certification. Review its original authority, credits and substitutions.`,
   forecast_unassessed: (reference) => `${reference} requires a QS Forecast before this CVR can be submitted.`,
   cost_code_mapping_ambiguous: (reference) => `${reference} does not have a clear CVR cost code.`,
   incomplete_source_provenance: (reference) => `${reference} has incomplete variation authority evidence.`,

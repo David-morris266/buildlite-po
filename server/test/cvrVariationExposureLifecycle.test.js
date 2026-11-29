@@ -42,6 +42,12 @@ function memoryDb() {
   };
 }
 
+test('unresolved exceptional authority/certification is disclosed and blocks CVR submission without rewriting its sources',async()=>{
+ const db=memoryDb(),review=exposure({ready:false,exceptions:['payment_authority_certification_review'],authorityCertificationReview:{reason:'Review original authority, credits and substitutions'},effectiveRecognisedAuthority:8000,cumulativeLockedCertification:1500});
+ const frozen=JSON.stringify(review),result=await buildLiveVariationExposure(db,'client-1','dev-1',async()=>[review]);
+ assert.ok(result.blockers.some(b=>b.reason==='payment_authority_certification_review'));assert.equal(JSON.stringify(review),frozen);
+});
+
 test('Draft calculation is live and Submit freezes £17k / VO £12k / uplift £5k canonically', async () => {
   const db = memoryDb();
   const loadFacts = async () => [exposure()];

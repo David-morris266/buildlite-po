@@ -187,6 +187,7 @@ export default function PaymentCertificateDetail({
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [applicationComparison, setApplicationComparison] = useState(null);
   const [activeStage, setActiveStage] = useState('application');
+  const [variationDirty,setVariationDirty]=useState(false);
 
   const summary = useMemo(() => {
     void refreshToken;
@@ -274,7 +275,7 @@ export default function PaymentCertificateDetail({
   }
 
   async function handleSubmitConfirm() {
-    if (lifecycleBusy || !summary?.totals) return;
+    if (lifecycleBusy || variationDirty || !summary?.totals) return;
     setLifecycleBusy(true);
     try {
       const result = await Promise.resolve(
@@ -444,6 +445,7 @@ export default function PaymentCertificateDetail({
             certificate={certificate}
             editable={editable}
             applicationRefreshKey={applicationRefreshKey}
+            onDirtyChange={setVariationDirty}
             onChanged={refresh}
           />
         </div>
@@ -462,6 +464,7 @@ export default function PaymentCertificateDetail({
       {editable && activeStage === 'release' ? (
         <>
           <PaymentCertificateTimetable certificate={certificate} orderKey={order.orderKey} order={order} onChanged={refresh} />
+          {variationDirty?<p role="alert">Save or discard unsaved variation changes before submitting. <button type="button" onClick={()=>setActiveStage('variations')}>Return to variations</button></p>:null}
           <PaymentCertificateSubmissionReview
             certificate={certificate}
             totals={summary?.totals}
@@ -471,7 +474,7 @@ export default function PaymentCertificateDetail({
               setWorkflowFeedback(null);
               setDialog('submit');
             }}
-            busy={lifecycleBusy}
+            busy={lifecycleBusy||variationDirty}
           />
         </>
       ) : null}

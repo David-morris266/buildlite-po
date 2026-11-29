@@ -59,13 +59,14 @@ vi.mock('./PaymentCertificateRecoveryDeductions', () => ({
 let applicationComparisonCallback = null;
 let applicationSavedCallback = null;
 let variationRefreshKey = null;
+let variationDirtyChanged;
 vi.mock('./PaymentCertificateApplication', () => ({ default: ({ onComparisonChanged, onChanged }) => {
   applicationSavedCallback = onChanged;
   applicationComparisonCallback = onComparisonChanged;
   return <div>Subcontractor Application</div>;
 } }));
 vi.mock('./PaymentCertificateVariationAssessments', () => ({ default: () => <div>Variation Account assessment</div> }));
-vi.mock('./PaymentCertificateVariationsWorkspace', () => ({ default: ({ applicationRefreshKey }) => { variationRefreshKey = applicationRefreshKey; return <div>Stage 3 variation workspace</div>; } }));
+vi.mock('./PaymentCertificateVariationsWorkspace', () => ({ default: ({ applicationRefreshKey,onDirtyChange }) => { variationRefreshKey = applicationRefreshKey; variationDirtyChanged=onDirtyChange; return <div>Stage 3 variation workspace</div>; } }));
 vi.mock('./PaymentCertificateSourceAuthority', () => ({ default: () => <div>Source authority</div> }));
 vi.mock('./PaymentCertificateVariationOrders', () => ({ default: () => <div>Variation orders</div> }));
 vi.mock('./PaymentCertificateTerms', () => ({ default: () => <div>Governing Terms</div> }));
@@ -313,6 +314,19 @@ describe('PaymentCertificateDetail workflow feedback', () => {
     expect(backdrop.parentElement).toBe(document.body);
     return dialog;
   }
+
+  it('holds submission while mounted variation rows have unsaved changes', () => {
+    setDraftCertificate();
+    renderDetail();
+    act(()=>variationDirtyChanged(true));
+    clickButton('Submit');
+    expect(document.body.textContent).toContain('Save or discard unsaved variation changes');
+    const submit=[...document.querySelectorAll('button')].find(button=>button.textContent==='Submit for Approval');
+    expect(submit.disabled).toBe(true);
+    expect(submitCertificate).not.toHaveBeenCalled();
+    act(()=>variationDirtyChanged(false));
+    expect(submit.disabled).toBe(false);
+  });
 
   it('opens a visible confirmation without submitting, then Cancel leaves the Draft untouched', () => {
     setDraftCertificate();

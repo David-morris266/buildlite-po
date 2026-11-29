@@ -270,3 +270,320 @@ node -e 'const {Client}=require("pg"),q=JSON.parse(require("zlib").gunzipSync(Bu
 ```
 
 Commit/push only. Preserve unrelated working material and the Master Improvement Register workbook. Do not deploy/migrate or start Phase 2B. Wave C3 remains PAUSED; Slice 4 remains deferred.
+
+### Phase 2B design gate and reported hosted findings - 29 November 2026
+
+The Product Owner reports Phase 2A deployed at 72f8d18583b532e46a04a9bd43fb58170d47eec9 / frontier 074. Welford Road PO S0017: original subcontract £10,000; VA-0001 forecast/certified £2,000; VA-0002 forecast/certified £1,000; VA-0003 forecast £8,000 and previously certified £1,500; package EFC £21,000. Certificate 3 increased certification without increasing EFC. These are owner-reported hosted results, not a fresh hosted inspection by this session. Hosted acceptance of certification exceeding the original commitment remains outstanding.
+
+Certificate 4 remains Draft. Its cumulative VA-0003 application claim is £8,000, but a proposed further £6,500 assessment is blocked by the older recorded contractor position £1,500. Repository evidence confirms that `assertCeiling` separately tests the recorded contractor position and assessed forecast. Existing audited contractor-position reconciliation exists, but current separate claim/reconciliation/assessment actions are too cumbersome. Saves also relocate rows and jump the viewport. Phase 2B therefore proposes a cumulative editable certificate table, an atomic claim/position/assessment save and compact VA register; implementation and explicit-zero migration remain subject to owner design agreement.
+
+Pending forecast finding: the owner reports VA-0001/0002 known PA/certification £3,000 was not included in Change Exposure until forecasts were assessed. Repository evidence confirms pending non-VO forecasts produce `forecast_unassessed`, null effective exposure/uplift, and are skipped by change-exposure assembly. Known certification may already contribute to System Forecast; this must not be counted twice. Design must retain unknown final liability while exposing the known minimum through existing evidence and preserving Phase 2A.2 overlap/absorption semantics. No formula change has been implemented or approved at this checkpoint.
+
+Further owner-reported UAT findings retained for later polishing and register reconciliation:
+
+- UX-002: certificate workspace stale after Certificate 3 approval; F5 refreshed it.
+- CVR Storyboard too narrow and vertically stretched; movement explanation does not reconcile visible commitment/exposure movements; Projected Adjustment alignment poor.
+- Locked CVR Summary PDF export unavailable.
+- Automatic notice preparation wording misleading after successful preparation.
+
+No broader Storyboard, PDF, notice or Accounts correction is included in this design gate. Master Improvement Register unchanged. Only this supplement is updated; no application/migration implementation, commit, push, deployment or hosted writes. Product-owner design and explicit-zero migration approval are required before implementation. Wave C3 remains PAUSED; Slice 4 deferred.
+
+### Phase 2B approved local implementation - 29 November 2026
+
+The Product Owner subsequently approved the cumulative table, atomic row operation,
+continuous creation, disclosed contractor-position reconciliation, compact register,
+pending-forecast minimum and additive migration 075. This checkpoint supersedes the
+implementation hold in the preceding design entry only. Independent technical review
+and hosted acceptance remain outstanding; no release is authorised.
+
+**Routine workflow:** Stage 3 now edits cumulative application claim and cumulative
+QS assessment, carries prior evidence and derives signed current values on the
+server. Claim-only evidence stays unassessed. Explicit rejection, no current draw,
+withdrawn draft and signed correction retain distinct intent. Fully agreed and
+unchanged routine rows receive meaningful automatic basis evidence; material
+assessment differences, rejection, signed corrections and cancellation of a valued
+draft require reasons. Existing caps, permissions, application provenance, package
+fencing, frozen history, credit retirement and commercial conflict rules remain.
+Unsaved/uncertain rows prevent accidental certificate submission and navigation
+protection remains available without adding routine confirmation steps.
+
+**Atomic save:** one database transaction includes a new VA identity where needed,
+current-revision claim and match, disclosed upward signed contractor-position
+reconciliation and assessment. Existing quotations remain immutable; a partial
+payment claim does not reduce the quotation, agree final entitlement, change the QS
+forecast or create formal commitment. The existing application-variation audit owns
+the tenant-unique request receipt because an unassessed claim must also be replay
+safe. Same-request recovery returns the original operation; changed payload/context
+is rejected. Uncertain responses require explicit recovery, never automatic POST
+replay. A committed save followed by refresh failure is disclosed and verified with
+reads before another write. Independent issued VO sources remain available without
+requiring a CE. Existing unmatched-line recovery is retained as advanced evidence.
+
+**Migration 075:** the existing assessment table gains typed decision evidence and
+checks for meaningful explicit zero/frozen arithmetic; the existing claim audit gains
+a request UUID/index. No new authority table or financial decision type. Historical
+nonzero rows keep their intent, and immutable certificate snapshots are untouched.
+The migration frontier was confirmed at repository 074 before creating 075. Local
+guarded buildlite_test execution/replay and isolated transactional-schema rehearsal
+passed; no hosted migration occurred. The shared withdrawal UPDATE's ambiguous
+version column was corrected during regression testing rather than dismissed as a
+baseline failure.
+
+**Numerical acceptance:** the production authority/CVR path proves VA3 prior
+certification 1,500, cumulative claim/assessment 8,000 and current assessment 6,500.
+Package certification moves from 4,500 to 11,000; original commitment stays 10,000;
+EFC remains 21,000. Stage 1's single overall application is unchanged. Original
+quotation evidence survives the disclosed position revision. Independent pending
+minimum tests cover no budget (3,000), original commitment 10,000 plus minimum
+3,000 (13,000), budget headroom absorption (13,000), certified overlap (13,000),
+fully absorbed exposure (3,000), and signed minimum -2,000. Final QS forecast remains
+null/pending, contractor claim is not a forecast, and Uncommitted remains budget
+less recognised obligation floored at zero. Complete-engine overlap, accounting
+judgement, authority and lifecycle regressions remain passing.
+
+**Compact presentation:** seven-column certificate table and compact VA register;
+forecast edits in context, authority/provenance controls lazy and secondary. Stable
+local keys preserve new rows through canonical identity assignment. Save feedback,
+per-row conflicts, provisional versus saved totals and stale-revision protection are
+explicit. Browser verification used fictional local fixtures, not hosted records:
+40 rows in each table, widths 1280/1366/1600, 100% and 80%-equivalent viewport/scale
+(12 layouts), no page/table overflow. A lower-row save retained scroll 3277, row top
+308.9375, focus on the following row, its unsaved 2,000 input and all 40 rows.
+Validation failure retained input. Screenshots retained outside Git in the local
+temporary evidence folder `buildlite-phase2b-np0p0I`.
+
+**Final verification:** 203/203 affected server tests, including migration replay,
+real submit/lock/approval, permissions, tenant separation, maintained authority
+integrity and complete-engine cases; 140/140 client tests across 11 files plus the
+added submission guard regression (19/19 in its file, overlapping the prior run).
+Production build passed with existing browser-crypto/bundle-size warnings. Test
+counts overlap and must not be summed. No claim is made that previously documented
+wider-suite unverified failures or confirmed baseline failures have been resolved.
+Final whitespace diff check is part of the local handoff.
+
+**Remaining release/UAT boundaries:** exposure calculation version is now v4;
+existing read-only predeployment diagnostic identifies nonempty older Submitted CVRs
+for governed return/reassessment/resubmission. No hosted diagnostic/action was run.
+Pending final forecast remains a CVR close blocker despite the recognised minimum.
+Missing historical individual claim evidence remains unknown; it is not inferred
+from certification. Formalised-PA unwind, identity-local historical conflicts and
+commercial-only zero-cash authority limitations from Phase 2A remain. Existing
+notice functionality/dispatch safeguards and locked CVRs are preserved. Product-owner
+hosted acceptance, including the actual Certificate 4 operation and 30-40 variation
+workflow, remains outstanding. Broader freshness, Storyboard/PDF and remaining
+polishing findings above stay deferred. Master Improvement Register unchanged.
+No commit, push, hosted writes, emails, deployment, Phase 2C or Slice 4.
+Wave C3 remains PAUSED.
+
+#### Phase 2B local review file inventory
+
+The intended Phase 2B files (not staged) are:
+
+- Client API: `client/src/api/paymentCertificates.js`, `client/src/api/variationAccounts.js`.
+- Client workflow: `client/src/components/CumulativeCertificateVariations.jsx`,
+  `LegacyCertificateVariationEvidence.jsx`, `PaymentCertificateVariationsWorkspace.jsx`,
+  `PackageVariationAccount.jsx`, `PaymentCertificateDetail.jsx`, and
+  `client/src/styles/po-module.css`.
+- Client CVR parity: `client/src/cvr/cvrChangeExposure.js`, `cvrForecastEngine.js`.
+- Client regressions: `CumulativeCertificateVariations.test.jsx`,
+  `PaymentCertificateVariationsWorkspace.test.jsx`, `PackageVariationAccount.test.jsx`,
+  `PaymentCertificateDetail.test.jsx` in the components directory, and
+  `client/src/cvr/cvrPhase2a2Integrity.test.js`.
+- Server API/workflow: `server/routes/packageRoutes.js`,
+  `server/services/cumulativeCertificateVariations.js`, `certificateVariationWorkflow.js`,
+  `variationAccountCertificateAssessmentRepository.js`, `variationAccountRepository.js`,
+  `paymentCertificateSourceAuthority.js`.
+- Server CVR: `server/services/cvrVariationExposure.js`, `cvrChangeExposure.js`,
+  `cvrCloseFormulas.js`.
+- Server regression/setup: `server/test/cumulativeVariationMigration.test.js`,
+  `paymentAuthorityCombinedApproval.test.js`, `phase2a2CommercialIntegrityAcceptance.test.js`,
+  `integrationTestSetup.js`.
+- Migration/operations evidence: `server/migrations/075_cumulative_variation_assessment.sql`,
+  `server/migrations/README.md`, `server/scripts/phase2a2_predeployment_readonly.sql`
+  (current-method comparison advanced to v4), and this dated supplement.
+
+The pre-existing order-matrix test, package identity helper, Carpentry workbook and
+other unrelated working material are excluded and preserved. Temporary browser
+harnesses, screenshots and run logs were moved outside the Git tree after verification.
+
+### Phase 2B targeted correction following STOP review - 29 November 2026
+
+The earlier local GO-for-review checkpoint is superseded by the Product Owner's
+reported independent STOP and the targeted corrections below. Certificate 4 and
+pending-minimum commercial reconciliations were independently accepted according to
+the owner's instruction; these calculations remain protected by maintained tests.
+The full Claude report and original R1-R6 challenge source have not been supplied
+at this checkpoint. Equivalent challenges for the supplied findings are maintained,
+but exact correspondence with those six external cases is not claimed.
+
+- **H1:** network failure, incomplete success bodies and uncertain HTTP 502/503/504
+  retain the original request UUID, exact submitted payload and original draft
+  snapshot. Explicit recovery replays that identity, not later input. Even a 403/409
+  on recovery cannot prove the original uncertain transaction failed and cannot
+  clear its identity. Database tests recover an already committed operation without
+  another VA, claim or assessment; concurrency/replay remains covered. A genuinely
+  new request may legitimately create another variation with identical wording and
+  amounts; identity is never inferred from those attributes.
+- **H2:** unassessed cumulative QS input is blank, not prefilled from certification.
+  The API likewise returns null assessment-to-date without a saved decision. A
+  claim-only edit omits assessment intent; existing saved decisions are not silently
+  revised. Previous certification is displayed separately. Entering cumulative QS
+  value or choosing an explicit rejection/no-draw establishes deliberate intent.
+  A material claim/no-draw difference needs a real reason. The Certificate 4 claim
+  can open at 8,000 while the QS field remains unassessed; entering 8,000 deliberately
+  still derives current 6,500 against previous 1,500.
+- **M1:** direct VO candidates are restricted to genuinely independent sources.
+  Normal-source/CE-linked documents and explicit CE-linked lines cannot be used to
+  bypass attribution review. A database-backed two-line normal-source CE/VO case
+  remains review-required and rejects forged direct-line selection before creation.
+  Independent direct VO assessment remains covered and usable. Read-only access is
+  preserved; ambiguous linked attribution needs the existing commercial review.
+- **M2:** shared legacy assessment save now checks permission and required signed
+  amount/basis before opening a connection or transaction, restoring its regression
+  contract. The normal-source candidate test no longer acquires a spurious undefined
+  direct identity from an older query adapter. All original assertions in the five
+  assessment-save contract tests and three authority-candidate tests pass unchanged;
+  no fixture was weakened. Exact mapping to the review's three unnamed failures
+  awaits its full report rather than being asserted without evidence.
+- **L1:** both minimum exposure and uplift are withheld for ambiguous package/item
+  cost-code mapping, consistently with assessed exposure. No amount is attributed
+  to the wrong CVR code; existing actionable mapping disclosure/close blocking stays.
+- **L2:** the original pending draft and later edits are distinct. Recovery compares
+  against the original submitted draft, preserves later input, keeps the same row,
+  rebases only its evidence token, and requires a subsequent explicit save of those
+  edits using the recovered canonical VA. Input focus and DOM identity are tested;
+  save feedback explains that later edits await recovery.
+- **L3:** POST route requires existing claim-create or assessment mutation authority
+  before authorisation auditing. Service rejects view-only/foreign-tenant writes
+  before connecting. Relevant create, assess, position-reconcile and source-allocation
+  permissions are checked for the whole operation. Receipts record required grants;
+  replay revalidates those current grants while preserving the original result and
+  authenticated creation audit. Revoked grants never cause a fresh write or receipt.
+
+**Authority versus pending minimum:** valid formal additional authority may exceed
+certification and remains evidence of minimum liability. Exceptional PA is currently
+certificate-backed; unexplained signed excess over corresponding locked certification
+is exposed as `payment_authority_certification_review`, not treated as a new
+commercial-only commitment. Original amounts, decisions and certification remain
+visible. Pending minimum/uplift is withheld for that identity; CVR submission is
+blocked through the existing exception mechanism, with actionable original-decision,
+credit and substitution review wording. Assessed financial forecast values are not
+rewritten to hide the defect. Valid PA/certification and all accepted Phase 2A/2B
+numerical outcomes remain unchanged. No historical correction is automated.
+The check explicitly allows opposing signed formal authority rather than comparing
+exceptional PA with net certification alone: PA +5,000 / formal -3,000 / certification
++2,000 and PA -3,000 / formal +8,000 / certification +5,000 are legitimate mixed-source
+positions. Both retain their correct minimum without an authority-inconsistency flag.
+
+**Deployment preparation only:** new
+`server/scripts/phase2b_predeployment_readonly.sql` uses the existing psql client:
+`psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -v client_id=<authorised-tenant-uuid> -f server/scripts/phase2b_predeployment_readonly.sql`
+(use the appropriate server-relative file path in Render Shell). It is a
+`BEGIN READ ONLY`/`ROLLBACK` diagnostic, works at frontier 074 before 075, and reports
+Draft/Submitted matched claims without assessments, previous-claim discrepancies or
+unknown prior evidence, unmatched current-revision claims and affected Submitted CVRs.
+Repeat only for authorised tenants. It returns evidence IDs, not record descriptions
+or credentials. It has been exercised against tenant-isolated local fixtures, not
+hosted data. No automatic rewriting, rejection or reassessment is authorised; preserve
+the actual hosted Certificate 4 draft.
+
+**Verification:** the affected complete server run passed 243/243, including the
+additional CVR-review blocker assertion; the focused no-database run passed
+46/46. Client regressions passed 155/155 across 12 files, including HTTP gateway,
+incomplete response, revoked-permission recovery and later-edit retention tests.
+Production build and whitespace check passed (existing bundle/browser-crypto warnings
+remain). The 40-row fictional browser workflow was rerun for both tables at
+1280/1366/1600 and 100%/80%-equivalent viewports: 12 layouts, no overflow, unchanged
+scroll 3277/row top 308.9375, following-row focus and unsaved 2,000 retained, validation
+input retained, no browser errors. Run counts overlap. Evidence stays outside Git.
+
+Additional intended files beyond the preceding inventory are
+`client/src/api/paymentCertificates.test.js`,
+`client/src/cvr/cvrSubmissionBlockerPresentation.js`,
+`server/services/cvrVariationExposureSnapshot.js`,
+`server/test/cumulativeVariationPermissions.test.js`,
+`server/test/cvrVariationExposure.test.js`,
+`server/test/cvrVariationExposureLifecycle.test.js`, and
+`server/scripts/phase2b_predeployment_readonly.sql`.
+All previously listed new implementation/migration/tests remain required for any
+eventual reviewed commit. Corrections require no further migration beyond 075.
+
+Targeted independent closeout, exact R1-R6 review mapping and hosted UAT remain
+outstanding. No commit, push, hosted diagnostic/migration, configuration change,
+deployment or email. Master Improvement Register unchanged. Unrelated files preserved.
+Wave C3 remains PAUSED; Phase 2C and Slice 4 deferred.
+
+### Phase 2B independent closeout and commit checkpoint - 29 November 2026
+
+The Product Owner reports independent Claude targeted closeout **GO for commit and
+Category B deployment preparation**. H1/H2/M1/M2/L1/L2/L3 are independently verified
+resolved; R1-R9 challenge scenarios completed; 327/327 affected server and 95/95
+affected client tests passed. Pre-075 diagnostic compatibility and preservation of
+the hosted Certificate 4 draft were independently verified. This supersedes the
+earlier pending technical-closeout/exact-challenge-mapping status. These are reported
+independent results, not additional hosted inspection or tests run by this session.
+
+Accepted reconciliation: VA-0003 previous 1,500 / cumulative 8,000 / current 6,500;
+package cumulative certification 11,000; formal commitment 10,000; EFC 21,000.
+The pending-forecast example produces minimum EFC 13,000 without asserting a final
+QS forecast or changing Uncommitted semantics. The earlier 40-row browser verification
+and maintained local regressions remain evidence, not a replacement for hosted UX UAT.
+
+**Independently reviewed limitations retained for Improvement Register closeout:**
+
+1. New unlinked variation retry protection depends on retaining the original request
+   ID and submitted payload. A fresh request ID represents a genuinely new operation;
+   descriptions/amounts are not a duplicate-identity key.
+2. Permanent retry conflicts may require a page reload to recover the saved position.
+   Retain/recover the original request outcome before deliberately creating further
+   evidence; this does not authorise blind recreation or historical rewriting.
+3. Revising a claim on an already-assessed row does not automatically revalidate the
+   existing assessment reason against the revised claim. Claim revision remains
+   distinct from a new QS decision; review material changes deliberately.
+4. Unexplained historical excess Payment Authority may block CVR close. At independent
+   closeout no dedicated pre-deployment listing existed for this condition. The
+   consolidated read-only command below now screens it using existing deployed
+   source/projection readers; incomplete attribution is explicitly review-required,
+   not a reliable excess or an assurance that no conflict exists. No dedicated
+   reconciliation workflow or historical correction is introduced.
+
+**Authority:** commit/push the intended Phase 2B files only. No deployment, hosted
+migration, configuration changes, email or in-flight rewriting. Preserve the actual
+Certificate 4 draft and immutable historical evidence. Migration 075 remains Category B
+under Operations Manual section 8; this is preparation, not execution approval.
+Master Improvement Register workbook unchanged. Do not start Phase 2C or Slice 4.
+Wave C3 remains PAUSED.
+
+**Consolidated hosted diagnostic:** execute the following single command from
+`/opt/render/project/src/server` in the existing Render Shell. It embeds the reviewed
+SQL rather than depending on undeployed files, checks `buildlite_pilot`, establishes
+one repeatable-read read-only transaction, and includes every `clients` row, including
+inactive tenants. It reports deployed SHA and migration frontier. It does not import
+application startup, call init/migrations, change automation flags or print secrets.
+
+The excess-PA screen uses the existing pre-075 `loadVariationExposureFacts` and
+`buildProjection` readers, allowing signed opposing formal authority rather than
+naively comparing PA to net certification. It does not substitute summed VA rows for
+the shared certification history. Missing/conflicting provenance is labelled
+`source_attribution_review_required`; reliable unexplained excess is labelled as
+blocking the affected CVR close. Effective historical credit conflicts and broader
+frozen credit candidates are separate outputs. All results require commercial review;
+no historical or in-flight evidence is changed.
+
+Draft claim-only/unmatched/missing-prior-claim rows are ordinary workflow findings,
+not blanket deployment blockers. Submitted claim/provenance discrepancies need QS
+review before further certification. Effective credit/PA conflicts affect the relevant
+identity/action. Nonempty older-version Submitted CVRs require the existing governed
+return/reassessment/resubmission route before release; missing/empty snapshots require
+review, not automatic changes. Resolve actual affected blockers, not every expected
+Draft finding. Certificate 4 is expressly preserved.
+
+The command was exercised locally with a guarded read-only buildlite_test variant,
+using the committed 72f8d185 source loader rather than the new calculation code. It
+completed across all 651 local test tenants. This proves command execution/reader
+compatibility, not hosted results or a fresh restore. The hosted command below keeps
+its buildlite_pilot guard. No hosted diagnostic was run by this session.
+
+```bash
+node -e 'const {Client}=require("pg"),q=JSON.parse(require("zlib").gunzipSync(Buffer.from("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","base64")).toString("utf8")),c=new Client({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==="true"?{rejectUnauthorized:false}:false,connectionTimeoutMillis:10000,statement_timeout:30000});let connected=false;(async()=>{try{if(!process.env.DATABASE_URL)throw Object.assign(new Error(),{code:"DATABASE_URL_MISSING"});await c.connect();connected=true;await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");const i=(await c.query("SELECT current_database() AS database,current_setting($1) AS read_only",["transaction_read_only"])).rows[0];console.log(JSON.stringify({...i,deployedCommit:process.env.RENDER_GIT_COMMIT||null}));if(i.database!=="buildlite_pilot"||i.read_only!=="on")throw Object.assign(new Error(),{code:"WRONG_TARGET"});const ledger=(await c.query("SELECT filename FROM schema_migrations ORDER BY filename DESC LIMIT 1")).rows;console.log(JSON.stringify({migrationFrontier:ledger[0]?.filename||null}));const {loadVariationExposureFacts}=require("./services/cvrVariationExposure"),{buildProjection}=require("./services/variationAccountAuthorityRepository"),tenants=(await c.query("SELECT id FROM clients ORDER BY id")).rows,p=v=>Math.round(Number(v||0)*100);for(const t of tenants){const found=[];for(const sql of q)found.push((await c.query(sql,[t.id])).rows);const authority=[],creditBlocks=[],devs=(await c.query("SELECT DISTINCT development_id FROM packages WHERE client_id=$1 ORDER BY development_id",[t.id])).rows;for(const d of devs)for(const f of await loadVariationExposureFacts(c,t.id,d.development_id)){const projection=buildProjection({item:{id:f.variationAccountItemId},allocations:f.provenance.allocations,substitutions:f.provenance.substitutions}),pa=p(projection.effectivePaymentAuthority),cert=p(f.cumulativeLockedCertification),opposition=projection.allocations.filter(a=>["commercial_event","variation_order_line"].includes(a.sourceType)&&Math.sign(p(a.effectiveAmount))===-Math.sign(pa)).reduce((s,a)=>s+p(a.effectiveAmount),0),capacity=cert-opposition;for(const x of f.historicalCreditExceptions||[])creditBlocks.push({packageId:f.packageId,variationId:f.variationAccountItemId,assessmentId:x.assessmentId,certificateId:x.certificateId,unretiredAmount:x.unretiredAmount,reason:x.reason});if(pa&&(capacity===0||Math.sign(pa)!==Math.sign(capacity)||Math.abs(pa)>Math.abs(capacity)))authority.push({packageId:f.packageId,variationId:f.variationAccountItemId,effectiveExceptionalPA:pa/100,lockedCertification:cert/100,opposingFormalAuthority:opposition/100,classification:(f.exceptions||[]).includes("incomplete_source_provenance")?"source_attribution_review_required":"unexplained_excess_PA_blocks_affected_CVR_close"});}console.log(JSON.stringify({tenantId:t.id,historicalCreditCandidates:found[0],effectiveHistoricalCreditBlocks:creditBlocks,exceptionalAuthorityReview:authority,matchedClaimsWithoutAssessments:found[1],previousClaimReview:found[2],unmatchedClaims:found[3],submittedCvrs:found[4]}));}await c.query("ROLLBACK");console.log(JSON.stringify({ok:true,tenantsChecked:tenants.length,readOnly:true,interpretation:"Draft claim-only/unmatched/prior-claim-unavailable findings are expected workflow, not deployment blockers. Submitted discrepancies require QS review before advancing. Effective historical-credit blocks and reliable excess PA require identity-local commercial review. Nonempty older-version Submitted CVRs require governed return/reassessment/resubmission before release. No findings authorise automatic rewriting."}));}catch(e){if(connected)await c.query("ROLLBACK").catch(()=>{});console.error("STOP: "+(e.code||"DIAGNOSTIC_FAILED")+(e.position?" SQL position "+e.position:""));process.exitCode=1;}finally{await c.end();const cached=require.cache[require.resolve("./db")];if(cached)await cached.exports.pool.end();}})();'
+```

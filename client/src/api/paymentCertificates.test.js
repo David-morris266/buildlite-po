@@ -5,6 +5,7 @@ import {
   listCertificatesForPackage,
   patchCertificateForPackage,
   PaymentCertificateApiError,
+  saveCumulativeVariation,
 } from './paymentCertificates';
 
 describe('paymentCertificates API wrapper (BL-030B)', () => {
@@ -14,6 +15,18 @@ describe('paymentCertificates API wrapper (BL-030B)', () => {
     networkGuard?.assertNoLiveApiCalls();
     networkGuard?.restore();
     vi.unstubAllGlobals();
+  });
+
+  it.each([502,503,504])('preserves a gateway %s as uncertain evidence without replaying the write',async status=>{
+    networkGuard=installNetworkGuard();const fetchMock=vi.fn(async()=>({ok:false,status,json:async()=>{throw new Error('Gateway HTML');}}));vi.stubGlobal('fetch',fetchMock);
+    const payload={requestId:'original-request',description:'New variation',claimToDate:100};
+    await expect(saveCumulativeVariation('pkg','cert',payload)).rejects.toMatchObject({status});
+    expect(fetchMock).toHaveBeenCalledTimes(1);expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(payload);
+  });
+
+  it('does not interpret an incomplete success body as a confirmed cumulative save',async()=>{
+    networkGuard=installNetworkGuard();vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,status:200,json:async()=>({})})));
+    await expect(saveCumulativeVariation('pkg','cert',{requestId:'original'})).rejects.toThrow('recover the original request');
   });
 
   it('maps list responses from { certificates } and arrays', async () => {

@@ -42,18 +42,18 @@ function buildChangeExposureByCostCode(events = [], variationItems = [], absorbe
 
   for (const va of variationItems || []) {
     const key = normaliseCostCodeKey(va.costCode);
-    if (!key || va.vaExposureUplift == null) continue;
+    if (!key || (va.vaExposureUplift??va.knownMinimumUplift) == null) continue;
     const ceId = va.sourceCommercialEventId ? String(va.sourceCommercialEventId) : null;
     const ce = ceId ? submitted.get(ceId) : null;
     if (!ce) {
-      add(key, va.vaExposureUplift, { linked: false, va, resultingExposure: roundMoney(va.vaExposureUplift) ?? 0 });
+      add(key, (va.vaExposureUplift??va.knownMinimumUplift), { linked: false, va, resultingExposure: roundMoney((va.vaExposureUplift??va.knownMinimumUplift)) ?? 0 });
       continue;
     }
     consumed.add(ceId);
     const treatment = normalizeTreatment(ce.expectedTreatment);
     const expected = effectiveExpectedLiability(ce);
     const held = treatment === 'hold' || treatment === 'exclude';
-    const envelope = held ? { ok: true, value: 0 } : directionalEnvelope([expected, va.vaExposureUplift]);
+    const envelope = held ? { ok: true, value: 0 } : directionalEnvelope([expected, (va.vaExposureUplift??va.knownMinimumUplift)]);
     if (!envelope.ok) {
       blockers.push({ source: 'changeExposure', reason: 'linked_exposure_opposing_signs', commercialEventId: ceId, variationAccountItemId: va.variationAccountItemId || va.id || null });
       continue;

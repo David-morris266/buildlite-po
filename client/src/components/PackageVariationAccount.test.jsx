@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), eligible: vi.fn(), allocate: vi.fn(), reverse: vi.fn(), revise: vi.fn(), refresh: vi.fn(), permissions: new Set() }));
 vi.mock('../auth/BuildLiteAuthProvider', () => ({ useBuildLitePermission: permission => mocks.permissions.has(permission) }));
-vi.mock('../api/variationAccounts', () => ({ listVariationAccount: mocks.list, listEligibleVariationAuthority: mocks.eligible, allocateVariationAuthority: mocks.allocate, reverseVariationAuthority: mocks.reverse, reviseVariationForecast: mocks.revise }));
+vi.mock('../api/variationAccounts', () => ({ getVariationAccountEvidence: async()=>({contractorPositionHistory:[]}), listVariationAccount: mocks.list, listEligibleVariationAuthority: mocks.eligible, allocateVariationAuthority: mocks.allocate, reverseVariationAuthority: mocks.reverse, reviseVariationForecast: mocks.revise }));
 vi.mock('../payments/paymentCertificateServerCache', () => ({ refreshCertificatesForPackage: mocks.refresh }));
 import PackageVariationAccount from './PackageVariationAccount';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -20,6 +20,7 @@ async function render(items, sources = []) {
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
   await act(async () => root.render(<PackageVariationAccount packageId="pkg" />));
   await act(async () => Promise.resolve());
+  if(mocks.permissions.has('variation_account.authority_allocate'))await act(async()=>{for(const details of host.querySelectorAll('details')){details.open=true;details.dispatchEvent(new Event('toggle'));}});
   return { host, root };
 }
 
@@ -29,7 +30,7 @@ describe('PackageVariationAccount', () => {
     mocks.permissions.add('variation_account.authority_allocate');
     const { host, root } = await render([{ id: 'va1', reference: 'VA-0001', description: 'Drainage changes', qsForecast: 17000, authority: { allocatedCeAuthority: 8000, allocatedVoAuthority: 12000, effectiveRecognisedAuthority: 12000, remainingForecastExposure: 5000, allocations: [{ id: 'a1', sourceType: 'commercial_event', sourceReference: 'CE-1', allocatedAmount: 8000, effectiveAmount: 0, allocationKind: 'authority' }] } }], [{ sourceType: 'variation_order_line', sourceId: 'line1', reference: 'PO/VO-1', availableAmount: 12000 }]);
     expect(host.textContent).toContain('VA-0001'); expect(host.textContent).toContain('£17,000.00'); expect(host.textContent).toContain('£12,000.00'); expect(host.textContent).toContain('£5,000.00'); expect(host.textContent).toContain('Additional authority'); expect(host.textContent).toContain('Replaces existing authority');
-    expect(host.textContent).toContain('reconciled explicitly to prevent double counting');
+    expect(host.querySelector('table').textContent).toContain('Contractor stated value');
     expect(host.textContent).not.toContain('never infers overlap');
     await act(async () => root.unmount());
   });
@@ -55,6 +56,7 @@ describe('PackageVariationAccount', () => {
 
   it('shows fully instructed authority without manufacturing a QS forecast', async () => {
     const { host, root } = await render([{ id: 'va3', reference: 'VA-0003', description: 'Fully instructed scope', qsForecast: null, forecastStatus: 'pending', exposureClassification: 'fully_instructed', authority: { effectiveRecognisedAuthority: 750, remainingForecastExposure: null, allocations: [] } }]);
+    await act(async()=>{const details=host.querySelector('details');details.open=true;details.dispatchEvent(new Event('toggle'));});
     expect(host.textContent).toContain('Fully instructed — no additional forecast');
     expect(host.textContent).toContain('Remaining forecast exposure£0.00');
     expect(host.textContent).not.toContain('Forecast required');
