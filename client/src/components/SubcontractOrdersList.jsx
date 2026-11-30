@@ -4,7 +4,9 @@ import POPageHeader from './POPageHeader';
 import { buildCertificatesRegisterNavigation } from '../navigation/navigationBuilders';
 import POLoading from './POLoading';
 import { formatMoney } from './poDrawerHelpers';
-import { buildSubcontractOrdersFromPos } from '../payments/subcontractOrders';
+import { buildSubcontractOrdersFromPos,getSubcontractOrderStatus } from '../payments/subcontractOrders';
+import {loadPackagesForDevelopment} from '../payments/packageStore';
+import {isPaymentCertificateServerAuthorityEnabled} from '../payments/paymentCertificateAuthority';
 
 function StatusBadge({ status }) {
   return (
@@ -34,7 +36,19 @@ export default function SubcontractOrdersList({
         const data = await listPOs({ pageSize: 500, archived: 'false' });
         const items = Array.isArray(data) ? data : data.items || [];
         if (cancelled) return;
-        setRows(buildSubcontractOrdersFromPos(items));
+        const poRows=buildSubcontractOrdersFromPos(items);
+        if(isPaymentCertificateServerAuthorityEnabled()){
+          const packages=(await Promise.all([...new Set(poRows.map(row=>row.developmentId).filter(Boolean))].map(id=>loadPackagesForDevelopment(id)))).flat();
+          if(cancelled)return;
+          setRows(poRows.map(row=>{
+            const governed=packages.find(pkg=>pkg.orderKey===row.orderKey),position=governed?.commercialPosition;
+            const enriched={...row,...governed};
+            return {...enriched,committedValue:governed?.currentContractProvenance?.currentContract??row.committedValue,
+              certifiedToDate:position?.approvedCertification??null,remaining:position?.remainingFormalContract??null,
+              certificateCount:position?.certificateCount??null,
+              status:position?getSubcontractOrderStatus(enriched):{label:'Attribution unavailable',modifier:'live'}};
+          }));
+        }else setRows(poRows);
       } catch (e) {
         if (!cancelled) {
           setError(e.message || 'Failed to load Subcontract Orders');
@@ -61,7 +75,7 @@ export default function SubcontractOrdersList({
       <POPageHeader
         breadcrumbs={pageNavigation.breadcrumbs}
         title={pageNavigation.title}
-        lead="Commercial packages grouped by project and supplier. Import your plot × stage valuation matrix before raising certificates."
+        lead="Commercial packages grouped by project and supplier. Ordered works and governed variation certification."
         showBack={false}
       />
 
@@ -117,8 +131,8 @@ export default function SubcontractOrdersList({
                   <th>Supplier</th>
                   <th style={{ textAlign: 'right' }}>Committed Value</th>
                   <th style={{ textAlign: 'right' }}>Certified To Date</th>
-                  <th style={{ textAlign: 'right' }}>Remaining</th>
-                  <th style={{ textAlign: 'center' }}>Certificates</th>
+                    <th style={{ textAlign: 'right' }}>Remaining formal contract</th>
+                    <th style={{ textAlign: 'center' }}>Certificates</th>
                   <th>Status</th>
                   <th>Action</th>
                 </tr>
@@ -132,12 +146,12 @@ export default function SubcontractOrdersList({
                       £{formatMoney(row.committedValue)}
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      £{formatMoney(row.certifiedToDate)}
+                        {row.certifiedToDate==null?'—':`£${formatMoney(row.certifiedToDate)}`}
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      £{formatMoney(row.remaining)}
+                        {row.remaining==null?'—':`£${formatMoney(row.remaining)}`}
                     </td>
-                    <td style={{ textAlign: 'center' }}>{row.certificateCount}</td>
+                      <td style={{ textAlign: 'center' }}>{row.certificateCount??'—'}</td>
                     <td>
                       <StatusBadge status={row.status} />
                     </td>

@@ -35,22 +35,28 @@ export default function PaymentCertificateTimetable({ certificate, orderKey, ord
   const [value, setValue] = useState(certificate?.contractualValuationDate || '');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [month,setMonth]=useState(certificate?.valuationDateEvidence?.valuationMonth||certificate?.contractualValuationDate?.slice(0,7)||'');
+  const [override,setOverride]=useState(false),[reason,setReason]=useState('');
   useEffect(() => setValue(certificate?.contractualValuationDate || ''), [certificate?.contractualValuationDate]);
+  useEffect(()=>{setMonth(certificate?.valuationDateEvidence?.valuationMonth||certificate?.contractualValuationDate?.slice(0,7)||'');setOverride(false);setReason('');setFeedback(null);},[certificate?.id]);
 
   if (!timetable) return null;
   const rules = timetable.governingTermsSnapshot?.paymentRules;
+  const schedule=rules?.valuationSchedule,recurring=schedule&&schedule.mode!=='manual';
   const anchorType = timetable.resolvedAnchor?.type || rules?.anchor?.type || null;
   const editableAnchor = certificate.status === 'draft' && timetable.state === 'live' && anchorType === 'contractual_valuation_date';
   const ready = timetable.readiness === 'ready' && timetable.dates;
-  const reason = friendlyReason(timetable.reasons?.[0] || 'Payment timetable is unavailable.');
+  const unavailableReason = friendlyReason(timetable.reasons?.[0] || 'Payment timetable is unavailable.');
 
   async function save() {
     setBusy(true); setFeedback(null);
     try {
-      const result = await updateCertificateMetadataOnServer(orderKey, certificate.id, { contractualValuationDate: value || null }, order);
+      const payload=recurring?{valuationMonth:month,...(override?{contractualValuationDate:value,valuationOverrideReason:reason}:{})}:{contractualValuationDate:value||null,...(reason?{valuationOverrideReason:reason}:{})};
+      const result = await updateCertificateMetadataOnServer(orderKey, certificate.id, payload, order);
       if (!result.ok) setFeedback({ type: 'error', message: result.errors?.[0] || 'Could not save the payment-cycle date.' });
       else { setFeedback({ type: 'success', message: 'Payment cycle saved.' }); onChanged?.(); }
-    } finally { setBusy(false); }
+    } catch { setFeedback({type:'error',message:'Save outcome needs verification. Refresh the recorded date before retrying; the request has not been replayed.'}); }
+    finally { setBusy(false); }
   }
 
   return (
@@ -61,9 +67,11 @@ export default function PaymentCertificateTimetable({ certificate, orderKey, ord
       </div>
       {editableAnchor ? (
         <div className="po-cert-timetable__editor">
-          <label htmlFor="contractual-valuation-date">Contractual valuation date</label>
-          <input id="contractual-valuation-date" className="input" type="date" value={value} onChange={(event) => setValue(event.target.value)} />
-          <button type="button" className="po-list-btn-secondary" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save date'}</button>
+          {recurring?<><label>Valuation month<input className="input" type="month" value={month} onChange={event=>setMonth(event.target.value)}/></label><p>{schedule.mode==='month_end'?'Last calendar day':`Calendar day ${schedule.dayOfMonth}`} · calculated by the server from these bound terms.</p><label><input type="checkbox" checked={override} onChange={event=>setOverride(event.target.checked)}/> Agreed date exception</label></>:null}
+          {!recurring||override?<><label htmlFor="contractual-valuation-date">Contractual valuation date</label><input id="contractual-valuation-date" className="input" type="date" value={value} onChange={(event) => setValue(event.target.value)} /></>:null}
+          {override||!recurring&&certificate.contractualValuationDate&&value!==certificate.contractualValuationDate?<label>Override reason<input className="input" value={reason} onChange={event=>setReason(event.target.value)}/></label>:null}
+          {!schedule?<p>These bound terms have no structured schedule. Record the agreed date; company defaults are not substituted.</p>:null}
+          <button type="button" className="po-list-btn-secondary" onClick={save} disabled={busy||(recurring&&!month)||((override||!recurring&&certificate.contractualValuationDate&&value!==certificate.contractualValuationDate)&&!reason.trim())}>{busy ? 'Saving…' : recurring?'Save valuation cycle':'Save date'}</button>
         </div>
       ) : null}
       {feedback ? <p className={`po-cert-timetable__feedback po-cert-timetable__feedback--${feedback.type}`} role={feedback.type === 'error' ? 'alert' : 'status'}>{feedback.message}</p> : null}
@@ -75,7 +83,7 @@ export default function PaymentCertificateTimetable({ certificate, orderKey, ord
           <div><dt>Final date for payment</dt><dd>{dateLabel(timetable.dates.finalDateForPayment)}</dd></div>
           <div><dt>Pay Less Notice deadline</dt><dd>{dateLabel(timetable.dates.payLessNoticeDeadline)}</dd></div>
         </dl>
-      ) : <p className="po-cert-timetable__unavailable">Payment deadlines unavailable — {reason}</p>}
+      ) : <p className="po-cert-timetable__unavailable">Payment deadlines unavailable — {unavailableReason}</p>}
     </section>
   );
 }

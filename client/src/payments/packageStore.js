@@ -26,6 +26,8 @@ export class PackageStoreError extends Error {
 }
 
 const cacheByDevelopment = new Map();
+let readGeneration=0;
+const refreshedPackages=new Map();
 const loadStateByDevelopment = new Map();
 const loadErrorByDevelopment = new Map();
 const loadPromiseByDevelopment = new Map();
@@ -43,8 +45,10 @@ function wrapApiError(error) {
   });
 }
 
-function indexPackages(developmentId, packages) {
-  cacheByDevelopment.set(developmentId, packages);
+function indexPackages(developmentId, packages, generation=readGeneration) {
+  const merged=packages.map(pkg=>{const fresh=refreshedPackages.get(pkg.id);return fresh&&fresh.generation>generation?fresh.document:pkg;});
+  cacheByDevelopment.set(developmentId, merged);
+  return merged;
 }
 
 export function getPackagesLoadState(developmentId) {
@@ -74,9 +78,9 @@ export function getCachedPackageById(developmentId, packageId) {
 }
 
 export async function loadPackagesForDevelopment(developmentId) {
+  const generation=readGeneration;
   const packages = await apiListPackagesForDevelopment(developmentId);
-  indexPackages(developmentId, packages);
-  return packages;
+  return indexPackages(developmentId, packages,generation);
 }
 
 export async function ensurePackagesReadyForDevelopment(developmentId, { pos = [] } = {}) {
@@ -88,6 +92,7 @@ export async function ensurePackagesReadyForDevelopment(developmentId, { pos = [
     return loadPromiseByDevelopment.get(developmentId);
   }
 
+  const generation=readGeneration;
   const promise = (async () => {
     loadStateByDevelopment.set(developmentId, 'loading');
     loadErrorByDevelopment.set(developmentId, null);
@@ -102,7 +107,7 @@ export async function ensurePackagesReadyForDevelopment(developmentId, { pos = [
         packages = await apiListPackagesForDevelopment(developmentId);
       }
 
-      indexPackages(developmentId, packages);
+      packages=indexPackages(developmentId, packages,generation);
       loadStateByDevelopment.set(developmentId, 'loaded');
       return packages;
     } catch (error) {
@@ -122,11 +127,23 @@ export async function fetchPackageById(packageId) {
   return apiGetPackageById(packageId);
 }
 
+export async function refreshPackageSnapshot(packageId){
+  const generation=++readGeneration;
+  const pkg=await apiGetPackageById(packageId);
+  if(pkg?.id!==packageId)throw new PackageStoreError('Package refresh identity does not match.');
+  const newer=refreshedPackages.get(packageId);if(newer&&newer.generation>generation)return newer.document;
+  refreshedPackages.set(packageId,{generation,document:pkg});
+  const existing=cacheByDevelopment.get(pkg.developmentId);
+  if(existing)cacheByDevelopment.set(pkg.developmentId,existing.map(item=>item.id===pkg.id?pkg:item));
+  return pkg;
+}
+
 export async function fetchPackageByOrderKey(orderKey) {
   return apiGetPackageByOrderKey(orderKey);
 }
 
 export function __resetPackageStoreForTests() {
+  readGeneration=0;refreshedPackages.clear();
   cacheByDevelopment.clear();
   loadStateByDevelopment.clear();
   loadErrorByDevelopment.clear();

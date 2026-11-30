@@ -1,5 +1,7 @@
 import { effectiveExpectedLiability } from '../commercialEvents/commercialEventExpectedLiability';
 
+const knownMoney=v=>v!=null&&v!==''&&Number.isFinite(Number(v));
+
 function eventExpectedValue(event) {
   if (event?.status !== 'submitted') return null;
   if (event.effectiveExpectedLiability != null) return Number(event.effectiveExpectedLiability);
@@ -15,14 +17,9 @@ export function buildPackageVariationRows({ events, variationOrders, variationIt
   const supersededIds = new Set(issued.map(vo => vo.supersedesId).filter(Boolean).map(String));
   const instructedEventIds = new Set(issued.flatMap(vo => [...sourceIds(vo)]).filter(Boolean));
   const reversingByPredecessor = new Map(issued.filter(vo => vo.reversesId).map(vo => [String(vo.reversesId), vo.displayReference]));
-  const certifiedByVo = new Map();
   const exposureEvidence = packageExposure?.ready ? packageExposure.evidence || [] : [];
   const exposureForCe = id => exposureEvidence.find(entry => String(entry.commercialEventId) === String(id));
   const exposureForVa = id => exposureEvidence.find(entry => String(entry.variationAccountItemId) === String(id));
-  for (const line of certification) {
-    const key = String(line.variationOrderId || '');
-    certifiedByVo.set(key, (certifiedByVo.get(key) || 0) + Number(line.previouslyCertifiedValue || 0));
-  }
 
   const ceRows = events.map(event => {
     const instructed = instructedEventIds.has(String(event.id));
@@ -40,9 +37,11 @@ export function buildPackageVariationRows({ events, variationOrders, variationIt
       instructed: null,
       certified: null,
       unresolved: exposure?.linked ? null : exposure?.resultingExposure ?? null,
+      remainingLiability:null,remainingState:'Unavailable',remainingNote:'CE remaining liability cannot be established from this register evidence. Open the CE and certification evidence; unknown certification is not zero.',
       exposureNote: exposure?.linked ? 'Combined with linked VA assessment' : null,
       status: instructed ? 'Replaced by issued VO' : event.status,
       attention: event.status === 'submitted' && !instructed,
+      supporting: instructed || variationItems.some(item=>item.sourceCommercialEventId===event.id||(item.authority?.allocations||[]).some(a=>a.commercialEventId===event.id)),
       related: instructed
         ? issued.filter(vo => sourceIds(vo).has(String(event.id))).map(vo => vo.displayReference)
         : [],
@@ -58,8 +57,12 @@ export function buildPackageVariationRows({ events, variationOrders, variationIt
       allocation.sourceType === 'variation_order_line'
       && vo.lines?.some(line => String(line.id) === String(allocation.variationOrderLineId))
     ));
+    const readyLines=(vo.lines||[]).map(line=>certification.find(r=>String(r.variationOrderId)===String(vo.id)&&String(r.variationOrderLineId)===String(line.id)));
+    const complete=readyLines.length>0&&readyLines.every(line=>line&&!line.exception&&knownMoney(line.previouslyCertifiedValue)&&knownMoney(line.remainingCertifiableValue));
     return {
       key: `vo:${vo.id}`,
+      remainingLiability:complete&&issuedAuthority&&!superseded&&!reversedBy?readyLines.reduce((sum,line)=>sum+Number(line.remainingCertifiableValue),0):null,
+      remainingState:reversedBy?'Historical':issuedAuthority?'Unavailable':'Not issued',remainingNote:reversedBy?'Historical authority: review its reversal/successor evidence.':complete?'Remaining instructed value uses authoritative line certification availability; this is not an assumed QS final forecast.':'Full authoritative line certification evidence is missing or conflicted. Open the VO; no remaining balance has been assumed.',
       kind: 'vo',
       id: vo.id,
       reference: vo.displayReference,
@@ -69,7 +72,7 @@ export function buildPackageVariationRows({ events, variationOrders, variationIt
       contractorPosition: null,
       forecast: null,
       instructed: issuedAuthority ? superseded ? 0 : Number(vo.totalNetValue || 0) : null,
-      certified: certifiedByVo.get(String(vo.id)) || 0,
+      certified:complete?readyLines.reduce((sum,line)=>sum+Number(line.previouslyCertifiedValue),0):null,
       unresolved: null,
       status: superseded ? 'Superseded' : reversedBy ? `Reversed by ${reversedBy}` : vo.status,
       attention: (vo.sourceCertificationExceptions || []).length > 0,
@@ -77,6 +80,7 @@ export function buildPackageVariationRows({ events, variationOrders, variationIt
         ...(vo.sourceCommercialEvents || []).map(source => source.eventNumber || source.id),
         ...linkedItems.map(item => item.reference),
       ].filter(Boolean),
+      supporting:linkedItems.length>0||superseded,
       vo,
     };
   });
@@ -96,7 +100,9 @@ export function buildPackageVariationRows({ events, variationOrders, variationIt
       ? null
       : Number(item.contractorValue) - Number(item.qsForecast),
     instructed: item.authority?.effectiveVoAuthority,
-    certified: null,
+    certified: item.cumulativeLockedCertification??null,
+    remainingLiability:item.qsForecast==null||item.cumulativeLockedCertification==null?null:Number(item.qsForecast)-Number(item.cumulativeLockedCertification),
+    remainingState:item.qsForecast==null?'Pending forecast':'Unavailable',
     unresolved: exposureForVa(item.id)?.resultingExposure ?? null,
     status: item.exposureClassification === 'fully_instructed' ? 'Fully instructed' : item.status,
     attention: item.forecastStatus === 'pending' || Boolean(item.authority?.exception),

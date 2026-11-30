@@ -297,6 +297,8 @@ export async function updateCertificateMetadataOnServer(
         ...(Object.prototype.hasOwnProperty.call(patch, 'contractualValuationDate')
           ? { contractualValuationDate: patch.contractualValuationDate || null }
           : {}),
+        ...(patch.valuationMonth?{valuationMonth:patch.valuationMonth}:{}),
+        ...(patch.valuationOverrideReason?{valuationOverrideReason:patch.valuationOverrideReason}:{}),
         ...(Object.prototype.hasOwnProperty.call(patch, 'zeroOrderedWorksConfirmed') ? {zeroOrderedWorksConfirmed:patch.zeroOrderedWorksConfirmed} : {}),
       },
     }),

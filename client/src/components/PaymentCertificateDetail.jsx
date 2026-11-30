@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import NoticeDeadlineSummary from './NoticeDeadlineSummary';
+import PackageFormalPosition from './PackageFormalPosition';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ApplicationPageHeader from './layout/ApplicationPageHeader';
 import PaymentCertificateValuationGrid from './PaymentCertificateValuationGrid';
@@ -110,14 +112,30 @@ function CertificateAuditHistory({ items }) {
   );
 }
 
-function CertificateCommercialPosition({ totals, applicationComparison, locked }) {
+function CertificateCommercialPosition({ totals, applicationComparison, locked, savedVariations, dirty, certificate }) {
+  const positionRef=useRef(null),[compact,setCompact]=useState(false);
+  useEffect(()=>{
+    if(typeof IntersectionObserver==='undefined')return;
+    let root=positionRef.current?.parentElement;
+    while(root&&!['auto','scroll'].includes(getComputedStyle(root).overflowY))root=root.parentElement;
+    const observer=new IntersectionObserver(([entry])=>setCompact(entry.boundingClientRect.bottom<=(entry.rootBounds?.top||0)),{root:root||null,threshold:[0]});
+    // Let the stage navigation leave the scrollport before showing the overlay.
+    // It must remain fully visible while the full summary scrolls away.
+    observer.observe(positionRef.current.parentElement.querySelector('.po-cert-stages')||positionRef.current);return()=>observer.disconnect();
+  },[certificate?.id]);
+  useEffect(()=>{
+    if(!compact)return;let root=positionRef.current?.parentElement;
+    while(root&&!['auto','scroll'].includes(getComputedStyle(root).overflowY))root=root.parentElement;
+    const scroller=root||document.documentElement,prior=scroller.style.scrollPaddingTop;scroller.style.scrollPaddingTop='76px';
+    const focus=event=>{if(positionRef.current?.parentElement?.contains(event.target)&&event.target.getBoundingClientRect().top<(root?.getBoundingClientRect().top||0)+72)event.target.scrollIntoView?.({block:'center'});};
+    document.addEventListener('focusin',focus);return()=>{scroller.style.scrollPaddingTop=prior;document.removeEventListener('focusin',focus);};
+  },[compact]);
+
   const assessedGross = totals?.grossWorksThisCertificate ?? totals?.grossThisCertificate;
   const netOnly = applicationComparison?.applicationBasis === APPLICATION_BASES.netOnly;
   const applicationValue = netOnly
     ? applicationComparison.applicationNetRequested
-    : applicationComparison?.comparable
-      ? applicationComparison.applicationCurrentGross
-      : null;
+    : applicationComparison?.applicationCurrentGross ?? null;
   const difference = applicationComparison?.comparable
     ? applicationComparison.difference
     : null;
@@ -134,7 +152,7 @@ function CertificateCommercialPosition({ totals, applicationComparison, locked }
   ];
 
   return (
-    <section className="po-cert-position" aria-label="Commercial position">
+    <><section ref={positionRef} className="po-cert-position" aria-label="Commercial position">
       <div className="po-cert-position__heading">
         <div>
           <p className="po-cert-detail__eyebrow">{locked ? 'Frozen commercial position' : 'Commercial position'}</p>
@@ -144,7 +162,11 @@ function CertificateCommercialPosition({ totals, applicationComparison, locked }
       <dl className="po-cert-position__primary">
         {primary.map((item) => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}{item.qualifier?<small className="po-cert-position__qualifier">{item.qualifier}</small>:null}</dd></div>)}
       </dl>
-    </section>
+      <div className="po-cert-position__breakdown"><span>Ordered works: {totals?formatMoneyLabel(totals.matrixGrossThisCertificate):'Incomplete'}</span><span>Saved variations: {formatMoneyLabel(totals?.commercialEventGrossThisCertificate??savedVariations?.savedVariationGross)}</span><span>Retention: {formatMoneyLabel(totals?.retention)}</span><span>Recoveries: {formatMoneyLabel(totals?.recoveryDeductionSigned)}</span></div>
+      <p className="po-cert-position__state">{dirty?'Unsaved variation changes — excluded from these saved totals.':totals?(locked?'Locked approved certification.':'Saved current assessment; certification follows approval.'):'Assessment incomplete; known saved evidence is shown separately.'}</p>
+      {totals?<p className="po-cert-position__state">Previously approved: {formatMoneyLabel(totals.previousCertified)} · Saved current assessment: {formatMoneyLabel(totals.grossWorksThisCertificate)} · {locked?'Approved cumulative certification:':'Following approval:'} {formatMoneyLabel(totals.certifiedToDate)}</p>:null}
+      {Number(certificate?.sourceAuthority?.unapprovedCertifiedGross||savedVariations?.unapprovedAmount)?<p className="po-cert-position__authority">{formatMoneyLabel(certificate?.sourceAuthority?.unapprovedCertifiedGross??savedVariations?.unapprovedAmount)} requires commercial approval. Payment Authority is separate from an issued VO.</p>:null}
+    </section><div className={'po-cert-position__sticky'+(compact?' po-cert-position__sticky--active':'')} aria-label="Certificate amounts while scrolling" aria-hidden={!compact}><dl>{primary.map(item=><div key={item.label}><dt>{item.label}{item.label==='Application'&&netOnly?' (net only)':null}</dt><dd>{item.value}</dd></div>)}</dl></div></>
   );
 }
 
@@ -188,6 +210,7 @@ export default function PaymentCertificateDetail({
   const [applicationComparison, setApplicationComparison] = useState(null);
   const [activeStage, setActiveStage] = useState('application');
   const [variationDirty,setVariationDirty]=useState(false);
+  const [savedVariations,setSavedVariations]=useState(null);
 
   const summary = useMemo(() => {
     void refreshToken;
@@ -269,11 +292,6 @@ export default function PaymentCertificateDetail({
       });
   }
 
-  function handleSaveDraft() {
-    setDraftSavedAt(new Date().toISOString());
-    refresh();
-  }
-
   async function handleSubmitConfirm() {
     if (lifecycleBusy || variationDirty || !summary?.totals) return;
     setLifecycleBusy(true);
@@ -342,12 +360,14 @@ export default function PaymentCertificateDetail({
         </p>
       ) : null}
 
+      <NoticeDeadlineSummary packageId={authoritativePackageId} certificate={certificate}/>
       {editable ? <CertificateCommercialPosition
         totals={summary?.totals}
         applicationComparison={applicationComparison}
-        locked={locked}
+        locked={locked} savedVariations={savedVariations} dirty={variationDirty} certificate={certificate}
       /> : null}
 
+      {editable&&activeStage!=='reconcile'?<PackageFormalPosition position={order.commercialPosition}/>:null}
       {editable ? (
         <nav className="po-cert-stages" aria-label="Certificate assessment stages">
           {DRAFT_STAGES.map((stage, index) => (
@@ -364,7 +384,7 @@ export default function PaymentCertificateDetail({
         </nav>
       ) : null}
 
-      {!['reconcile', 'release'].includes(activeStage) && Number(certificate?.sourceAuthority?.unapprovedCertifiedGross || 0) !== 0 ? (
+      {!editable && !['reconcile', 'release'].includes(activeStage) && Number(certificate?.sourceAuthority?.unapprovedCertifiedGross || 0) !== 0 ? (
         <div className="po-list-feedback po-list-feedback--warning po-cert-detail__authority-alert" role="status">
           {formatMoneyLabel(certificate.sourceAuthority.unapprovedCertifiedGross)} of this assessment has no prior commercial authority. Review before submitting.
         </div>
@@ -379,13 +399,7 @@ export default function PaymentCertificateDetail({
       <div className="po-cert-detail__actions">
         {editable ? (
           <>
-            <button
-              type="button"
-              className="po-list-btn-secondary"
-              onClick={handleSaveDraft}
-            >
-              Save Draft
-            </button>
+
             {!certificate.hasSubmissionHistory ? (
               <button
                 type="button"
@@ -396,7 +410,7 @@ export default function PaymentCertificateDetail({
               </button>
             ) : null}
             <p className="po-cert-detail__readonly-note">
-              Progress saves automatically as you work. Use Save Draft to confirm your latest changes.
+              Ordered-work progress saves as edited. Save variation rows explicitly; unsaved values are not certified.
             </p>
           </>
         ) : null}
@@ -412,6 +426,7 @@ export default function PaymentCertificateDetail({
           onChanged={handleApplicationChanged}
           onComparisonChanged={handleApplicationComparisonChanged}
         />
+        <PaymentCertificateTimetable certificate={certificate} orderKey={order.orderKey} order={order} onChanged={refresh}/>
       </div> : null}
 
       {editable ? (
@@ -446,6 +461,7 @@ export default function PaymentCertificateDetail({
             editable={editable}
             applicationRefreshKey={applicationRefreshKey}
             onDirtyChange={setVariationDirty}
+            onSavedPosition={setSavedVariations}
             onChanged={refresh}
           />
         </div>
@@ -457,13 +473,13 @@ export default function PaymentCertificateDetail({
           totals={summary?.totals}
           applicationComparison={applicationComparison}
           valuationUnavailableReason={summary?.valuationUnavailableReason}
+          commercialPosition={order.commercialPosition}
           onEditStage={setActiveStage}
         />
       ) : null}
 
       {editable && activeStage === 'release' ? (
         <>
-          <PaymentCertificateTimetable certificate={certificate} orderKey={order.orderKey} order={order} onChanged={refresh} />
           {variationDirty?<p role="alert">Save or discard unsaved variation changes before submitting. <button type="button" onClick={()=>setActiveStage('variations')}>Return to variations</button></p>:null}
           <PaymentCertificateSubmissionReview
             certificate={certificate}
@@ -485,6 +501,7 @@ export default function PaymentCertificateDetail({
           totals={summary?.totals}
           applicationComparison={applicationComparison}
           auditItems={auditItems}
+          commercialPosition={order.commercialPosition}
           onReturnToDraft={() => {
             setWorkflowFeedback(null);
             setDialog('reject');

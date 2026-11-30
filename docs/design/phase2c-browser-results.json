@@ -1,0 +1,143 @@
+{
+  "layouts": [
+    {
+      "register": true,
+      "width": 1280,
+      "zoom": 1,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": true,
+      "width": 1280,
+      "zoom": 0.8,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": true,
+      "width": 1366,
+      "zoom": 1,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": true,
+      "width": 1366,
+      "zoom": 0.8,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": true,
+      "width": 1600,
+      "zoom": 1,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": true,
+      "width": 1600,
+      "zoom": 0.8,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": false,
+      "width": 1280,
+      "zoom": 1,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": false,
+      "width": 1280,
+      "zoom": 0.8,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": false,
+      "width": 1366,
+      "zoom": 1,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": false,
+      "width": 1366,
+      "zoom": 0.8,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": false,
+      "width": 1600,
+      "zoom": 1,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    },
+    {
+      "register": false,
+      "width": 1600,
+      "zoom": 0.8,
+      "rows": 40,
+      "pageOverflow": 0,
+      "tableOverflow": 0,
+      "clippedMoney": 0,
+      "headers": 7
+    }
+  ],
+  "provisional": {
+    "summary": "COMMERCIAL POSITION\n\nCertificate assessment\nAPPLICATION\n£6,500.00\nASSESSMENT\n£6,500.00\nDIFFERENCE\n£0.00\nNET\n£6,175.00\nOrdered works: £0.00\nSaved variations: £6,500.00\nRetention: £325.00\nRecoveries: £0.00\n\nUnsaved variation changes — excluded from these saved totals.\n\nPreviously approved: £4,500.00 · Saved current assessment: £6,500.00 · Following approval: £11,000.00\n\n£6,500.00 requires commercial approval. Payment Authority is separate from an issued VO.",
+    "footer": "Saved current assessment\nUnassessed rows remain unassessed; previews excluded.\n\t£4,500.00\t£6,500.00\tFollowing approval £11,000.00",
+    "row": "VA-0003\nAdditional hot water circulation pipework\nReason & evidence\n\t£0.00\t\nCumulative payment claim\n\t\n\t£1,500.00\t£6,600.00\nProvisional\n\t£6,500.00 requires approvalSave row\nUnsaved changes",
+    "focus": "VA-0003 QS assessment to date"
+  },
+  "refreshStability": {
+    "before": {
+      "scroll": 150,
+      "value": "8100",
+      "focus": "VA-0003 revised forecast"
+    },
+    "after": {
+      "scroll": 150,
+      "value": "8100",
+      "focus": "VA-0003 revised forecast"
+    }
+  },
+  "errors": []
+}

@@ -74,6 +74,7 @@ function rowToDocument(row, auditRows = [], extras = {}) {
     status: row.status,
     certificateDate: toDateOnly(row.certificate_date),
     contractualValuationDate: toDateOnly(row.contractual_valuation_date),
+    valuationDateEvidence:payload.valuationDateEvidence||null,
     progress: payload.progress && typeof payload.progress === "object" ? payload.progress : {},
     commercialLines: Array.isArray(payload.commercialLines) ? payload.commercialLines : [],
     valuationSnapshot: payload.valuationSnapshot || null,

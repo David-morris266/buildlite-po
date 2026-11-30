@@ -9,10 +9,15 @@ function londonDate(value) {
   const part = type => parts.find(item => item.type === type).value;
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
+function classifyNoticeDeadline(value,today){
+ const date=typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value:null;
+ const days=date?(Date.parse(`${date}T00:00:00Z`)-Date.parse(`${today}T00:00:00Z`))/86400000:null;
+ return {date,state:days==null?'unavailable':days<0?'overdue':days===0?'today':days<=3?'approaching':'upcoming'};
+}
 function deadline(value, today) {
   // Timetable dates are calendar facts; never interpret a missing date as today.
   const date = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
-  return {date,state:!date?'not_captured':date<today?'overdue':date===today?'today':'upcoming'};
+  return {date,state:!date?'not_captured':date<today?'overdue':date===today?'today':'upcoming',riskState:classifyNoticeDeadline(value,today).state};
 }
 function noticeState(notices, type, date, today) {
   const notice = notices.filter(item => item.type === type && !['superseded','voided'].includes(item.status)).at(-1);
@@ -61,4 +66,4 @@ function buildNoticeReadiness({clientId,certificate,timetable,notices=[],auth,no
     preApprovalAuthority:{state:'not_configured',authoriseNotifiedSum:false,recordServiceEvidence:false},
     serviceMessage:'Service is unverified. Internal notice Issue and document Issue do not prove dispatch, delivery or service.'};
 }
-module.exports = {buildNoticeReadiness,londonDate};
+module.exports = {buildNoticeReadiness,londonDate,classifyNoticeDeadline};

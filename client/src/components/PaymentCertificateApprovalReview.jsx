@@ -1,3 +1,5 @@
+import CertificateFormalScopeAssessment from './CertificateFormalScopeAssessment';
+import PackageFormalPosition from './PackageFormalPosition';
 import { useBuildLitePermission } from '../auth/BuildLiteAuthProvider';
 import { formatMoneyLabel } from '../payments/paymentCertificateProgress';
 import {
@@ -61,6 +63,7 @@ export function VariationAuthorityItems({ items }) {
 export default function PaymentCertificateApprovalReview({
   certificate,
   totals,
+  commercialPosition,
   applicationComparison,
   auditItems = [],
   valuationDetail = null,
@@ -146,9 +149,9 @@ export default function PaymentCertificateApprovalReview({
           <MoneyRows rows={[
             { label: 'Previous certified', value: formatMoneyLabel(totals?.previousCertified) },
             { label: 'This certificate', value: formatMoneyLabel(totals?.grossWorksThisCertificate) },
-            { label: 'Certified to date', value: formatMoneyLabel(totals?.certifiedToDate) },
+            { label: 'Following approval', value: formatMoneyLabel(totals?.certifiedToDate) },
             { label: 'Current Contract', value: formatMoneyLabel(totals?.currentContractValue) },
-            { label: 'Remaining Contract', value: formatMoneyLabel(totals?.remainingContract), modifier: totals?.overCertified ? 'warning' : null },
+            { label: 'Remaining formal contract (approved)', value: formatMoneyLabel(totals?.remainingContract), modifier: totals?.overCertified ? 'warning' : null },
           ]} />
           <p className="po-cert-approval__context-note">Current Contract and Remaining Contract are live package context and were not frozen at submission.</p>
         </section>
@@ -160,7 +163,7 @@ export default function PaymentCertificateApprovalReview({
         {dates ? (
           <dl>
             <div><dt>Due date</dt><dd>{dateLabel(dates.dueDate)}</dd></div>
-            <div><dt>Pay Less deadline</dt><dd>{dateLabel(dates.payLessNoticeDeadline)}</dd></div>
+            <div><dt>Payment Notice deadline</dt><dd>{dateLabel(dates.paymentNoticeDeadline)}</dd></div><div><dt>Final date for payment</dt><dd>{dateLabel(dates.finalDateForPayment)}</dd></div><div><dt>Pay Less deadline</dt><dd>{dateLabel(dates.payLessNoticeDeadline)}</dd></div>
           </dl>
         ) : (
           <p className="po-list-feedback po-list-feedback--warning" role="status">
@@ -211,6 +214,7 @@ export default function PaymentCertificateApprovalReview({
         </div>
         {canLock ? <div className="po-cert-approval__decision-actions"><span className="po-cert-detail__readonly-note">Use the Payment Approval worklist to approve and authorise this certificate.</span><button type="button" className="po-list-btn-secondary" onClick={onReturnToDraft} disabled={busy}>Return to Draft</button></div> : <p className="po-cert-detail__readonly-note">You do not have permission to return this certificate to Draft.</p>}
       </div>
+      <CertificateFormalScopeAssessment position={commercialPosition} certificate={certificate} totals={totals}/><PackageFormalPosition position={commercialPosition} expanded/>
     </section>
   );
 }

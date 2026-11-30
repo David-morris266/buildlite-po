@@ -23,6 +23,7 @@ function cycleInputs(row, application) {
     applicationValuationDate: application?.valuationDate || null,
     certificateDate: dateOnly(row.certificate_date),
     contractualValuationDate: dateOnly(row.contractual_valuation_date),
+    valuationDateEvidence:row.payload?.valuationDateEvidence||null,
   };
 }
 

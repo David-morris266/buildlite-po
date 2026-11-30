@@ -46,7 +46,7 @@ export function buildCertificateWorkspaceModel(order, pkg) {
     remainingValue:
       pkg.remainingContractValue == null
         ? null
-        : Math.max(0, pkg.remainingContractValue),
+        : pkg.remainingContractValue,
     certificateCount,
     packageStatusLabel: pkg.status?.label || '—',
     summaryCards: [
@@ -63,13 +63,13 @@ export function buildCertificateWorkspaceModel(order, pkg) {
         modifier: 'muted',
       },
       {
-        label: 'Remaining Contract',
+        label: 'Remaining formal contract',
         value: certificatesPending
           ? loadingLabel
           : formatMoneyPlaceholder(
               pkg.remainingContractValue == null
                 ? null
-                : Math.max(0, pkg.remainingContractValue)
+                : pkg.remainingContractValue
             ),
         modifier: 'accent',
       },
@@ -105,7 +105,7 @@ export function buildCertificateDetailModel(certificate, order, pkg) {
       { label: 'Gross This Certificate', value: '—' },
       { label: 'Previous Certified', value: '—' },
       { label: 'Certified To Date', value: '—' },
-      { label: 'Remaining Contract', value: '—' },
+      { label: 'Remaining formal contract', value: '—' },
       { label: 'Retention', value: '—' },
       { label: 'VAT', value: '—' },
       { label: 'Net Payment', value: '—' },

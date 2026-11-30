@@ -216,7 +216,7 @@ describe('PaymentCertificateDetail workflow feedback', () => {
     renderDetail();
     expect(document.body.textContent).not.toContain('Delete Draft');
     expect(document.body.textContent).not.toContain('Review & Submit');
-    expect(document.body.textContent).toContain('Save Draft');
+    expect(document.body.textContent).not.toContain('Save Draft');
   });
 
   it('renders five freely selectable Draft stages while keeping Application and Matrix mounted', () => {
@@ -385,6 +385,15 @@ describe('PaymentCertificateDetail workflow feedback', () => {
     expect(confirm.disabled).toBe(false);
   });
 
+  it('keeps the full summary in normal flow and only four amounts in the compact scrolling strip',()=>{
+    const prior=globalThis.IntersectionObserver;let notify,observed;
+    globalThis.IntersectionObserver=class{constructor(callback){notify=callback;}observe(node){observed=node;}disconnect(){}};
+    try{setDraftCertificate();renderDetail();const strip=document.querySelector('[aria-label="Certificate amounts while scrolling"]');expect(strip.getAttribute('aria-hidden')).toBe('true');
+      act(()=>notify([{boundingClientRect:{bottom:-1},rootBounds:{top:0}}]));expect(strip.getAttribute('aria-hidden')).toBe('false');expect(strip.querySelectorAll('dt')).toHaveLength(4);expect(strip.textContent).not.toContain('Ordered works');expect(document.querySelector('[aria-label="Commercial position"]')).toBeTruthy();
+      act(()=>notify([{boundingClientRect:{bottom:250},rootBounds:{top:0}}]));expect(strip.getAttribute('aria-hidden')).toBe('true');
+    }finally{globalThis.IntersectionObserver=prior;}
+  });
+
   it('keeps genuine authority exceptions visible without restoring the long Draft record', () => {
     setDraftCertificate();
     const certificate = { ...getCertificate(), sourceAuthority: { unapprovedCertifiedGross: 200 } };
@@ -409,11 +418,11 @@ describe('PaymentCertificateDetail workflow feedback', () => {
     expect(text.indexOf('Commercial position')).toBeLessThan(text.indexOf('Subcontractor Application'));
     expect(text).not.toContain('Variation Account assessment');
     expect(text).not.toContain('Source authority');
-    expect(text).not.toContain('Contractual Timetable');
+    expect(text).toContain('Contractual Timetable');
     expect(text).not.toContain('Review & Submit');
-    expect(text).toContain('Save Draft');
+    expect(text).not.toContain('Save Draft');
     expect(text).toContain('Delete Draft');
-    expect(text).toContain('£200.00 of this assessment has no prior commercial authority. Review before submitting.');
+    expect(text).toContain('£200.00 requires commercial approval. Payment Authority is separate from an issued VO.');
     expect(text).toContain('£1000.00');
     expect(text).toContain('£1140.00');
     expect(text.match(/Subcontractor Application/g)).toHaveLength(1);

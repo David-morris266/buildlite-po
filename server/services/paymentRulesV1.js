@@ -20,6 +20,7 @@ function validateOffset(value, key, errors) {
 
 function validatePaymentRulesV1(paymentRules, rulesSchemaVersion = RULES_SCHEMA_VERSION) {
   const errors = [];
+  errors.push(...require('./valuationSchedule').validateValuationSchedule(paymentRules?.valuationSchedule,paymentRules?.anchor?.type));
   if (Number(rulesSchemaVersion) !== RULES_SCHEMA_VERSION) return { valid:false, complete:false, errors:['Unsupported payment rules schema version.'], code:'unsupported_rule_schema' };
   if (!paymentRules || typeof paymentRules !== 'object' || Array.isArray(paymentRules)) return {valid:false,complete:false,errors:['paymentRules must be an object.'],code:'malformed_rules'};
   const state = paymentRules.configurationState;

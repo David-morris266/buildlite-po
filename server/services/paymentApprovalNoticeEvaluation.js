@@ -1,6 +1,6 @@
 // Read-only disclosure; never use future preparation readiness as approval eligibility.
 const { noticeReadiness } = require('./paymentRulesV2');
-const { londonDate } = require('./paymentNoticeReadiness');
+const { londonDate, classifyNoticeDeadline } = require('./paymentNoticeReadiness');
 const { dateOnly } = require('./paymentCertificateTimetable');
 
 function evaluateApprovalNotice(facts, auth, now = new Date()) {
@@ -8,11 +8,7 @@ function evaluateApprovalNotice(facts, auth, now = new Date()) {
   const configuration = noticeReadiness(terms);
   const today = londonDate(now);
   if (!today) throw new Error('Server notice clock unavailable.');
-  const classify = value => {
-    const date = dateOnly(value);
-    const days = date ? (Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000 : null;
-    return {date, state:days == null ? 'unavailable' : days < 0 ? 'overdue' : days === 0 ? 'today' : days <= 3 ? 'approaching' : 'upcoming'};
-  };
+  const classify = value => classifyNoticeDeadline(dateOnly(value),today);
   const pn = facts.paymentNotice, pl = facts.payLess;
   const applicablePayLess = pn && pl && pl.source_notice_id === pn.notice_id ? pl : null;
   const supported = configuration.state === 'ready';

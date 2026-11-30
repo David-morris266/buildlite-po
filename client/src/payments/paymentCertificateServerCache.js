@@ -39,6 +39,9 @@ const packageUuidByOrderKey = new Map();
 const loadStateByDevelopment = new Map();
 const loadErrorByDevelopment = new Map();
 const loadPromiseByDevelopment = new Map();
+const readGenerationByPackage = new Map();
+
+export function getCachedPackageUuidForCertificate(certificateId){for(const [id,items] of cacheByPackage)if(items.some(c=>c.id===certificateId))return id;return null;}
 
 function wrapApiError(error) {
   if (error instanceof PaymentCertificateCacheError) return error;
@@ -143,22 +146,28 @@ export function getCertificateFinancialReadiness(packageUuid) {
 }
 
 async function fetchAndIndex(packageUuid) {
+  const generation=readGenerationByPackage.get(packageUuid)||0;
   const documents = await listCertificatesForPackage(packageUuid);
   const certificates = normalizeServerPaymentCertificateList(documents);
+  if(generation!==(readGenerationByPackage.get(packageUuid)||0))return getCachedCertificates(packageUuid);
   indexCertificates(packageUuid, certificates);
   return certificates;
 }
 
 export async function refreshCertificatesForPackage(packageUuid) {
   if (!packageUuid) return [];
+  const generation=(readGenerationByPackage.get(packageUuid)||0)+1;
+  readGenerationByPackage.set(packageUuid,generation);
   loadStateByPackage.set(packageUuid, 'loading');
   loadErrorByPackage.set(packageUuid, null);
 
   try {
     const certificates = await fetchAndIndex(packageUuid);
+    if(generation!==readGenerationByPackage.get(packageUuid))return getCachedCertificates(packageUuid);
     loadStateByPackage.set(packageUuid, 'loaded');
     return certificates;
   } catch (error) {
+    if(generation!==readGenerationByPackage.get(packageUuid))return getCachedCertificates(packageUuid);
     const wrapped = wrapApiError(error);
     loadStateByPackage.set(packageUuid, 'error');
     loadErrorByPackage.set(packageUuid, wrapped);
@@ -240,15 +249,18 @@ export async function ensureCertificatesReadyForPackage(packageUuid) {
     return getCachedCertificates(packageUuid);
   }
 
+  const generation=readGenerationByPackage.get(packageUuid)||0;
   const promise = (async () => {
     loadStateByPackage.set(packageUuid, 'loading');
     loadErrorByPackage.set(packageUuid, null);
 
     try {
       const certificates = await fetchAndIndex(packageUuid);
+      if(generation!==(readGenerationByPackage.get(packageUuid)||0))return getCachedCertificates(packageUuid);
       loadStateByPackage.set(packageUuid, 'loaded');
       return certificates;
     } catch (error) {
+      if(generation!==(readGenerationByPackage.get(packageUuid)||0))return getCachedCertificates(packageUuid);
       const wrapped = wrapApiError(error);
       loadStateByPackage.set(packageUuid, 'error');
       loadErrorByPackage.set(packageUuid, wrapped);
@@ -296,6 +308,7 @@ export function removeCachedCertificate(packageUuid, certificateId) {
 }
 
 export function __resetPaymentCertificateServerCacheForTests() {
+  readGenerationByPackage.clear();
   cacheByPackage.clear();
   loadStateByPackage.clear();
   loadErrorByPackage.clear();

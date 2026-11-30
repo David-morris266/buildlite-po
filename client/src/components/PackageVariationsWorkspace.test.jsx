@@ -98,18 +98,19 @@ describe('unified package Variation Account', () => {
   it('counts a multi-cost-code direct VO once and preserves expandable line allocation', async () => {
     mocks.vos = [directVo];
     mocks.certification = [
-      { variationOrderId: 'vo-direct', variationOrderLineId: 'line-a', previouslyCertifiedValue: 40 },
-      { variationOrderId: 'vo-direct', variationOrderLineId: 'line-b', previouslyCertifiedValue: 10 },
+      { variationOrderId: 'vo-direct', variationOrderLineId: 'line-a', previouslyCertifiedValue: 40, remainingCertifiableValue:60 },
+      { variationOrderId: 'vo-direct', variationOrderLineId: 'line-b', previouslyCertifiedValue: 10, remainingCertifiableValue:15 },
     ];
     await render();
 
     expect(host.textContent).toContain('S0014/VO-0001');
     expect(host.textContent).toContain('+£125.00');
-    expect(host.textContent).toContain('+£50.00');
+    expect(host.textContent).toContain('£50.00');
+    expect(host.textContent).toContain('£75.00');
     expect(host.textContent).toContain('5470, 5480');
     expect(host.textContent).not.toContain('Drainage A');
 
-    const expand = [...host.querySelectorAll('button')].find(button => button.textContent.includes('Show 2 cost-code lines'));
+    const expand = [...host.querySelectorAll('button')].find(button => button.textContent === 'Evidence');
     await act(async () => expand.click());
     expect(host.textContent).toContain('Drainage A');
     expect(host.textContent).toContain('Drainage B');
@@ -123,11 +124,24 @@ describe('unified package Variation Account', () => {
       issuedVariationOrderValue: 125,
       currentContract: 1200,
     } } });
-    const summary = host.querySelector('[aria-label="Package variation account summary"]');
-    expect(summary.textContent).toContain('Original subcontract£1,000.00');
-    expect(summary.textContent).toContain('Approved, not instructed+£75.00');
-    expect(summary.textContent).toContain('Effective issued VOs+£125.00');
-    expect(summary.textContent).toContain('Current contract£1,200.00');
+    const summary = host.querySelector('[aria-label="Package commercial context"]');
+    expect(summary.textContent).toContain('Original subcontract: £1,000.00');
+    expect(summary.textContent).toContain('Approved, not instructed: +£75.00');
+    expect(summary.textContent).toContain('Effective issued VOs: +£125.00');
+    expect(host.querySelector('[aria-label="Package variation account summary"]').textContent).toContain('Current formal contract£1,200.00');
+  });
+
+  it('uses the four authoritative commercial headlines, retaining secondary exposure separately',async()=>{
+    await render({order:{...order,commercialPosition:{currentFormalContract:10000,additionalVariationCertification:11000,packageForecastLiability:21000,remainingForecastLiability:10000}}});
+    const summary=host.querySelector('[aria-label="Package variation account summary"]');expect(summary.querySelectorAll('dt')).toHaveLength(4);expect(summary.textContent).toContain('Additional variation certification£11,000.00');expect(summary.textContent).toContain('Package forecast liability£21,000.00');expect(summary.textContent).toContain('Remaining forecast liability to certify£10,000.00');expect(summary.textContent).not.toContain('Needs QS attention');expect(host.textContent).toContain('before period-specific CVR absorption');
+  });
+
+  it('keeps missing CE/VO certification unknown and distinguishes supporting-only evidence',()=>{
+    let rows=buildPackageVariationRows({events:[{id:'ce',status:'submitted',value:500,costCode:'4330'}],variationOrders:[directVo],variationItems:[],certification:[]});
+    expect(rows.find(r=>r.kind==='ce').remainingState).toBe('Unavailable');expect(rows.find(r=>r.kind==='vo').remainingLiability).toBeNull();expect(rows.find(r=>r.kind==='vo').certified).toBeNull();
+    const omission={...directVo,totalNetValue:-100,lines:[{id:'negative',netValue:-100}]};
+    rows=buildPackageVariationRows({events:[],variationOrders:[omission],variationItems:[],certification:[{variationOrderId:omission.id,variationOrderLineId:'negative',previouslyCertifiedValue:-20,remainingCertifiableValue:-80}]});expect(rows[0].remainingLiability).toBe(-80);
+    rows=buildPackageVariationRows({events:[],variationOrders:[omission],variationItems:[{id:'linked',authority:{allocations:[{sourceType:'variation_order_line',variationOrderLineId:'negative'}]}}],certification:[]});expect(rows.find(r=>r.kind==='vo').supporting).toBe(true);
   });
 
   it('uses only explicit CE, VO and VA links and does not create artificial records for a direct VO', () => {
@@ -166,11 +180,11 @@ describe('unified package Variation Account', () => {
 
   it('distinguishes VA-item certification from exact direct VO-line certification', async () => {
     mocks.vos = [directVo];
-    mocks.certification = [{ variationOrderId: 'vo-direct', variationOrderLineId: 'line-a', previouslyCertifiedValue: 40 }];
+    mocks.certification = [{ variationOrderId:'vo-direct',variationOrderLineId:'line-a',previouslyCertifiedValue:40,remainingCertifiableValue:60 },{ variationOrderId:'vo-direct',variationOrderLineId:'line-b',previouslyCertifiedValue:0,remainingCertifiableValue:25 }];
     mocks.items = [{
       id: 'va-1', packageId: 'pkg-1', reference: 'VA-0001', description: 'QS assessed risk',
       costCode: '5470', contractorValue: 180, qsForecast: 150, forecastStatus: 'assessed', status: 'active',
-      contractorClaim: 180,
+      contractorClaim: 180, cumulativeLockedCertification: 30,
       authority: { effectiveVoAuthority: 100, remainingForecastExposure: 50, allocations: [] },
     }];
     mocks.packageExposure = { ready: true, unresolvedExposure: 50, blockers: [], evidence: [
@@ -181,10 +195,9 @@ describe('unified package Variation Account', () => {
     const rows = [...host.querySelectorAll('tbody > tr')];
     const voRow = rows.find(row => row.textContent.includes('S0014/VO-0001'));
     const vaRow = rows.find(row => row.textContent.includes('VA-0001'));
-    expect(voRow.textContent).toContain('+£40.00');
-    expect(vaRow.textContent).toContain('VA item — see certificate');
-    expect(vaRow.textContent).toContain('+£50.00');
-    expect(vaRow.textContent).toContain('+£30.00');
+    expect(voRow.textContent).toContain('£40.00');
+    expect(vaRow.textContent).toContain('£30.00');
+    expect(vaRow.textContent).toContain('£120.00');
   });
 
   it('shows server-owned linked exposure and focuses the exact VA assessment', async () => {
@@ -195,28 +208,30 @@ describe('unified package Variation Account', () => {
     ] };
     await render();
 
-    const summary = host.querySelector('[aria-label="Package variation account summary"]');
+    const summary = host.querySelector('[aria-label="Package commercial context"]');
     expect(summary.textContent).toContain('+£10,000.00');
     const vaRow = [...host.querySelectorAll('tbody > tr')].find(row => row.textContent.includes('VA-0001'));
-    expect(vaRow.textContent).toContain('+£10,000.00');
-    expect(vaRow.textContent).toContain('+£2,000.00');
-    await act(async () => [...vaRow.querySelectorAll('button')].find(button => button.textContent === 'Open assessment').click());
+    await act(async()=>[...vaRow.querySelectorAll('button')].find(b=>b.textContent==='Evidence').click());
+    const evidence=vaRow.nextElementSibling;
+    expect(evidence.textContent).toContain('+£10,000.00');
+    expect(evidence.textContent).toContain('+£2,000.00');
+    await act(async () => [...evidence.querySelectorAll('button')].find(button => button.textContent === 'Open assessment and authority').click());
     expect(host.textContent).toContain('VA workbench va-1');
   });
 
   it('does not present a partial exposure total when the server projection is blocked', async () => {
     mocks.packageExposure = { ready: false, unresolvedExposure: null, evidence: [], blockers: [{ reason: 'linked_exposure_opposing_signs' }] };
     await render();
-    const summary = host.querySelector('[aria-label="Package variation account summary"]');
-    expect(summary.textContent).toContain('Package unresolved exposureUnavailable');
+    const summary = host.querySelector('[aria-label="Package commercial context"]');
+    expect(summary.textContent).toContain('Package unresolved exposure: Unavailable');
   });
 
   it('does not substitute a CE-only total when VA view permission is unavailable', async () => {
     mocks.canViewVa = false;
     mocks.events = [{ id: 'ce-1', eventNumber: 'CE-0001', description: 'Potential change', status: 'submitted', value: 10000, costCode: '5470' }];
     await render();
-    const summary = host.querySelector('[aria-label="Package variation account summary"]');
-    expect(summary.textContent).toContain('Package unresolved exposureUnavailable');
+    const summary = host.querySelector('[aria-label="Package commercial context"]');
+    expect(summary.textContent).toContain('Package unresolved exposure: Unavailable');
     expect(summary.textContent).not.toContain('+£10,000.00');
   });
 
@@ -244,7 +259,8 @@ describe('unified package Variation Account', () => {
     mocks.getVo.mockResolvedValue(directVo);
     await render();
     const open = [...host.querySelectorAll('button')].find(button => button.textContent === 'Open VO');
-    await act(async () => open.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b=>b.textContent==='Evidence').click());
+    await act(async () => [...host.querySelectorAll('button')].find(b=>b.textContent==='Open VO').click());
     expect(mocks.getVo).toHaveBeenCalledWith('vo-direct');
     expect(host.textContent).toContain('Exact VO vo-direct');
 
@@ -291,8 +307,8 @@ describe('unified package Variation Account', () => {
     });
     expect(host.textContent).toContain('VA workbench va-independent');
     expect(host.textContent).toContain('VA-0001');
-    expect(host.textContent).toContain('+£8,500.00');
-    expect(host.textContent).toContain('+£6,200.00');
+    expect(host.textContent).toContain('£8,500.00');
+    expect(host.textContent).toContain('£6,200.00');
     expect(mocks.items[0].sourceCommercialEventId).toBeNull();
   });
 
@@ -304,9 +320,10 @@ describe('unified package Variation Account', () => {
     }];
     await render();
     const row = [...host.querySelectorAll('tbody > tr')].find(entry => entry.textContent.includes('VA-0002'));
-    expect(row.textContent).toContain('+£8,500.00');
-    expect(row.textContent).toContain('Payment application claim +£8,100.00 — differs from recorded position');
-    expect(row.textContent).toContain('+£2,300.00');
+    expect(row.textContent).toContain('£8,500.00');
+    await act(async()=>[...row.querySelectorAll('button')].find(b=>b.textContent==='Evidence').click());
+    expect(row.nextElementSibling.textContent).toContain('Payment application claim £8,100.00');
+    expect(row.nextElementSibling.textContent).toContain('+£2,300.00');
   });
 
   it('preserves missing, explicit nil and signed omission contractor positions', () => {
@@ -351,6 +368,7 @@ describe('unified package Variation Account', () => {
     mocks.vos = [directVo];
     mocks.getVo.mockResolvedValue({ ...directVo, packageId: 'other-package' });
     await render();
+    await act(async () => [...host.querySelectorAll('button')].find(b=>b.textContent==='Evidence').click());
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Open VO').click());
     expect(host.querySelector('[role="alert"]').textContent).toContain('does not belong to this subcontract package');
     expect(host.querySelector('[role="dialog"]')).toBeNull();

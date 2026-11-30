@@ -49,15 +49,18 @@ export function buildPackageViewModel(order) {
   const certifiedNetPaymentToDate = certificatesReady
     ? calculatePackageCertifiedNet(order.orderKey, order)
     : null;
-  const remainingContractValue = calculateRemainingContractValue(
+  const legacyRemainingContractValue = calculateRemainingContractValue(
     currentContractValue,
     certifiedGrossToDate
   );
-  const commercialProgressPct = calculateCommercialProgressPct(
+  const legacyCommercialProgressPct = calculateCommercialProgressPct(
     certifiedGrossToDate,
     currentContractValue
   );
 
+  const scope=order.commercialPosition;
+  const remainingContractValue=scope?scope.remainingFormalContract:order.currentContractProvenance?null:legacyRemainingContractValue;
+  const commercialProgressPct=scope?scope.formalProgressPct:order.currentContractProvenance?null:legacyCommercialProgressPct;
   /** @deprecated BL-025.1 — use approvedCommercialMovement */
   const approvedVariations = approvedCommercialMovement;
   /** @deprecated BL-025.1 — use currentContractValue */

@@ -189,8 +189,19 @@ function collectForbiddenPatchKeys(body = {}) {
   return Object.keys(body).filter((key) => FORBIDDEN_PATCH_KEYS.has(key));
 }
 
+function validateValuationInput(body={}) {
+ const errors=[];
+ if(body.valuationOverrideReason&&!body.valuationMonth&&!body.contractualValuationDate)errors.push('A valuation override requires its date or valuation month.');
+  if(Object.hasOwn(body,'valuationDateEvidence'))errors.push('Valuation-date evidence is captured by the server, not patched by the client.');
+  if(body.valuationMonth!=null&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(body.valuationMonth))errors.push('valuationMonth must be YYYY-MM.');
+  if(body.valuationOverrideReason!=null&&(typeof body.valuationOverrideReason!=='string'||body.valuationOverrideReason.length>2000))errors.push('Valuation override reason must be text of at most 2000 characters.');
+ if(body.contractualValuationDate!=null&&body.contractualValuationDate!==''&&!require('./valuationSchedule').dateValid(body.contractualValuationDate))errors.push('contractualValuationDate must be a valid calendar date.');
+ return errors;
+}
+
 function validateDraftPatchBody(body = {}) {
   const errors = [];
+  errors.push(...validateValuationInput(body));
   if (Object.prototype.hasOwnProperty.call(body,'zeroOrderedWorksConfirmed') && typeof body.zeroOrderedWorksConfirmed !== 'boolean') errors.push('zeroOrderedWorksConfirmed must be a boolean.');
   const forbidden = collectForbiddenPatchKeys(body);
   if (forbidden.length) {
@@ -235,6 +246,8 @@ function validateDraftPatchBody(body = {}) {
     certificateDate: candidate.certificateDate,
     contractualValuationDate: candidate.contractualValuationDate,
     zeroOrderedWorksConfirmed: body.zeroOrderedWorksConfirmed,
+    valuationMonth:body.valuationMonth,
+    valuationOverrideReason:body.valuationOverrideReason,
   };
 }
 
@@ -496,6 +509,7 @@ module.exports = {
   normalizeCommercialLinesInput,
   collectForbiddenPatchKeys,
   validateDraftPatchBody,
+  validateValuationInput,
   validateLinesAgainstEvents,
   parseExpectedVersion,
   previouslyCertifiedAmount,

@@ -83,6 +83,7 @@ export function normalizeServerPaymentCertificate(document) {
         : [],
     valuationSnapshot: document.valuationSnapshot || document.valuation_snapshot || null,
     variationOnlyConfirmation: document.variationOnlyConfirmation || null,
+    valuationDateEvidence:document.valuationDateEvidence||null,
     valuationUnavailableReason: document.valuationUnavailableReason || null,
     submissionApplicationSnapshot: document.submissionApplicationSnapshot || document.submission_application_snapshot || null,
     lockedApplicationSnapshot: document.lockedApplicationSnapshot || document.locked_application_snapshot || null,

@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import {useOptionalUnsavedChanges} from '../navigation/UnsavedChangesContext';
+import {notifyCommercialChanged} from '../commercial/commercialEvents';
 import { useBuildLitePermission } from '../auth/BuildLiteAuthProvider';
 import { subscribeCommercialChanged } from '../commercial/commercialEvents';
 import { listCommercialEventsByPackage } from '../commercialEvents/commercialEventStore';
@@ -7,7 +9,7 @@ import {
   listCertificateReadyVariationOrderLines,
   listVariationOrders,
 } from '../api/variationOrders';
-import { createVariationAccountItem, loadPackageVariationAccount } from '../api/variationAccounts';
+import { createVariationAccountItem, loadPackageVariationAccount, reviseVariationForecast } from '../api/variationAccounts';
 import PackageCommercialEvents from './PackageCommercialEvents';
 import DirectVariationOrderPanel from './DirectVariationOrderPanel';
 import PackageVariationAccount from './PackageVariationAccount';
@@ -27,11 +29,6 @@ const blankIndependentVariation = {
   description: '', contractorReference: '', contractorValue: '', qsForecast: '', reason: '',
 };
 
-function TypeLabel({ kind }) {
-  const labels = { ce: 'Commercial Event', vo: 'Variation Order', va: 'QS Assessment' };
-  return <span className={`po-variation-account__type po-variation-account__type--${kind}`}>{labels[kind]}</span>;
-}
-
 export default function PackageVariationsWorkspace({
   order,
   pkg,
@@ -47,6 +44,7 @@ export default function PackageVariationsWorkspace({
   const packageId = pkg?.packageUuid || pkg?.id || order?.packageUuid || order?.packageId || order?.id;
   const canViewVa = useBuildLitePermission('variation_account.view');
   const canCreateVa = useBuildLitePermission('variation_account.create');
+  const canForecast = useBuildLitePermission('variation_account.forecast_edit');
   const [variationOrders, setVariationOrders] = useState([]);
   const [variationItems, setVariationItems] = useState([]);
   const [packageExposure, setPackageExposure] = useState(null);
@@ -61,6 +59,12 @@ export default function PackageVariationsWorkspace({
   const [selectedVaTarget, setSelectedVaTarget] = useState(variationAccountTarget);
   const [selectedVo, setSelectedVo] = useState(null);
   const [voError, setVoError] = useState('');
+  const [forecastEdit,setForecastEdit]=useState(null);
+  const [forecastBusy,setForecastBusy]=useState(false);
+  const [forecastFeedback,setForecastFeedback]=useState('');
+  const unsaved=useOptionalUnsavedChanges();
+  useEffect(()=>{if(!forecastEdit)return;const unregister=unsaved?.registerUnsavedChanges({title:'Unsaved QS forecast',message:'A forecast revision has unsaved changes.'});return ()=>unregister?.();},[Boolean(forecastEdit),unsaved]);
+  useEffect(()=>{if(!forecastEdit)return;const prevent=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent);},[Boolean(forecastEdit)]);
   const [localRefresh, setLocalRefresh] = useState(0);
   const [independentVariation, setIndependentVariation] = useState(blankIndependentVariation);
   const [creatingVariation, setCreatingVariation] = useState(false);
@@ -98,7 +102,7 @@ export default function PackageVariationsWorkspace({
       if (active) setError(cause.message || 'The package Variation Account could not be loaded.');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [packageId, canViewVa, localRefresh]);
+  }, [packageId, canViewVa, localRefresh, refreshToken]);
 
   useEffect(() => {
     if (commercialEventTarget?.eventId) {
@@ -119,6 +123,7 @@ export default function PackageVariationsWorkspace({
     [events, variationOrders, variationItems, certification, packageExposure]
   );
   const visibleRows = rows.filter(row => {
+    if(filter==='all'&&row.supporting)return false;
     if (filter !== 'all' && row.kind !== filter) return false;
     const query = search.trim().toLowerCase();
     if (!query) return true;
@@ -126,8 +131,8 @@ export default function PackageVariationsWorkspace({
       .some(value => String(value || '').toLowerCase().includes(query));
   });
 
+  async function saveInlineForecast(){const submitted=forecastEdit;setForecastBusy(true);setForecastFeedback('Saving forecast');try{const saved=await reviseVariationForecast(submitted.id,{version:submitted.version,qsForecast:Number(submitted.amount),reason:submitted.reason});setVariationItems(items=>items.map(item=>item.id===saved.id?{...item,...saved}:item));setForecastEdit(current=>current===submitted?null:current);setForecastFeedback('Forecast saved');setLocalRefresh(v=>v+1);notifyCommercialChanged({source:'variation_forecast',packageId,developmentId:order.developmentId});}catch(e){setForecastFeedback(e.status&&e.status<500?e.message:'Save outcome needs verification. Refresh the saved position before retrying.');}finally{setForecastBusy(false);}}
   const provenance = order?.currentContractProvenance || {};
-  const directCertified = certification.reduce((sum, line) => sum + Number(line.previouslyCertifiedValue || 0), 0);
   const attention = rows.filter(row => row.attention).length;
   const exposureAvailable = canViewVa && packageExposure?.ready && packageExposure?.unresolvedExposure != null;
 
@@ -189,8 +194,8 @@ export default function PackageVariationsWorkspace({
     <header className="po-variation-account__header">
       <div>
         <p className="po-cert-detail__eyebrow">Subcontract package</p>
-        <h2>Variations</h2>
-        <p>One package account for potential change, formal instructions, QS assessment and certification evidence.</p>
+        <h2>Variation Account</h2>
+        <p>Contractor positions, QS forecast liability and approved certification.</p>
       </div>
       <div className="po-variation-account__actions">
         <button type="button" className="po-list-btn-secondary" onClick={() => setActionPanel('ce')}>New / review CE</button>
@@ -202,14 +207,11 @@ export default function PackageVariationsWorkspace({
     </header>
 
     <dl className="po-variation-account__summary" aria-label="Package variation account summary">
-      <div><dt>Original subcontract</dt><dd>{money(provenance.originalOrder ?? pkg?.originalOrderValue)}</dd></div>
-      <div><dt>Approved, not instructed</dt><dd>{signedMoney(provenance.approvedUninstructedValue)}</dd></div>
-      <div><dt>Effective issued VOs</dt><dd>{signedMoney(provenance.issuedVariationOrderValue)}</dd></div>
-      <div><dt>Current contract</dt><dd>{money(provenance.currentContract ?? pkg?.currentContractValue)}</dd></div>
-      <div><dt>Package unresolved exposure</dt><dd>{exposureAvailable ? signedMoney(packageExposure.unresolvedExposure) : 'Unavailable'}</dd><small>Live package position before any period-specific Site Start absorption.</small></div>
-      <div><dt>Certified against VO lines</dt><dd>{signedMoney(directCertified)}</dd></div>
-      <div className={attention ? 'po-variation-account__attention' : ''}><dt>Needs QS attention</dt><dd>{attention}</dd></div>
+      {[['Current formal contract',order.commercialPosition?.currentFormalContract??provenance.currentContract??pkg?.currentContractValue],['Additional variation certification',order.commercialPosition?.additionalVariationCertification],['Package forecast liability',order.commercialPosition?.packageForecastLiability],['Remaining forecast liability to certify',order.commercialPosition?.remainingForecastLiability]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value==null?'Unavailable':money(value)}</dd></div>)}
     </dl>
+    <p className="po-variation-account__forecast-note">Package forecast is before period-specific CVR absorption and Projected Adjustments.</p>
+    <div className="po-variation-account__secondary" aria-label="Package commercial context"><span>Package unresolved exposure: <strong>{exposureAvailable?signedMoney(packageExposure.unresolvedExposure):'Unavailable'}</strong></span><span className={attention?'po-variation-attention':''}>Needs QS attention: <strong>{attention}</strong></span><span>Package cost code {pkg?.costCode||order.costCode||'Unavailable'}</span>
+    <details><summary>Contract and forecast evidence{order.commercialPosition?.issues?.length||order.commercialPosition?.forecastIssues?.length?' · Review required':''}</summary><p>Original subcontract: {money(provenance.originalOrder??pkg?.originalOrderValue)} · Approved, not instructed: {signedMoney(provenance.approvedUninstructedValue)} · Effective issued VOs: {signedMoney(provenance.issuedVariationOrderValue)}</p>{[...(order.commercialPosition?.issues||[]),...(order.commercialPosition?.forecastIssues||[])].map((issue,i)=><p key={i}>{issue}</p>)}</details></div>
 
     <div className="po-variation-account__filters">
       <label><span className="sr-only">Search Variation Account</span><input className="input" type="search" placeholder="Search reference, description or cost code" value={search} onChange={event => setSearch(event.target.value)} /></label>
@@ -218,28 +220,22 @@ export default function PackageVariationsWorkspace({
 
     {error ? <div role="alert" className="po-list-feedback po-list-feedback--error">{error}</div> : null}
     {voError ? <div role="alert" className="po-list-feedback po-list-feedback--error">{voError}</div> : null}
-    {loading || commercialEventsLoading || commercialEventsReady === false
+    {loading&&rows.length===0 || commercialEventsLoading || commercialEventsReady === false
       ? <p className="po-list-feedback">Loading package variation evidence…</p>
-      : <div className="po-table-wrap po-variation-account__table-wrap"><table className="po-data-table po-variation-account__table">
-        <thead><tr><th>Reference</th><th>Type</th><th>Description</th><th>Cost code</th><th>Contractor claim</th><th>QS assessment</th><th>Claim difference</th><th>Formally instructed</th><th>Certified</th><th>Unresolved exposure</th><th>Status</th><th>Action</th></tr></thead>
-        <tbody>{visibleRows.length ? visibleRows.map(row => <Fragment key={row.key}>
-          <tr key={row.key} className={row.attention ? 'po-variation-account__row--attention' : ''}>
-            <td><strong>{row.reference}</strong>{row.kind === 'vo' && row.vo?.lines?.length > 1 ? <button type="button" className="po-cert-workspace__link" onClick={() => toggleExpanded(row.key)}>{expanded.has(row.key) ? 'Hide' : 'Show'} {row.vo.lines.length} cost-code lines</button> : null}</td>
-            <td><TypeLabel kind={row.kind} /></td>
-            <td>{row.description}{row.related.length ? <small>Related: {row.related.join(', ')}</small> : null}</td>
-            <td>{row.costCodes.join(', ') || '—'}</td>
-            <td>{row.contractorClaim == null ? '—' : signedMoney(row.contractorClaim)}{row.applicationClaim != null ? <small>Payment application claim {signedMoney(row.applicationClaim)}{row.contractorClaim != null && Number(row.applicationClaim) !== Number(row.contractorClaim) ? ' — differs from recorded position' : ''}</small> : null}</td>
-            <td>{row.forecast == null ? '—' : signedMoney(row.forecast)}</td>
-            <td>{row.claimAssessmentDifference == null ? '—' : signedMoney(row.claimAssessmentDifference)}</td>
-            <td>{row.instructed == null ? '—' : signedMoney(row.instructed)}</td>
-            <td>{row.certified == null ? row.kind === 'va' ? 'VA item — see certificate' : '—' : signedMoney(row.certified)}</td>
-            <td>{row.unresolved == null ? row.exposureNote || '—' : signedMoney(row.unresolved)}</td>
-            <td>{row.status || 'Recorded'}</td>
-            <td>{row.kind === 'vo' ? <button type="button" className="po-list-btn-secondary" onClick={() => openVariationOrder(row)}>Open VO</button> : row.kind === 'ce' ? <button type="button" className="po-list-btn-secondary" onClick={() => openCommercialEvent(row)}>Open CE</button> : <button type="button" className="po-list-btn-secondary" onClick={() => { setSelectedVaTarget({ itemId: row.id }); setActionPanel('va'); }}>Open assessment</button>}</td>
-          </tr>
-          {row.kind === 'vo' && expanded.has(row.key) ? <tr key={`${row.key}:detail`} className="po-variation-account__line-detail"><td colSpan="12"><table><thead><tr><th>Line</th><th>Cost code</th><th>Description</th><th>Issued value</th></tr></thead><tbody>{row.vo.lines.map(line => <tr key={line.id}><td>{line.lineNumber}</td><td>{line.costCode}{line.costCodeDescription ? ` — ${line.costCodeDescription}` : ''}</td><td>{line.description}</td><td>{signedMoney(line.netValue)}</td></tr>)}</tbody></table><p>The VO total is counted once in the account header; these lines show its cost-code allocation.</p></td></tr> : null}
-        </Fragment>) : <tr><td colSpan="12" className="po-data-table__empty">No package variation records match the current filter.</td></tr>}</tbody>
+      : <div className="po-table-wrap po-variation-account__table-wrap"><table className="po-data-table po-variation-account__table po-variation-account__compact">
+        <thead><tr><th>Variation / description</th><th>Contractor stated position</th><th>QS forecast liability</th><th>Formal VO</th><th>Approved certification</th><th>Remaining liability</th><th>Evidence</th></tr></thead>
+        <tbody>{visibleRows.length?visibleRows.map(row=><Fragment key={row.key}><tr data-variation-key={row.key} className={row.attention?'po-variation-account__row--attention':''}>
+          <td><strong>{row.reference}</strong><span className="po-variation-account__description">{row.description}</span>{row.kind!=='va'?<small>{row.kind==='ce'?'Commercial Event':'Variation Order'}</small>:null}{row.costCodes.some(code=>code!==(pkg?.costCode||order.costCode))?<small>{row.costCodes.join(', ')}</small>:null}</td>
+          <td className="po-money">{row.contractorClaim==null?'—':money(row.contractorClaim)}</td>
+          <td className="po-money">{forecastEdit?.id===row.id?<div className="po-inline-forecast"><input aria-label={row.reference+' revised forecast'} type="number" step="0.01" value={forecastEdit.amount} onChange={e=>setForecastEdit(v=>({...v,amount:e.target.value}))}/><input aria-label={row.reference+' forecast reason'} placeholder="Reason" value={forecastEdit.reason} onChange={e=>setForecastEdit(v=>({...v,reason:e.target.value}))}/><button disabled={forecastBusy||forecastEdit.amount===''||!forecastEdit.reason.trim()} onClick={saveInlineForecast}>Save forecast</button><button disabled={forecastBusy} onClick={()=>setForecastEdit(null)}>Cancel</button></div>:<>{row.forecast==null?(row.kind==='va'?'Pending forecast':'Source record'):money(row.forecast)}{row.kind==='ce'?<small>CE expected liability</small>:null}{canForecast&&row.kind==='va'&&row.item.status==='active'?<button className="po-cert-workspace__link" aria-label={'Revise forecast '+row.reference} onClick={()=>setForecastEdit({id:row.id,version:row.item.version,amount:row.forecast==null?'':String(row.forecast),reason:''})}>Edit</button>:null}</>}</td>
+          <td className="po-money">{row.instructed==null?'—':money(row.instructed)}</td><td className="po-money">{row.certified==null?'—':money(row.certified)}</td><td className="po-money">{row.supporting?'Supporting only':row.remainingLiability==null?(row.remainingState||'Unavailable'):money(row.remainingLiability)}</td>
+          <td>{row.attention?<span className="po-variation-attention">Review required</span>:null}<button className="po-cert-workspace__link" aria-expanded={expanded.has(row.key)} onClick={()=>toggleExpanded(row.key)}>Evidence</button></td>
+        </tr>{expanded.has(row.key)?<tr className="po-variation-account__evidence"><td colSpan="7"><strong>{row.reference} · {row.status}</strong><p>{row.item?.authority?.exception||row.exposureNote||row.remainingNote||'Supporting commercial evidence'}</p>{row.unresolved!=null?<p>Unresolved exposure {signedMoney(row.unresolved)}</p>:null}{row.claimAssessmentDifference!=null?<p>Claim / forecast difference {signedMoney(row.claimAssessmentDifference)}</p>:null}<p>Cost codes: {row.costCodes.join(', ')||'Unavailable'} · Related: {row.related.join(', ')||'None'}</p>{row.applicationClaim!=null?<p>Payment application claim {money(row.applicationClaim)}; distinct from stated position and final entitlement.</p>:null}{row.kind==='vo'?<><p>VO total is counted once; line allocations provide supporting detail.</p><button onClick={()=>openVariationOrder(row)}>Open VO</button>{row.vo.lines?.map(line=><p key={line.id}>{line.costCode} · {line.description} · {money(line.netValue)}</p>)}</>:row.kind==='ce'?<button onClick={()=>openCommercialEvent(row)}>Open CE</button>:<button onClick={()=>{setSelectedVaTarget({itemId:row.id});setActionPanel('va');}}>Open assessment and authority</button>}</td></tr>:null}</Fragment>):<tr><td colSpan="7">No package variation records match the current filter.</td></tr>}</tbody>
+        <tfoot><tr><td>Primary commercial totals<small>Supporting records excluded.</small></td>{['contractorClaim','forecast','instructed','certified','remainingLiability'].map(key=><td key={key} className="po-money">{visibleRows.filter(r=>!r.supporting).length&&visibleRows.filter(r=>!r.supporting).every(row=>row[key]!=null)?money(visibleRows.filter(r=>!r.supporting).reduce((sum,row)=>sum+Number(row[key]),0)):'—'}</td>)}<td>{visibleRows.length} rows</td></tr></tfoot>
       </table></div>}
+    {loading&&rows.length>0?<p role="status">Refreshing saved evidence; unsaved forecast retained.</p>:null}
+    {forecastFeedback?<p role="status">{forecastFeedback}</p>:null}
+    <details className="po-variation-account__supporting"><summary>Supporting CE / VO records and history ({rows.filter(row=>row.supporting).length}){rows.some(row=>row.supporting&&row.attention)?` · ${rows.filter(row=>row.supporting&&row.attention).length} require review`:null}</summary>{rows.filter(row=>row.supporting).map(row=><div key={row.key}><strong>{row.reference}</strong> — {row.description} · {row.status}{row.attention?<span role="status"> Review authority</span>:null}<button onClick={()=>row.kind==='vo'?openVariationOrder(row):openCommercialEvent(row)}>Open {row.kind.toUpperCase()}</button></div>)}</details>
 
     {actionPanel ? <section className="po-variation-account__workbench" aria-label="Variation account workbench">
       <header><h3>{actionPanel === 'ce' ? 'Commercial Event workflow' : actionPanel === 'vo' ? 'Variation Order workflow' : actionPanel === 'add-va' ? 'Add independent variation' : 'QS assessment and authority'}</h3><button type="button" className="po-cert-workspace__link" onClick={() => setActionPanel(null)}>Close workbench</button></header>

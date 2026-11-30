@@ -76,9 +76,9 @@ describe('PaymentCertificateReconcile', () => {
     expect(text).toContain('VAT (20%)£2,189.56');
     expect(text).toContain('Net payment£13,137.36');
     expect(text).toContain('Previous certified£8,000.00');
-    expect(text).toContain('Certified to date£19,524.00');
+    expect(text).toContain('Following approval£19,524.00');
     expect(text).toContain('Current Contract£30,000.00');
-    expect(text).toContain('Remaining Contract£10,476.00');
+    expect(text).toContain('Remaining formal contract (approved)£10,476.00');
     expect(text).toContain('Assessment supported by prior commercial authority£4,000.00');
     expect(text).not.toContain('£7,000.00');
     expect(text).not.toContain('has no prior commercial authority');

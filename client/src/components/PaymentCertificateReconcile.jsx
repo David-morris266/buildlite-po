@@ -1,3 +1,5 @@
+import CertificateFormalScopeAssessment from './CertificateFormalScopeAssessment';
+import PackageFormalPosition from './PackageFormalPosition';
 /* eslint-disable react-refresh/only-export-components -- GP-2D shares this pure review model with the Submitted decision workspace. */
 import { formatMoneyLabel } from '../payments/paymentCertificateProgress';
 
@@ -69,6 +71,7 @@ export function MoneyRows({ rows }) {
 export default function PaymentCertificateReconcile({
   certificate,
   totals,
+  commercialPosition,
   applicationComparison,
   valuationUnavailableReason,
   onEditStage,
@@ -130,9 +133,9 @@ export default function PaymentCertificateReconcile({
           <MoneyRows rows={[
             { label: 'Previous certified', value: formatMoneyLabel(totals?.previousCertified) },
             { label: 'This certificate', value: formatMoneyLabel(totals?.grossWorksThisCertificate) },
-            { label: 'Certified to date', value: formatMoneyLabel(totals?.certifiedToDate) },
+            { label: 'Following approval', value: formatMoneyLabel(totals?.certifiedToDate) },
             { label: 'Current Contract', value: formatMoneyLabel(totals?.currentContractValue) },
-            { label: 'Remaining Contract', value: formatMoneyLabel(totals?.remainingContract), modifier: totals?.overCertified ? 'warning' : null },
+            { label: 'Remaining formal contract (approved)', value: formatMoneyLabel(totals?.remainingContract), modifier: totals?.overCertified ? 'warning' : null },
           ]} />
         </section>
 
@@ -158,7 +161,7 @@ export default function PaymentCertificateReconcile({
           <strong>Notice and Pay Less</strong>
           <p>Notice and Pay Less requirements will be confirmed from the locked certificate and payment timetable.</p>
         </div>
-        {dates ? <dl><div><dt>Due date</dt><dd>{dateLabel(dates.dueDate)}</dd></div><div><dt>Pay Less deadline</dt><dd>{dateLabel(dates.payLessNoticeDeadline)}</dd></div></dl> : null}
+        {dates ? <dl><div><dt>Due date</dt><dd>{dateLabel(dates.dueDate)}</dd></div><div><dt>Payment Notice deadline</dt><dd>{dateLabel(dates.paymentNoticeDeadline)}</dd></div><div><dt>Final date for payment</dt><dd>{dateLabel(dates.finalDateForPayment)}</dd></div><div><dt>Pay Less deadline</dt><dd>{dateLabel(dates.payLessNoticeDeadline)}</dd></div></dl> : null}
       </aside>
 
       <div className="po-cert-reconcile__edit-actions" aria-label="Edit certificate assessment">
@@ -166,6 +169,7 @@ export default function PaymentCertificateReconcile({
         <button type="button" className="po-list-btn-secondary" onClick={() => onEditStage?.('ordered-works')}>Edit Ordered Works</button>
         <button type="button" className="po-list-btn-secondary" onClick={() => onEditStage?.('variations')}>Edit Variations</button>
       </div>
+      <CertificateFormalScopeAssessment position={commercialPosition} certificate={certificate} totals={totals}/><PackageFormalPosition position={commercialPosition} expanded/>
     </section>
   );
 }

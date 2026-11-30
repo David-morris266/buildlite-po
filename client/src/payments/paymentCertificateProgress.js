@@ -513,7 +513,7 @@ export function buildCertificateCommercialTotals(
   return buildMatrixOnlyCertificateTotals(cells, contractTotal, options);
 }
 
-export function summarizeCertificateProgress(orderKey, certificateId, order = null) {
+function summarizeCertificateProgressInternal(orderKey, certificateId, order = null) {
   const certificate = getCertificate(orderKey, certificateId, order);
   if (!certificate) return null;
 
@@ -861,3 +861,6 @@ export function getPreviousCertificationDetails(orderKey, certificate, cellKeys,
     };
   });
 }
+
+// Package attribution is live read-only context, never a mutation of frozen totals.
+export function summarizeCertificateProgress(orderKey,certificateId,order){const summary=summarizeCertificateProgressInternal(orderKey,certificateId,order);if(!summary)return summary;const scope=order?.commercialPosition;if(!scope&&!order?.currentContractProvenance)return summary;return {...summary,commercialPosition:scope||null,totals:summary.totals?{...summary.totals,remainingContract:scope?.remainingFormalContract??null,overCertified:scope?.overCertified===true}:null};}

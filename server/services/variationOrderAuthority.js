@@ -113,19 +113,20 @@ async function listVariationOrderAuthorityFacts(db, clientId, { developmentId = 
   }));
 }
 
-async function listContractEventFacts(db, clientId, { developmentId = null, packageIds = null } = {}) {
+async function listContractEventFacts(db, clientId, { developmentId = null, packageIds = null, includeForecastEvidence = false } = {}) {
   const params = [clientId];
   const clauses = ["client_id=$1"];
   if (developmentId) { params.push(developmentId); clauses.push(`development_id=$${params.length}`); }
   if (packageIds) { params.push(packageIds); clauses.push(`package_id=ANY($${params.length}::uuid[])`); }
   const { rows } = await db.query(
-    `SELECT id, package_id, order_key, status, event_type, relationship_type, financial_treatment, value::float AS value
+    `SELECT id, package_id, order_key, status, event_type, relationship_type, financial_treatment, value::float AS value${includeForecastEvidence ? ',cost_code,expected_treatment,expected_amount' : ''}
        FROM commercial_events WHERE ${clauses.join(" AND ")}`, params
   );
   return rows.map((row) => ({
     id: row.id, packageUuid: row.package_id, orderKey: row.order_key, packageId: row.order_key,
     status: row.status, eventType: row.event_type, relationshipType: row.relationship_type,
     financialTreatment: row.financial_treatment, value: money(row.value),
+    ...(includeForecastEvidence?{costCode:row.cost_code,expectedTreatment:row.expected_treatment||'default',expectedAmount:row.expected_amount==null?null:Number(row.expected_amount)}:{}),
   }));
 }
 

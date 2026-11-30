@@ -337,10 +337,10 @@ export function SubcontractPackageDashboard({
     if (commercialValuesPending) return 'Loading commercial data…';
     if (certificateValuesPending) return 'Loading certificate data…';
     if (value == null) return '—';
-    return formatExactDisplayMoney(Math.max(0, value));
+    return formatExactDisplayMoney(value);
   };
 
-  const progressTitle = 'Gross certified ÷ current contract.';
+  const progressTitle = 'Approved certification attributable to formal scope ÷ current formal contract.';
 
   const cards = compact
     ? [
@@ -370,7 +370,7 @@ export function SubcontractPackageDashboard({
           modifier: 'muted',
         },
         {
-          label: 'Remaining',
+          label: 'Remaining formal contract',
           value: formatRemainingMoney(pkg.remainingContractValue),
           modifier: pkg.isOverCertified ? 'accent' : 'default',
         },
@@ -407,7 +407,7 @@ export function SubcontractPackageDashboard({
           modifier: 'muted',
         },
         {
-          label: 'Remaining',
+          label: 'Remaining formal contract',
           value: formatRemainingMoney(pkg.remainingContractValue),
           modifier: pkg.isOverCertified ? 'accent' : 'default',
         },
@@ -434,17 +434,17 @@ export function SubcontractPackageDashboard({
       ) : null}
       {pkg.commercialProgressPct > 0 || pkg.certifiedGrossToDate > 0 ? (
         <p className="po-package-dashboard__progress-note">
-          <abbr title={progressTitle}>Commercial progress</abbr>:{' '}
+          <abbr title={progressTitle}>Formal-scope certification</abbr>:{' '}
           {commercialValuesPending
             ? 'Loading commercial data…'
             : certificateValuesPending
               ? 'Loading certificate data…'
-              : `${pkg.commercialProgressPct}%`}
+              : pkg.commercialProgressPct==null?'Attribution unavailable':`${pkg.commercialProgressPct}%`}
         </p>
       ) : null}
       {pkg.isOverCertified ? (
         <p className="po-package-dashboard__progress-note po-package-dashboard__progress-note--warning">
-          Gross certified exceeds current contract by{' '}
+          Formal-scope certification exceeds current contract by{' '}
           {formatDisplayMoney(Math.abs(pkg.remainingContractValue))}.
         </p>
       ) : null}
@@ -475,11 +475,11 @@ export function SubcontractPackageSummary({ pkg, compact = false }) {
         </div>
         <div>
           <dt>
-            <abbr title="Gross certified ÷ current contract. Approved events increase contract value but are not yet certifiable on certificates until BL-025.2+.">
-              Commercial progress
+            <abbr title="Approved certification attributable to formal scope divided by the current formal contract. This does not close variations or the final account.">
+              Formal-scope certification
             </abbr>
           </dt>
-          <dd>{pkg.commercialProgressPct}%</dd>
+          <dd>{pkg.commercialProgressPct==null?'Attribution unavailable':`${pkg.commercialProgressPct}%`}</dd>
         </div>
         {pkg.certifiedNetPaymentToDate > 0 ? (
           <div>

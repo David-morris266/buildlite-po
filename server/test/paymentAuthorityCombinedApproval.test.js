@@ -74,6 +74,7 @@ test('Phase 2A.1 progressive approvals grant only 2000 / 3000 / 3000; later VO r
  const vo=await integrityVo(f,a.va),authority=require('../services/variationAccountAuthorityRepository');
  const formal=await authority.allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:8000,reason:'Formalise previously certified variation',...(await replacementInput(f,a.va,8000))},integrityAuth(f));assert.equal(formal.ok,true,formal.message);let projection=formal.projection;const successor=projection.allocations.find(x=>x.variationOrderLineId===vo.line.id);for(const pa of projection.allocations.filter(x=>x.sourceType==='payment_authority'&&x.effectiveAmount)){const r=await authority.appendSubstitution(f.ids.client,a.va,{successorAllocationId:successor.id,predecessorAllocationId:pa.id,substitutedAmount:pa.effectiveAmount,reason:'Formalise this certified draw'},integrityAuth(f));assert.equal(r.ok,true,r.message);projection=r.projection;}assert.equal(projection.effectivePaymentAuthority,0);assert.equal(projection.effectiveVoAuthority,8000);
  const document=await require('../services/variationOrderRepository').loadVariationOrder(f.ids.client,vo.row.id);assert.equal(document.lines[0].remainingCertifiableValue,0);
+ const scope=(await require('../services/packageRepository').findPackageById(f.ids.client,f.ids.package)).commercialPosition;assert.equal(scope.ready,true,JSON.stringify(scope.issues));assert.equal(scope.formalScopeCertification,9000);assert.equal(scope.additionalVariationCertification,0);assert.equal(scope.remainingFormalContract,0);
  for(const original of frozen)assert.deepEqual((await pool.query('SELECT payload FROM package_payment_certificates WHERE id=$1',[original.id])).rows[0].payload,original.payload);
 });
 
@@ -125,6 +126,8 @@ test('Phase 2A.1 partial formalisation substitutes positive and negative PA with
   const before=(await pool.query("SELECT id,signed_allocated_amount FROM package_variation_account_authority_allocations WHERE client_id=$1 AND source_type='payment_authority'",[f.ids.client])).rows[0];
   const vo=await integrityVo(f,a.va,direction*150);const formal=await require('../services/variationAccountAuthorityRepository').allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:direction*150,reason:'Partial formalisation',...(await replacementInput(f,a.va,direction*150))},integrityAuth(f));assert.equal(formal.ok,true,formal.message);assert.equal(formal.projection.effectivePaymentAuthority,direction*50);assert.equal(formal.projection.effectiveRecognisedAuthority,direction*200);
   assert.equal(Number((await pool.query('SELECT signed_allocated_amount FROM package_variation_account_authority_allocations WHERE id=$1',[before.id])).rows[0].signed_allocated_amount),direction*200);
+  const scope=(await require('../services/packageRepository').findPackageById(f.ids.client,f.ids.package)).commercialPosition;assert.equal(scope.ready,true,JSON.stringify(scope.issues));assert.equal(scope.formalScopeCertification,1000+direction*150);assert.equal(scope.additionalVariationCertification,direction*50);assert.equal(scope.remainingFormalContract,0);
+
   const reversed=await repository.reverseDecision(f.ids.client,approved.decisionId,{reason:'Cannot silently unwind formalised authority',idempotencyKey:randomUUID()},integrityAuth(f));assert.equal(reversed.status,409);assert.match(reversed.message,/formalised/);
  }
 });
@@ -252,6 +255,7 @@ test.after(async()=>{
     await pool.query(`DELETE FROM client_user_memberships WHERE id=$1`,[fixture.membership]);
     await pool.query(`DELETE FROM buildlite_users WHERE id=$1`,[fixture.user]);
     await pool.query(`DELETE FROM developments WHERE client_id=$1`,[fixture.client]);
+    await pool.query('DELETE FROM subcontract_terms_audit WHERE client_id=$1',[fixture.client]);
     await pool.query('DELETE FROM subcontract_terms_versions WHERE client_id=$1',[fixture.client]);
     await pool.query('DELETE FROM subcontract_terms_families WHERE client_id=$1',[fixture.client]);
     await pool.query(`DELETE FROM clients WHERE id=$1`,[fixture.client]);
@@ -1135,6 +1139,8 @@ test('credit after partial/full formalisation retires only effective PA and pres
   const result=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:-2280,lines:[{assessmentId:credit.assessment.id,newCommercialAuthority:0,basis:'Credit',supportUsages:[]}]}),f.auth);assert.equal(result.ok,true,result.message);
   const projection=await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f));assert.equal(projection.effectivePaymentAuthority,0);assert.equal(projection.effectiveVoAuthority,formalAmount);
   const retired=Number((await pool.query("SELECT COALESCE(SUM(ABS(signed_allocated_amount)),0) amount FROM package_variation_account_authority_allocations WHERE client_id=$1 AND allocation_kind='credit_retirement'",[f.ids.client])).rows[0].amount);assert.equal(retired,formalAmount===4000?1000:0);
+  const scope=(await require('../services/packageRepository').findPackageById(f.ids.client,f.ids.package)).commercialPosition;assert.equal(scope.ready,true,JSON.stringify(scope.issues));assert.equal(scope.approvedCertification,4000);assert.equal(scope.formalScopeCertification,4000);assert.equal(scope.additionalVariationCertification,0);assert.equal(scope.remainingFormalContract,formalAmount-3000);
+
   await nextIntegrityCertificate(f,3);const current=await assessRepo().saveAssessment(f.ids.client,f.ids.package,f.ids.certificate,{variationAccountItemId:a.va,currentAssessment:2000,basis:'Reassess completed expenditure'},integrityAuth(f));assert.equal(current.ok,true,current.message);await submit(f);
   const needed=formalAmount===4000?1000:0,approved=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:2280,lines:[{assessmentId:current.assessment.id,newCommercialAuthority:needed,...(needed?{exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Only expenditure exceeding formal authority'}:{}),basis:'Current assessment',supportUsages:[]}]}),f.auth);assert.equal(approved.ok,true,approved.message);
   assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,needed);
@@ -1315,7 +1321,12 @@ test('Phase 2B Certificate 4: previous 1500, cumulative claim/assessment 8000, c
  const total=Number((await pool.query("SELECT SUM(gross_value) total FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND status='locked'",[f.ids.client,f.ids.package])).rows[0].total);assert.equal(total,11000);
  const live=await require('../services/cvrVariationExposure').loadVariationExposureFacts(pool,f.ids.client,f.ids.development),exposure=require('../services/cvrChangeExposure').buildChangeExposureByCostCode([],live);
  const commitment=Number((await pool.query('SELECT payload FROM purchase_orders WHERE client_id=$1',[f.ids.client])).rows[0].payload.totals.net);
- const forecast=require('../services/cvrCloseFormulas').enrichCvrForecastRow({committed:commitment,certified:total,currentBudget:0,actualCost:0,changeExposure:exposure.totals.get('4330'),changeExposureEvidence:exposure.evidence.get('4330')});assert.equal(commitment,10000);assert.equal(forecast.finalForecast,21000,'Real frozen certification and live VA evidence retain package EFC');
+ const forecast=require('../services/cvrCloseFormulas').enrichCvrForecastRow({committed:commitment,certified:total,currentBudget:0,actualCost:0,changeExposure:exposure.totals.get('4330'),changeExposureEvidence:exposure.evidence.get('4330')});assert.equal(commitment,10000);assert.equal(forecast.finalForecast,21000,'Real frozen certification and live VA evidence retain package EFC');assert.equal(forecast.costToComplete,21000,'Accounting CTC deducts ledger actuals/accruals, not certification');assert.equal(forecast.uncommittedForecast,0,'Budget less recognised obligation remains floored at zero');
+ const position=(await require('../services/packageCommercialPosition').loadScopePositions(pool,f.ids.client,[{id:f.ids.package,developmentId:f.ids.development,orderKey:f.orderKey}],new Map([[f.ids.package,{originalOrder:10000,approvedUninstructedValue:0,issuedVariationOrderValue:0,currentContract:10000}]]))).get(f.ids.package);
+ assert.equal(position.ready,true,JSON.stringify(position.issues));assert.equal(position.approvedCertification,11000);assert.equal(position.formalScopeCertification,0);assert.equal(position.additionalVariationCertification,11000);assert.equal(position.remainingFormalContract,10000);assert.equal(position.packageForecastLiability,21000);assert.equal(position.remainingForecastLiability,10000);
+ const packageRead=await require('../services/packageRepository').findPackageById(f.ids.client,f.ids.package);assert.deepEqual(packageRead.commercialPosition,position,'Public package enrichment uses the same governed projection');assert.equal(await require('../services/packageRepository').findPackageById(randomUUID(),f.ids.package),null,'Tenant isolation applies before enrichment');
+ const untouched=(await pool.query('SELECT status FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0];assert.equal(untouched.status,'locked');
+
  state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);row=state.rows.find(r=>r.variationAccountItemId===c.va);assert.equal(row.assessmentToDate,8000);
 });
 
@@ -1384,6 +1395,31 @@ test('Phase 2B multi-line CE/VO review cannot be bypassed using a direct VO cand
  const state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.equal(state.sources.find(s=>s.id==='authority:'+ceId)?.reviewRequired,true);
  for(const id of [vo.line.id,second.id]){assert.ok(!state.sources.some(s=>s.id==='vo:'+id));const saved=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{requestId:randomUUID(),applicationId:app.id,expectedToken:state.baseToken,sourceCandidateId:'vo:'+id,description:'Bypass attempt',claimToDate:1000,assessmentToDate:1000},auth);assert.equal(saved.status,409);}
  assert.equal((await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows.length,0);
+});
+
+test('Phase 2C bound recurring date persists actor evidence and freezes the exact schedule at submission',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth}=await cumulativeFixture('CYCLE-SCHEDULE');
+ const terms=require('../services/subcontractTermsRepository'),certs=require('../services/paymentCertificateRepository');
+ const family=await terms.createFamily(f.ids.client,{name:'Explicit recurring subcontract',rulesSchemaVersion:2,paymentRules:{...completeTerms.paymentRules,valuationSchedule:{mode:'month_end'}}});
+ const published=await terms.publish(f.ids.client,family.version.id);assert.equal(published.ok,true,published.message);
+ const po=(await pool.query('SELECT po_number FROM package_purchase_orders WHERE client_id=$1 AND package_id=$2',[f.ids.client,f.ids.package])).rows[0].po_number;
+ assert.equal((await terms.confirmLegacy(f.ids.client,po,published.version.id,'Confirmed original agreement')).ok,true);
+ const invalid=await certs.patchCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2,valuationMonth:'2028-02',contractualValuationDate:'2028-02-30',valuationOverrideReason:'Agreed exception'},{actor:auth.displayName,auth});assert.equal(invalid.status,400);assert.match(invalid.message,/valid (agreed|calendar)/);assert.equal(Number((await pool.query('SELECT version FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0].version),2,'Invalid cycle rolls back without hiding its validation error');
+ const saved=await certs.patchCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:2,valuationMonth:'2028-02'},{actor:auth.displayName,auth});assert.equal(saved.ok,true,saved.message);
+ const row=(await pool.query('SELECT * FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0];
+ assert.equal(require('../services/paymentCertificateTimetable').dateOnly(row.contractual_valuation_date),'2028-02-29');assert.equal(row.payload.valuationDateEvidence.termsVersionId,published.version.id);assert.equal(row.payload.valuationDateEvidence.recordedBy.userId,auth.userId);
+ const denied=await certs.patchCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:3,valuationMonth:'2028-02'},{auth:{...auth,permissions:[]}}).catch(e=>({status:e.status}));assert.equal(denied.status,403);
+ const submitted=await certs.submitCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:3},{actor:auth.displayName,auth});assert.equal(submitted.ok,true,submitted.message);
+ const snap=(await pool.query("SELECT cycle_inputs,governing_terms_snapshot FROM package_payment_certificate_deadline_snapshots WHERE certificate_id=$1 AND stage='submission' ORDER BY attempt_number DESC LIMIT 1",[f.ids.certificate])).rows[0];assert.deepEqual(snap.cycle_inputs.valuationDateEvidence,row.payload.valuationDateEvidence);assert.equal(snap.governing_terms_snapshot.termsVersionId,published.version.id);
+ assert.equal((await certs.patchCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:4,valuationMonth:'2028-03'},{auth})).status,409);
+ const locked=await certs.approveCertificateForPackage(f.ids.client,f.ids.package,f.ids.certificate,{version:4},{actor:auth.displayName,auth});assert.equal(locked.ok,true,locked.message);
+ const lockedCycle=(await pool.query("SELECT cycle_inputs FROM package_payment_certificate_deadline_snapshots WHERE certificate_id=$1 AND stage='locked' ORDER BY attempt_number DESC LIMIT 1",[f.ids.certificate])).rows[0];assert.deepEqual(lockedCycle.cycle_inputs,snap.cycle_inputs,'Lock copies the submitted cycle evidence rather than deriving dates again');
+ const manual=await certs.createCertificateForPackage(f.ids.client,f.ids.package,{valuationMonth:'2028-03',contractualValuationDate:'2028-03-29',valuationOverrideReason:'Authorised agreed exception'},{actor:auth.displayName,auth});assert.equal(manual.ok,true,manual.message);assert.equal(manual.certificate.valuationDateEvidence.basis,'authorised_override');assert.equal(manual.certificate.valuationDateEvidence.reason,'Authorised agreed exception');
+ assert.equal((await certs.deleteCertificateForPackage(f.ids.client,f.ids.package,manual.certificate.id,{version:1},{actor:auth.displayName,auth})).ok,true);
+ const createOnly={...auth,permissions:[PERMISSIONS.CERTIFICATE_CREATE]};
+ const ordinary=await certs.createCertificateForPackage(f.ids.client,f.ids.package,{valuationMonth:'2028-03'},{actor:auth.displayName,auth:createOnly});assert.equal(ordinary.ok,true,ordinary.message);assert.equal(ordinary.certificate.contractualValuationDate,'2028-03-31');assert.equal(ordinary.certificate.valuationDateEvidence.basis,'bound_schedule');assert.equal(ordinary.certificate.valuationDateEvidence.recordedBy.userId,auth.userId);
+ const deniedOverride=await certs.createCertificateForPackage(f.ids.client,f.ids.package,{valuationMonth:'2028-04',contractualValuationDate:'2028-04-29',valuationOverrideReason:'Agreed exception'},{auth:createOnly});assert.equal(deniedOverride.status,403);
+
 });
 
 test('Phase 2B predeployment diagnostic executes read-only before 075 and identifies in-flight claim evidence',async t=>{

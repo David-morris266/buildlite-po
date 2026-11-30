@@ -59,20 +59,30 @@ async function loadOriginalOrderValues(clientId, packageIds = []) {
 
 async function enrichContractAuthority(clientId, documents, { developmentId = null } = {}) {
   if (!documents.length) return documents;
-  const events = await listContractEventFacts({ query }, clientId, { developmentId, packageIds: documents.map((item) => item.id) });
+  const context={developmentId,packageIds:documents.map(item=>item.id)};
+  let events,forecastEvidenceUnavailable=false;
+  try{events=await listContractEventFacts({query},clientId,{...context,includeForecastEvidence:true});}
+  catch(error){
+    if(require('./packageCommercialPosition').isAccessFailure(error))throw error;
+    // Preserve the existing primary contract-authority read and its failure semantics.
+    // Optional forecast metadata must not make that established read unavailable.
+    events=await listContractEventFacts({query},clientId,context);forecastEvidenceUnavailable=true;
+  }
   const vos = await listVariationOrderAuthorityFacts({ query }, clientId, {
     developmentId,
     packageIds: documents.map((item) => item.id),
   });
   const originalOrders = await loadOriginalOrderValues(clientId, documents.map((item) => item.id));
-  return Promise.all(documents.map(async (document) => ({
-    ...document,
-    governingTerms: await resolveForPackage(clientId, document.id),
-    currentContractProvenance: buildContractAuthority({
-      originalOrderValue: originalOrders.get(document.id) || 0,
-      events: events.filter((event) => event.packageUuid === document.id || event.packageId === document.orderKey),
-      variationOrders: vos.filter((vo) => vo.packageId === document.id),
-    }),
+  const contracts=new Map(documents.map(document=>[document.id,buildContractAuthority({
+    originalOrderValue:originalOrders.get(document.id)||0,
+    events:events.filter(event=>event.packageUuid===document.id||event.packageId===document.orderKey),
+    variationOrders:vos.filter(vo=>vo.packageId===document.id),
+  })]));
+  const projection=require('./packageCommercialPosition');
+  const positions=forecastEvidenceUnavailable?new Map(documents.map(d=>[d.id,projection.unavailableScopePosition(contracts.get(d.id))])):await projection.loadScopePositions({query},clientId,documents,contracts,{preloadedEvents:events});
+  return Promise.all(documents.map(async document=>({...document,
+    governingTerms:await resolveForPackage(clientId,document.id),
+    currentContractProvenance:contracts.get(document.id),commercialPosition:positions.get(document.id),
   })));
 }
 

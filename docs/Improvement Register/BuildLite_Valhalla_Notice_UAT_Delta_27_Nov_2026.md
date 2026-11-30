@@ -587,3 +587,633 @@ its buildlite_pilot guard. No hosted diagnostic was run by this session.
 ```bash
 node -e 'const {Client}=require("pg"),q=JSON.parse(require("zlib").gunzipSync(Buffer.from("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","base64")).toString("utf8")),c=new Client({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==="true"?{rejectUnauthorized:false}:false,connectionTimeoutMillis:10000,statement_timeout:30000});let connected=false;(async()=>{try{if(!process.env.DATABASE_URL)throw Object.assign(new Error(),{code:"DATABASE_URL_MISSING"});await c.connect();connected=true;await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");const i=(await c.query("SELECT current_database() AS database,current_setting($1) AS read_only",["transaction_read_only"])).rows[0];console.log(JSON.stringify({...i,deployedCommit:process.env.RENDER_GIT_COMMIT||null}));if(i.database!=="buildlite_pilot"||i.read_only!=="on")throw Object.assign(new Error(),{code:"WRONG_TARGET"});const ledger=(await c.query("SELECT filename FROM schema_migrations ORDER BY filename DESC LIMIT 1")).rows;console.log(JSON.stringify({migrationFrontier:ledger[0]?.filename||null}));const {loadVariationExposureFacts}=require("./services/cvrVariationExposure"),{buildProjection}=require("./services/variationAccountAuthorityRepository"),tenants=(await c.query("SELECT id FROM clients ORDER BY id")).rows,p=v=>Math.round(Number(v||0)*100);for(const t of tenants){const found=[];for(const sql of q)found.push((await c.query(sql,[t.id])).rows);const authority=[],creditBlocks=[],devs=(await c.query("SELECT DISTINCT development_id FROM packages WHERE client_id=$1 ORDER BY development_id",[t.id])).rows;for(const d of devs)for(const f of await loadVariationExposureFacts(c,t.id,d.development_id)){const projection=buildProjection({item:{id:f.variationAccountItemId},allocations:f.provenance.allocations,substitutions:f.provenance.substitutions}),pa=p(projection.effectivePaymentAuthority),cert=p(f.cumulativeLockedCertification),opposition=projection.allocations.filter(a=>["commercial_event","variation_order_line"].includes(a.sourceType)&&Math.sign(p(a.effectiveAmount))===-Math.sign(pa)).reduce((s,a)=>s+p(a.effectiveAmount),0),capacity=cert-opposition;for(const x of f.historicalCreditExceptions||[])creditBlocks.push({packageId:f.packageId,variationId:f.variationAccountItemId,assessmentId:x.assessmentId,certificateId:x.certificateId,unretiredAmount:x.unretiredAmount,reason:x.reason});if(pa&&(capacity===0||Math.sign(pa)!==Math.sign(capacity)||Math.abs(pa)>Math.abs(capacity)))authority.push({packageId:f.packageId,variationId:f.variationAccountItemId,effectiveExceptionalPA:pa/100,lockedCertification:cert/100,opposingFormalAuthority:opposition/100,classification:(f.exceptions||[]).includes("incomplete_source_provenance")?"source_attribution_review_required":"unexplained_excess_PA_blocks_affected_CVR_close"});}console.log(JSON.stringify({tenantId:t.id,historicalCreditCandidates:found[0],effectiveHistoricalCreditBlocks:creditBlocks,exceptionalAuthorityReview:authority,matchedClaimsWithoutAssessments:found[1],previousClaimReview:found[2],unmatchedClaims:found[3],submittedCvrs:found[4]}));}await c.query("ROLLBACK");console.log(JSON.stringify({ok:true,tenantsChecked:tenants.length,readOnly:true,interpretation:"Draft claim-only/unmatched/prior-claim-unavailable findings are expected workflow, not deployment blockers. Submitted discrepancies require QS review before advancing. Effective historical-credit blocks and reliable excess PA require identity-local commercial review. Nonempty older-version Submitted CVRs require governed return/reassessment/resubmission before release. No findings authorise automatic rewriting."}));}catch(e){if(connected)await c.query("ROLLBACK").catch(()=>{});console.error("STOP: "+(e.code||"DIAGNOSTIC_FAILED")+(e.position?" SQL position "+e.position:""));process.exitCode=1;}finally{await c.end();const cached=require.cache[require.resolve("./db")];if(cached)await cached.exports.pool.end();}})();'
 ```
+
+### Phase 2B hosted acceptance and Phase 2C discovery/design - 30 November 2026
+
+**Owner-reported hosted acceptance:** Render and manually published Netlify are at
+`a9a0d09a1f052870c096d6d5010e60c91d5cd6e2`, migration frontier 075, API ready.
+Phase 2B passed independent review and hosted functional/usability acceptance. The
+owner completed Certificate 4 independently and described the workflow as "loads
+easier". This is supplied acceptance evidence, not a fresh hosted inspection.
+
+Valhalla Homes / Welford Road / Notice Test Contractor Ltd / S0017 / 5571 External
+Works: original subcontract 10,000, no matrix, no ordered works certified. Certificate
+4 application/gross assessment 6,500, retention 325, net 6,175; previous cumulative
+certification 4,500 becomes 11,000. Formal commitment remains 10,000 and cost-code EFC
+21,000. Change Exposure moves 11,000 to 10,000. The expected complete-engine bridge
+is certification recognition offset by reduced incremental exposure, not a 1,000
+outturn saving; confirm the actual source/evidence bridge before changing movement
+narratives. Development EFC remains 18,347,652.49 and cumulative certification becomes
+30,229.43. Preserve this accepted commercial bridge; do not alter CVR methodology.
+
+**Scope:** discovery/design only. No application changes, migration, database access,
+dispatch, configuration changes, commit, push or deployment. This entry and the three
+standalone design artifacts are the only intended changes. Master workbook unchanged.
+Wave C3 PAUSED; Phase 3 and Slice 4 deferred. Dispatch must remain suspended; no hosted
+flag has been inspected or changed by this discovery.
+
+**Artifacts for visual approval:**
+
+- `docs/design/phase2c-commercial-layout-proposal.html`: standalone, no API calls or
+  data writes; both proposed screens and expandable illustrative supporting evidence.
+- `docs/design/phase2c-package-register-proposal.png`.
+- `docs/design/phase2c-certificate-position-proposal.png` (optional scope section open).
+
+Amounts use the accepted reconciliation; variation descriptions and notice deadline
+are explicitly illustrative, not invented hosted evidence. Certificate illustration
+shows the preparation state before approval, not a reopened locked certificate.
+
+#### Findings and proposed bounded changes
+
+1. **Valuation-date authority (TERM-001 / CERT-002).**
+   `createCertificateForPackage` defaults the certificate issue date to today but
+   inserts no contractual valuation date. `PaymentCertificateTimetable` separately
+   edits that date. `paymentRulesV1`/V2 contain an anchor and relative day offsets,
+   not a structured recurring monthly valuation schedule. Admin normalisation/editing
+   likewise has no frequency/month-end/day-of-month control. Therefore an anchor
+   named contractual_valuation_date is not proof of a month-end contract.
+
+   Proposed: reuse `snapshotForPackage`, existing date helpers and the existing
+   deadline engine. Derive a proposed date only from a verified PO-bound structured
+   schedule and an explicit valuation month/application valuation-period fact. Do
+   not infer the month from receipt date, certificate number or today's date: an
+   application received in December may value November. For last-calendar-day terms,
+   compute 30/31/28/29 correctly. Other schedules use their own supported rules;
+   unsupported rules remain explicit configuration gaps. Routine matching-cycle
+   selection requires no extra reason. An override requires certificate.edit,
+   reason/source evidence, version guard and authenticated audit; freeze it with the
+   existing submission/locked date/terms evidence.
+
+   **Design decision needed:** existing bound Rev 1/Rev 2 may lack that structured
+   schedule. Published terms and approved bindings cannot be rewritten; the current
+   override API rejects changes to configured approved POs. Do not propose silently
+   adopting the company default or rebinding S0017. Recommend retaining explicit
+   date entry for those bindings unless the owner separately authorises a governed
+   interpretation of the original written schedule, tied to that exact bound version.
+   Future terms revisions can hold an optional validated schedule in existing JSON.
+   No blanket automated default for existing orders is safe from repository evidence.
+
+2. **Progressive position and redundant actions (CERT-002 / UX-014).**
+   `CertificateCommercialPosition` currently shows four figures, with application
+   visibility unnecessarily tied to comparison readiness. In matrix-absent Drafts,
+   `summarizeCertificateProgress` returns totals:null until explicit zero confirmation,
+   blanking even independently known evidence. Retain one four-value strip; keep
+   recorded application visible, show saved variation evidence separately while
+   ordered works are incomplete, and leave gross/difference/retention/net unavailable
+   until their prerequisites exist. Never sum individual claims into Stage 1 again.
+   Add compact assessment/deduction rows, authority-needed status and one deadline
+   line; supporting detail remains expandable. Saved totals never include local edits.
+
+   `PaymentCertificateZeroOrderedWorks` requires checkbox then a separate Save. Replace
+   them with one explicit "Confirm ordered works £0" action using the same versioned
+   PATCH/audit/eligibility checks. Confirmed absent matrix, no progress/conflicting
+   history, Draft and certificate.edit remain mandatory. Saving/failed/uncertain states
+   must be clear; do not replay an uncertain command. Preserve explicit removal.
+   `handleSaveDraft` currently only updates a local timestamp and refreshes; it does
+   not persist anything. Remove that misleading no-op and derive save feedback from
+   actual writes. Preserve Stage 1 recording/revision, deliberate row saves, reasons,
+   stale-state protection, unsaved guards and the final submission confirmation.
+
+3. **Remaining contract: presentation and status logic, not CVR (CERT-002 / MAT-003).**
+   `packageCertifiedTotals.calculateRemainingContractValue`, `subcontractPackage`,
+   and several branches of `paymentCertificateProgress` subtract total gross
+   certification from current contract. `paymentCertificate.js` separately clamps it
+   to zero, so screens disagree. `subcontractOrders.getSubcontractOrderStatus` also
+   consumes all certification to infer completion, and unconditionally says Matrix
+   Required when absent. The defect therefore affects summary warnings, commercial
+   progress, completion/status and lists, not only one label. Server financials and
+   CVR do not consume this remainingContract field. Genuine per-cell matrix balances
+   and CE/VO remaining-authority validation are different calculations and must stay.
+
+   Proposed read-only server scope-attribution projection, reusing the shared
+   certification history, frozen source classifications, support usages and audited
+   substitutions/credit evidence. No new financial authority or parallel valuation.
+   Facts are de-duplicated by stable expenditure/certificate identity, not shared
+   descriptions, amounts or simply a VA link. For a known position:
+
+   - Current formal contract F = existing original PO + qualifying approved
+     uninstructed CE + effective issued VO commitment, exactly as buildContractAuthority
+     already governs. Keep that approved-CE component explicit; do not narrow existing
+     CCV semantics merely because the main example has no CE.
+   - Total certification T = existing authoritative cumulative gross works.
+   - Formal-scope certification S = attributable ordered works and formal CE/VO
+     consumption, plus explicitly supported/formalised prior expenditure, counted once.
+   - Additional certification A = T - S only when that attribution is complete.
+   - Remaining formal contract = F - S; never F - T, and never clamp a genuine negative
+     formal over-certification to zero. Progress/completion warnings use S, not A.
+   - Forecast liability not yet certified = assessed package EFC - T. This is a
+     certification-based display, not accounting CTC; accounting CTC remains EFC less
+     ledger actuals and manual accruals. Pending final forecast stays Pending, with any
+     evidenced minimum separately labelled rather than presented as a final balance.
+
+   Formal Additional allocation alone does not reclassify old PA-backed expenditure.
+   Explicit replacement/substitution reclassifies only its audited overlapping portion;
+   late support uses actual support usages. Credits follow original frozen attribution,
+   formal credit-release evidence and PA retirement without reducing formal commitment.
+   Reversed sources and supersession retain the existing authority guards; do not
+   implement the deferred substituted-PA unwind. Missing/conflicting historical
+   attribution yields an unavailable exact remaining balance and an affected-source
+   explanation, while read-only access and unrelated operations remain available.
+
+   All live package consumers must use the same projection: package overview/summary,
+   certificate workspace cards, Reconcile, Submitted approval review, subcontract list,
+   progress/completion/over-certified flags, and legacy summary-item builders. Existing
+   locked certificate figures/PDFs remain immutable; live package context is labelled
+   separately from historical submitted/locked evidence. Audit the legacy aliases
+   remaining/overallProgress too. Preserve cell-level remaining values, VO/CE source
+   capacity checks, CVR EFC/Uncommitted and all accounting calculations.
+
+4. **Notice dates and bounded freshness (CERT-003 / CERT-008 / UX-002).**
+   Submission Review, Approval Review and Reconcile key dates currently include Due
+   and Pay Less but omit Payment Notice despite its presence in the server timetable.
+   Reuse `paymentNoticeReadiness`/approval evaluation for London/server-time urgency;
+   no browser-clock deadline engine. Show Notice deadline and final-payment date at
+   preparation/submission and Submitted exceptions; missing terms/deadlines remain
+   actionable. An issued notice is not automatically outstanding/overdue or served.
+   No Pay Less automation or pre-approval authority is added.
+
+   `PaymentApprovalRun.approve` calls the raw combined-approval API and reloads only
+   its queue. The certificate mutation wrapper already has cache-refresh/commercial
+   notifications, but this path bypasses it. Package hydration also reuses loaded
+   caches until its refresh token changes. Proposed: scoped success notifications and
+   GET invalidation/refresh for affected package/certificate (including partial-batch
+   success), consumed through existing hooks/events. Refresh failure is a verified-save
+   feedback issue, never a reason to replay approval. Guard delayed reads and dirty
+   input; no global cache purge. Correct the unconditional Matrix Required/completed
+   derivation separately so a fresh read does not merely reproduce the wrong status.
+
+   Reuse existing authoritative notice lifecycle/status readers where preparation
+   history is misleading. Exact remaining hosted wording location is not independently
+   verified; do not infer a lifecycle transition or claim email service. Formal VO,
+   approved CE and exceptional Payment Authority labels remain distinct.
+
+5. **Package register and cumulative table (UX-014 / CERT-002).**
+   Default `PackageVariationsWorkspace` is still 12 columns; CSS imposes min-width
+   94rem. Contractor payment-claim evidence is expanded inside a no-wrap numeric cell,
+   descriptions/related references are repeated, and `packageVariationAccountRows`
+   deliberately sets VA certified:null despite existing cumulativeLockedCertification
+   evidence. These explain width and tall rows. This screen is distinct from the
+   compact `PackageVariationAccount` workbench changed in Phase 2B.
+
+   Proposed default: canonical commercial variation identities with seven columns
+   shown in the mock-up. Put the shared package cost code in the heading, preserve
+   mixed cost codes and source schedules in expanded detail. Show actual VA cumulative
+   certification and remaining final liability, not unresolved exposure under an
+   ambiguous label. Source CE/VO records remain searchable/expandable, never counted
+   twice. Preserve distinct source identities where no governed link exists; do not
+   infer a single variation from similar descriptions. Keep genuine material conflicts
+   visible in affected rows, expand verbose evidence/history and reuse inline editing.
+   An unrepresented CE/VO liability must remain a distinct visible commercial row or
+   explicit attention summary, not disappear into generic collapsed history. Show
+   CE Expected Liability as that source's expectation, never relabel it a saved QS
+   forecast. Do not require creation of a VA merely to preserve existing CE/VO access.
+   No rule-changing grouping or new allocation semantics is authorised by this layout.
+
+   Keep the accepted Stage 3 seven-column workflow. Right-align money, improve note
+   contrast/spacing and add saved certification footer: previous + current + cumulative.
+   Unassessed rows stay unassessed; absence is not a rejection/no-draw. Unmatched claims
+   and carried prior claims are labelled; do not total them as current application
+   evidence. Dirty previews are separate and cannot alter the saved footer or summary.
+   Preserve durable request identity, later edits, row keys, focus and scroll.
+
+#### Implementation order, expected files and validation
+
+Proposed sequence, subject to owner design acceptance: (A) shared read-only scope
+attribution plus complete financial regressions; (B) compact register, progressive
+summary, one-action zero confirmation and scoped approval refresh; (C) deadline/key-date
+presentation and the agreed valuation-date evidence branch; (D) actual-component
+desktop/40-row workflow UAT and independent closeout. No implementation is started.
+
+Likely server touchpoints: packageRepository/packageMapper for the read model;
+existing variationCertificationIntegrity, variationAccountCertificateAuthority,
+paymentAuthorityCreditRetirement and variationOrderAuthority as reused evidence;
+paymentCertificateRepository/validation/timetable and paymentRulesV1/V2 for cycle-date
+commands/evidence and future structured schedules. Do not alter accepted engines.
+Client touchpoints: packageCertifiedTotals, subcontractPackage, subcontractOrders,
+paymentCertificateProgress/paymentCertificate view models and hydration/mapper;
+PackageVariationsWorkspace/packageVariationAccountRows/PackageVariationAccount;
+PaymentCertificateDetail, ZeroOrderedWorks, Timetable, Reconcile, SubmissionReview,
+ApprovalReview, CumulativeCertificateVariations; SubcontractPackageOverview,
+SubcontractOrdersList, PaymentApprovalRun/API mutation refresh and scoped po-module CSS.
+Add corresponding maintained server/client regression cases rather than revising
+existing expectations to hide changed commercial results.
+
+**Migration:** none proposed for presentation/projection/refresh or zero confirmation.
+Existing versioned JSON/audit/date columns can hold bounded date evidence and optional
+future terms schedule fields. Verified recurring-cycle meaning for already bound
+terms is a design decision, not a reason to silently add a schema or rebind a PO.
+If implementation proves durable evidence cannot fit safely, stop before a migration.
+
+Acceptance cases: exact hosted C4 bridge (including unchanged development totals);
+original-only, additional PA-only, formal VO/CE-only and mixed certificates; multiple
+certificates/30-40 variations; partial substitution and late support without duplicated
+certification; Additional versus Replaces; signed additions/omissions/attributed credits;
+source reversal guards/supersession; ambiguous legacy history without read blockage;
+genuine formal over-certification; pending forecast/minimum and budget absorption;
+ledger actual/accrual accounting CTC unchanged. Dates: last days of Nov/Dec and Feb
+2027/2028, other anchors/schedules, late-received prior-month application, missing
+recurrence, Rev 1/Rev 2 isolation, overrides/reasons, DST/server clock, stale/locked
+rejection and preserved snapshots. Workflow: explicit zero exactly one write, failed
+or loading matrix never becomes zero, failed/uncertain save does not falsely succeed,
+both approval paths/partial batch refresh without replays, wrong tenant/event ignored,
+unsaved inputs survive refresh, notice issued/dispatched/served distinctions unchanged.
+
+**Design visual verification only:** local Chrome rendered both standalone mock-up
+tables at widths 1280/1366/1600 and 100%/80%-equivalent viewport/scale (six combinations,
+twelve table layouts). No page or table overflow; 15px body/13px headers; each of the
+three default register rows measured 69.05px (about 207px total, excluding headers and
+totals). Screenshots were visually inspected for information density, intact money,
+label/value association and evidence hierarchy; expandable evidence was exercised.
+This is not application regression, hosted acceptance or an application build. Actual
+components must be checked in the eventual implementation; no such change exists now.
+
+#### Findings retained for later closeout
+
+Retain UX-002 approval/package refresh (bounded correction proposed); narrow CVR
+Storyboard and overlapping Projected Adjustment/reason fields; incorrect/incomplete
+CVR movement explanations; locked-CVR Summary PDF unavailable; misleading automatic
+notice-preparation status (bounded terminology correction proposed if evidenced);
+Payment Authority presented as an issued VO (preserve distinction throughout);
+optional persistent per-user light/dark preference (not implemented). No unrelated
+Storyboard, export, theme, Phase 3 email or Slice 4 work is included.
+
+Retain all four accepted Phase 2B limitations: original request identity is necessary
+for an unlinked-VA retry; permanent conflicts may require reload; claim-only revisions
+do not automatically revalidate existing assessment reasons; historical excess PA may
+hold CVR close, with no dedicated reconciliation/listing UI (the checkpoint diagnostic
+screens reliable candidates). Phase 2B hosted acceptance does not silently close these
+limitations or all related Master Register requirements.
+
+**STOP at discovery/design proposal.** Owner review of the mock-ups, scope-attribution
+display and existing-PO valuation-schedule evidence branch is required before Phase 2C
+implementation. No commit/push/release is authorised.
+
+
+## 30 November 2026 - Phase 2C implemented locally; independent review and hosted acceptance outstanding
+
+The Product Owner's subsequent Phase 2C implementation authorisation satisfies the
+preceding discovery/design stop. The accepted mock-ups were used as implementation
+benchmarks. This checkpoint is **Implemented locally / Needs independent review and
+hosted UAT**, not UAT Passed or approval to release.
+
+### Delivered within the authorised scope
+
+- Main package Variation Account is a seven-column commercial register with four
+  compact headline cards, QS forecast liability, approved cumulative certification,
+  totals, inline versioned forecast revision and expandable provenance. Explicit
+  linked CE/VO supporting records are retained outside primary liability totals;
+  independent additional records remain separate. Supporting exceptions are visible
+  in their collapsed section summary. Existing audited endpoints and permissions are
+  reused. Refresh preserves a pending forecast, row identity, focus and scroll.
+- Certificate summary distinguishes previously approved certification, saved current
+  Draft assessment, prospective certification following approval and unsaved previews.
+  Formal-scope detail is collapsed during normal assessment and expanded at Reconcile.
+  Exceptional Payment Authority remains explicit and is never labelled an issued VO.
+- New server-authoritative, read-only package attribution uses locked certificate
+  totals, frozen authority classifications, governed support usages and explicit
+  audited substitutions. Typed/frozen assessment evidence is de-duplicated. Additional
+  authority does not absorb PA merely because it shares a VA identity. Signed formal
+  credits release attributable consumption without changing commitments. Missing or
+  conflicting historical attribution yields unavailable balances and an explanation;
+  package reads remain accessible. No authority ledger, financial engine or database
+  structure is added. Global certificate register, package progress/completion and
+  remaining-formal-contract displays consume this context; genuine negative formal
+  balances are retained rather than clamped to zero.
+- Package forecast context reuses existing current-contract/change-exposure sources.
+  It is explicitly before CVR period budget absorption, ledger overlap and QS period
+  adjustments. It is not a replacement for a period's Final Forecast or accounting CTC.
+  Pending final forecast stays unknown; forecast/authority exceptions remain disclosed.
+  CVR EFC, Uncommitted and accounting CTC calculations have not changed.
+- Structured schedules fit the existing versioned terms JSON: month end, specified
+  calendar day with explicit last-day/manual short-month policy, and manually agreed
+  dates. Calendar month is explicit; leap years are tested. Server evidence records
+  the bound version, actor, cycle and authorised override reason, then travels into
+  existing submitted and locked cycle snapshots. Old bound terms without a schedule
+  retain manual entry. No approved PO is rebound and no company-default schedule is
+  silently substituted. Existing published-term immutability and certificate-edit
+  permissions remain in force. Invalid dates return an actionable 400 and roll back.
+- One deliberate Confirm ordered works £0 action sends the existing governed command.
+  Fake local-timestamp Save Draft action is removed; genuine save feedback remains.
+  Single overall Stage 1 application and Stage 3 assessment intent/retry safeguards
+  are preserved.
+- Existing Payment Notice deadline evidence is visible during preparation and in
+  submission/Submitted key dates. Preparation display and Payment Approval share the
+  existing server London-date/three-day deadline classification. Internal Issue is
+  never reported as verified contractual service. Approval refresh is package-scoped,
+  covers individual and partial batch success, and protects newer results against stale
+  reads. Refresh failure does not turn an approved decision into a failed write or
+  replay it; it reports that display refresh is pending.
+
+### Numerical and authority evidence
+
+- Real database-backed Certificate 4 equivalent, through public package enrichment:
+  previous VA certification £1,500; cumulative assessment £8,000; current £6,500.
+  Before approval package-approved certification is £4,500; £11,000 is prospective.
+  After approval: approved gross £11,000, formal-scope certification £0, additional
+  certification £11,000, unchanged formal contract/remaining formal scope £10,000,
+  package forecast £21,000 and remaining forecast liability £10,000.
+- The existing complete calculation gives EFC/CTC £21,000 with no ledger costs or
+  accruals. Certification is not deducted as if it were accounting cost. Existing
+  Budget less recognised obligation, floored at zero, remains Uncommitted.
+- Public production mapping additionally verifies full VO formalisation, signed
+  positive/negative partial substitution, and credits following partial/full
+  formalisation. Original PA, frozen certification and formal commitment are retained;
+  no new commercial authority is granted by this presentation projection.
+- Structured cycle evidence is tested through real Draft save, validation rollback,
+  permission denial, submission and Lock. Lock copies submitted evidence exactly.
+
+### Verification results
+
+- Final focused client run: **151/151 passed**, 18 files, including single and batch
+  approval UI, row save/retry, claim-only intent, scoped refresh and stale-response
+  protection, explicit zero confirmation, valuation schedules and notice deadlines.
+- New pure server tests: **15/15 passed** (scope attribution and calendar schedules).
+- Strengthened real database production-path closeout: **5/5 passed**. These include
+  the public package repository, tenant isolation and frozen cycle evidence at Lock.
+- Wider affected server regression: **295/296 passed**. The sole failure is
+  paymentNoticeReadiness: production intended-payment decisions enable Pay Less
+  review and preparation only after confirmation. Its mock expects tenant-a for an
+  advisory-lock argument; current production uses payment-notice-reference:tenant-a.
+  The identical failure was reproduced against a clean full server export of HEAD
+  a9a0d09a1f052870c096d6d5010e60c91d5cd6e2 (10/11 passed). It is not concealed as a
+  green suite and was not changed in this slice.
+- Wider payment-domain client run: **435/436 passed**. Existing source-text test
+  packageWorkspaceLaunch expects PackageCommercialEvents directly inside the workspace,
+  which now uses PackageVariationsWorkspace. The identical failure was verified in a
+  clean HEAD client export (10/11 passed).
+- Extra navigation smoke run: 4/5 passed. The Revenue heading assertion expects
+  Revenue Dashboard but current HEAD renders Revenue overview/Current Revenue position.
+  The same failure was reproduced in the clean HEAD export. Revenue is untouched.
+- These comparisons establish only the three stated baseline failures. Previously
+  unverified wider regressions from earlier slices are not declared fixed or baseline.
+- Production build passes, retaining the existing large-bundle warning. Diff check
+  passes. No schema migration is required or added.
+- Actual React components were mounted locally with coherent synthetic data, existing
+  application styles and 172px reserved for navigation. **12/12** 40-row layout cases
+  passed: register/certificate at 1280, 1366 and 1600px, at 100% and 80%-equivalent
+  scale. No page/table horizontal overflow, clipped money cells or browser errors.
+  Unsaved £6,600 preview remained outside saved £6,500 and prospective £11,000
+  totals. Forecast input 8100, focus and internal scroll position 150 were preserved
+  during package refresh. The separate three-variation Reconcile screenshot represents
+  the Certificate 4 Draft; its approved forecast balance remains £16,500 until approval.
+  The 40-row fixture contains additional future liabilities and is for density testing,
+  not an assertion about hosted package totals.
+
+Actual screenshots and structured results are in docs/design/phase2c-*-implemented-1366.png
+and docs/design/phase2c-browser-results.json. Compare with the accepted proposal images.
+Local harnesses and raw logs are retained outside the Git working tree.
+
+### Remaining review/UAT and scope boundaries
+
+Independent Phase 2C review and Product Owner hosted visual/commercial UAT remain
+outstanding, including real monthly-cycle operation on newly agreed structured terms,
+old PO manual-date compatibility, post-approval cross-screen freshness and historical
+attribution explanations. No hosted record, configuration, email, certificate, notice,
+PO binding or immutable issued document was altered by this task. No commit/push,
+staging, migration or deployment is authorised/performed at this checkpoint.
+
+Retain accepted Phase 2A/2B limits and deferred work: governed historical credit
+reconciliation, audited unwind of substituted authority, commercial-only authority
+without cash, original request-ID retry dependency, permanent-conflict recovery,
+claim-only reason revalidation and historical excess-authority CVR-close restrictions.
+Optional theme work, Phase 3 and Slice 4 remain deferred. Wave C3 remains PAUSED.
+Master Improvement Register workbook stays unchanged until polishing closeout.
+
+
+## 30 November 2026 - Phase 2C independent-review corrections and visual closeout
+
+**Implemented locally. GO for commit preparation only; no staging or release.**
+The Product Owner supplied Claude's independent GO with bounded conditions and no
+critical/high findings. The supplied independent evidence was 144/144 focused client,
+131/139 server (all eight failures reproduced at clean HEAD), 2485/2492 full client
+(six baseline failures and one unrelated untracked Hawthorn fixture failure), build
+PASS, and commercial/calendar verification. Those are attributed independent-review
+results, not a claim that this correction reran the entire client suite.
+
+### Finding-by-finding disposition
+
+- **M1 resolved - package read resilience.** Optional attribution-history, CVR and CE
+  forecast evidence failures return an explicit unavailable projection with actionable
+  refresh/support explanation. Approved certification, attribution, counts and forecast
+  balances are null, never fabricated zero. Known primary contract context remains
+  visible. Authentication/tenant/privilege errors propagate. Primary package, existing
+  contract-authority, PO and governing-terms read failures retain their established
+  failure behaviour. If optional CE forecast columns fail, the existing base contract
+  query is retried; failure of that genuine primary query still propagates. No fallback
+  is used to authorise certification, approval, CVR close or notices. Dedicated tests
+  cover history/CVR/CE failure, primary failure, optional-metadata fallback and access
+  denial. Existing commercial engines continue to validate their own evidence.
+- **M2 accepted temporary limitation, not implemented.** PA replaced by an approved CE
+  that later becomes a VO, or revision/supersession of a replacing VO, can leave exact
+  attribution unavailable. Attribution review remains the safe presentation; do not
+  guess, rewrite history or introduce an unaudited unwind. Link to the existing deferred
+  governed substitution/unwind and historical-attribution work at register closeout.
+  Future hosted acceptance must exercise PA -> CE -> VO and replacing-VO revision,
+  including partial formalisation and signed credits, and check both figures and the
+  truthful unavailable state. This lifecycle is not marked hosted accepted.
+- **L3 resolved - valuation date authority.** Ordinary certificate creation with an
+  explicit month and a PO-bound scheduled date requires existing certificate.create.
+  Explicit manual/agreed date or override input additionally requires certificate.edit;
+  edit permission alone does not grant creation. Create and edit share calendar/month,
+  server-controlled evidence and 2000-character reason validation. Overrides still need
+  a reason and explicit recurring cycle; actor/version evidence is captured by the
+  server. API tests prove rejection before financial database work. Real DB coverage
+  verifies an authorised creation override, create-only scheduled creation, actor and
+  bound-version evidence, permission denial, rollback, submitted/locked immutability.
+  No new permission keys or role grants were introduced.
+- **L4 resolved - prospective formal-scope warning.** Reconcile and Submitted Approval
+  Review show approved formal consumption, saved current formal assessment and the
+  prospective amount after approval. The read-only disclosure uses current saved
+  server matrix/CE/VO and classified VA support evidence, reconciles gross in pence and
+  excludes PA-only/additional variations from formal consumption. Missing, contradictory
+  or unreconciled attribution stays unavailable; known current consumption can still
+  be shown when the approved history is unavailable. A positive prospective formal
+  excess produces a labelled warning. No financial calculations, approvals, limits,
+  mandatory acknowledgements or controls are replaced by this presentation check.
+- **L5 resolved - completion terminology.** Formal exhaustion is labelled Formal scope
+  certified, with live workflow presentation, never overall Completed. Visible progress
+  is Formal-scope certification, with explanatory title. Additional liabilities and
+  final account matters are not treated as resolved. No automatic closure or new final
+  account workflow exists.
+- **L6 resolved - remaining-liability presentation.** Independent issued VO remaining
+  values use complete authoritative per-line certification availability, including nil
+  and signed omissions. Missing/conflicted evidence remains Unavailable. Independent
+  CE remaining certification cannot be established from this register's available CE
+  evidence, so no number is invented; the evidence drawer explains the limitation.
+  Source records are distinguished from a pending VA forecast. Supporting linked or
+  superseded records remain available and are excluded from primary totals, explicitly
+  labelled in the footer; historical/reversal evidence is retained. No duplicate VA/VO
+  expenditure or assumed zero certification is introduced.
+- **L7 accepted and retained.** Changing an existing manual valuation date needs a
+  reason; this is a governed exception, not a routine unchanged assessment reason.
+- **L8 resolved.** Normal package enrichment reads CE contract/expected-liability facts
+  once and passes them to optional attribution loading. The existing Expected Liability
+  method still interprets default/override/hold/exclude. A focused regression proves
+  override semantics and rejects accidental second CE loads. A second base read is
+  deliberately retained only for the optional-metadata failure fallback described in M1.
+- **L9 accepted and retained.** Notice deadline loading/failure states remain explicit;
+  internal issue is not represented as dispatch or contractual service.
+
+### Visual closeout
+
+The four primary register headlines now use the authoritative projection: current
+formal contract, additional variation certification, package forecast liability and
+remaining forecast liability to certify. Unresolved exposure and Needs QS Attention
+remain secondary and material evidence exceptions are visible. An always-visible
+caption distinguishes this package context from period CVR absorption and Projected
+Adjustments. Pending/ambiguous evidence is disclosed, never replaced with zero.
+Primary totals and table headings remain fixed within the register scrollport; the
+scrollport height adapts so totals are visible in realistic laptop viewports.
+
+The full certificate summary stays in normal page flow. A 64px sticky strip contains
+only Application, Assessment, Difference and Net; it appears only after the stage
+navigation has scrolled out, so navigation is not covered. Its reserved/negative-margin
+geometry does not change scroll height on activation. Scroll padding, focus handling
+and scroll margins keep focused controls clear. Authority/deadline evidence remains
+accessible in normal flow; muted explanatory/evidence text contrast is improved.
+
+Actual synthetic-component browser closeout: **24/24 cases PASS**, register and
+certificate at widths 1280/1366/1600, heights 900/768, 100% and 80%-equivalent scale.
+Checks cover 40 rows, horizontal overflow, clipped money, viewport-visible totals,
+compact-strip activation/deactivation, navigation clearance, focused controls and
+unchanged layout height. No browser errors. An additional approved C4 fixture confirms
+headlines £10,000 / £11,000 / £21,000 / £10,000. The Draft fixture still shows
+£4,500 approved + £6,500 saved = £11,000 following approval, with £16,500 remaining
+approved forecast liability. Formal consumption remains zero. Accounting CTC remains
+£21,000 before accounting actuals/accruals; CVR EFC and Uncommitted are unchanged.
+
+Updated actual screenshots (local synthetic evidence, not hosted UAT):
+
+- docs/design/phase2c-register-closeout-1366.png
+- docs/design/phase2c-certificate-closeout-1366.png
+- docs/design/phase2c-sticky-closeout-1366.png
+- docs/design/phase2c-reconcile-closeout-1366.png
+- docs/design/phase2c-approved-c4-closeout-1366.png
+- docs/design/phase2c-closeout-browser-results.json
+
+### Final verification and remaining acceptance
+
+- Affected server/complete-engine/authority regression: **234/234 PASS**. Includes
+  real Certificate 4, mixed/signed formalisation, credit retirement, variations-only,
+  Phase 2A/2B authority and retry guards, current permissions, tenant isolation and
+  scheduled-date creation/override/submission/Lock evidence.
+- Affected client regression: **158/158 PASS**, 19 files.
+- Production build PASS (existing large-bundle warning); git diff --check PASS.
+- The accepted unrelated baseline failures listed in the preceding checkpoint and
+  Claude's supplied full-run results are retained. They were not repaired or relabelled
+  as new failures in this slice. No new blanket full-suite-green claim is made.
+- No migration is required. Hosted visual/commercial acceptance remains outstanding,
+  including the M2 lifecycle limitation above, old-PO manual-date use and real cross-screen
+  freshness. Optional theme, Phase 3 and Slice 4 stay deferred. Wave C3 stays PAUSED.
+- No hosted data/configuration, notice flags, emails, issued documents, historical
+  certificates or Master Improvement Register workbook were changed. Dispatch activation
+  is not authorised. No staging, commit, push or deployment was performed.
+
+## 30 November 2026 - independent targeted closeout and commit checkpoint
+
+Product Owner authorises committing and pushing this complete 72-file Phase 2C
+inventory on buildlite-V1-1. Claude's targeted closeout is GO for commit and Category A
+application-only release preparation: M1, L3, L4, L5, L6 and L8 independently verified;
+accepted M2, L7 and L9 dispositions remain unchanged. Independent checks reported
+121/128 server (all seven failures reproduced on clean a9a0d09) and 66/66 targeted
+client PASS, all 72 files present, no migration changes, preserved Certificate 4 and
+Phase 2A/2B authority safeguards. Codex's 234/234 server, 158/158 client, 24/24 browser
+cases, build and diff-check results remain the verification evidence; no comprehensive
+rerun or additional independent review is required for this commit preparation.
+
+Retain these minor observations for hosted acceptance:
+
+- A recorded Draft valuation date can be changed with a reason but cannot be cleared.
+  Accepted; no implementation expansion.
+- Potential inclusion of unsaved matrix edits in Reconcile's saved-summary display is
+  unverified. Test it explicitly during hosted UAT; it is not a confirmed defect.
+
+This checkpoint supersedes earlier no-commit instructions only for the authorised
+commit/push. DO NOT DEPLOY: Render must later be manually deployed to the chosen
+commit, followed by manual publication of the matching Netlify build after API
+readiness, under Operations Manual section 8 Category A. No migration or new
+environment/configuration change is required; frontier remains the owner-reported
+075. Keep Payment Notice dispatch suspended. Hosted product-owner functional and
+visual acceptance remains outstanding, including the M2 lifecycle checks. Master
+Improvement Register remains unchanged. Wave C3 is PAUSED; Phase 3 and Slice 4 are
+deferred. No hosted action or activation is authorised by this commit checkpoint.
+
+### Intended Phase 2C review inventory (not staged)
+
+This complete current inventory supersedes the earlier inventory. It includes the
+accepted initial implementation and the bounded review corrections, tests and visual
+evidence. Unrelated dirty/untracked files, the Carpentry workbook,
+packageIdentityMerge.js and DevelopmentWorkspace.orderMatrices.test.jsx are excluded.
+
+- client/src/api/paymentAuthority.js
+- client/src/components/CertificateFormalScopeAssessment.jsx
+- client/src/components/CertificateFormalScopeAssessment.test.jsx
+- client/src/components/CumulativeCertificateVariations.jsx
+- client/src/components/NoticeDeadlineSummary.jsx
+- client/src/components/NoticeDeadlineSummary.test.jsx
+- client/src/components/PackageFormalPosition.jsx
+- client/src/components/PackageVariationsWorkspace.jsx
+- client/src/components/PackageVariationsWorkspace.test.jsx
+- client/src/components/PaymentApprovalRun.jsx
+- client/src/components/PaymentCertificateApprovalReview.jsx
+- client/src/components/PaymentCertificateDetail.jsx
+- client/src/components/PaymentCertificateDetail.test.jsx
+- client/src/components/PaymentCertificateReconcile.jsx
+- client/src/components/PaymentCertificateReconcile.test.jsx
+- client/src/components/PaymentCertificateSubmissionReview.jsx
+- client/src/components/PaymentCertificateTimetable.jsx
+- client/src/components/PaymentCertificateTimetable.test.jsx
+- client/src/components/PaymentCertificateZeroOrderedWorks.jsx
+- client/src/components/PaymentCertificateZeroOrderedWorks.test.jsx
+- client/src/components/SubcontractOrdersList.jsx
+- client/src/components/SubcontractOrdersList.scope.test.jsx
+- client/src/components/SubcontractPackageOverview.jsx
+- client/src/components/admin/AdminSubcontractTermsPage.jsx
+- client/src/payments/formalScopeAssessment.js
+- client/src/payments/formalScopeAssessment.test.js
+- client/src/payments/packageApprovalRefreshRace.test.js
+- client/src/payments/packageStore.js
+- client/src/payments/packageVariationAccountRows.js
+- client/src/payments/paymentApprovalRefresh.js
+- client/src/payments/paymentApprovalRefresh.test.js
+- client/src/payments/paymentCertificate.js
+- client/src/payments/paymentCertificateProgress.js
+- client/src/payments/paymentCertificateRefreshRace.test.js
+- client/src/payments/paymentCertificateServerCache.js
+- client/src/payments/paymentCertificateServerMapper.js
+- client/src/payments/paymentCertificateServerMutations.js
+- client/src/payments/subcontractOrders.js
+- client/src/payments/subcontractPackage.js
+- client/src/payments/subcontractScopePresentation.test.js
+- client/src/styles/po-module.css
+- docs/Improvement Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md
+- docs/design/phase2c-approved-c4-closeout-1366.png
+- docs/design/phase2c-browser-results.json
+- docs/design/phase2c-certificate-closeout-1366.png
+- docs/design/phase2c-certificate-implemented-1366.png
+- docs/design/phase2c-certificate-position-proposal.png
+- docs/design/phase2c-closeout-browser-results.json
+- docs/design/phase2c-commercial-layout-proposal.html
+- docs/design/phase2c-formal-position-implemented-1366.png
+- docs/design/phase2c-package-register-implemented-1366.png
+- docs/design/phase2c-package-register-proposal.png
+- docs/design/phase2c-reconcile-closeout-1366.png
+- docs/design/phase2c-reconcile-implemented-1366.png
+- docs/design/phase2c-register-closeout-1366.png
+- docs/design/phase2c-sticky-closeout-1366.png
+- server/services/packageCommercialPosition.js
+- server/services/packageRepository.js
+- server/services/paymentApprovalNoticeEvaluation.js
+- server/services/paymentCertificateMapper.js
+- server/services/paymentCertificateRepository.js
+- server/services/paymentCertificateTimetable.js
+- server/services/paymentCertificateValidation.js
+- server/services/paymentNoticeReadiness.js
+- server/services/paymentRulesV1.js
+- server/services/valuationSchedule.js
+- server/services/variationOrderAuthority.js
+- server/test/certificateValuationCreatePermissions.test.js
+- server/test/packageCommercialPosition.test.js
+- server/test/packageCommercialPositionFailure.test.js
+- server/test/paymentAuthorityCombinedApproval.test.js
+- server/test/valuationSchedule.test.js

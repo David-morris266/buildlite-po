@@ -79,8 +79,8 @@ export default function PaymentCertificateSubmissionReview({
 
         <section>
           <h4>Key dates</h4>
-          {dates ? <dl><div><dt>Due date</dt><dd>{dateLabel(dates.dueDate)}</dd></div><div><dt>Pay Less deadline</dt><dd>{dateLabel(dates.payLessNoticeDeadline)}</dd></div></dl> : <p className="po-cert-submit__warning" role="status">Payment timetable dates are not currently available. Review before submitting.</p>}
-          <p className="po-cert-submit__note">Notice and Pay Less requirements are confirmed from the locked certificate and payment timetable.</p>
+          {dates ? <dl><div><dt>Due date</dt><dd>{dateLabel(dates.dueDate)}</dd></div><div><dt>Payment Notice deadline</dt><dd>{dateLabel(dates.paymentNoticeDeadline)}</dd></div><div><dt>Final date for payment</dt><dd>{dateLabel(dates.finalDateForPayment)}</dd></div><div><dt>Pay Less deadline</dt><dd>{dateLabel(dates.payLessNoticeDeadline)}</dd></div></dl> : <p className="po-cert-submit__warning" role="status">Payment timetable dates are not currently available. Review before submitting.</p>}
+          <p className="po-cert-submit__note">Notice deadlines apply before approval; preparing or issuing a document does not prove contractual service.</p>
         </section>
       </div>
 

@@ -30,6 +30,13 @@ function DraftEditor({version,onSave}){
         <label className="dev-form__field"><span className="dev-form__label">Timezone</span><select className="input" value={rules.timezone} onChange={event=>setRules({...rules,timezone:event.target.value})}><option value="Europe/London">Europe/London</option></select></label>
         <label className="dev-form__field"><span className="dev-form__label">Payment-cycle anchor</span><select className="input" value={rules.anchor.type} onChange={event=>setSection('anchor','type',event.target.value)}>{anchorOptions.map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></label>
       </div>
+      <fieldset className="admin-terms-valuation-schedule"><legend>Valuation schedule for this terms revision</legend>
+        <label>Schedule<select className="input" value={rules.valuationSchedule?.mode||''} onChange={event=>setRules(current=>({...current,valuationSchedule:event.target.value?{mode:event.target.value,...(event.target.value==='month_day'?{dayOfMonth:1,shortMonth:'require_manual'}:{})}:undefined}))}>
+          <option value="">No structured schedule — existing manual date entry</option><option value="month_end">Last calendar day each month</option><option value="month_day">Specified calendar day each month</option><option value="manual">Manually agreed valuation dates</option>
+        </select></label>
+        {rules.valuationSchedule?.mode==='month_day'?<><label>Calendar day<input className="input" type="number" min="1" max="31" step="1" value={rules.valuationSchedule.dayOfMonth} onChange={event=>setSection('valuationSchedule','dayOfMonth',Number(event.target.value))}/></label><label>When that day does not exist<select className="input" value={rules.valuationSchedule.shortMonth} onChange={event=>setSection('valuationSchedule','shortMonth',event.target.value)}><option value="require_manual">Require an agreed date and reason</option><option value="last_day">Use the last calendar day</option></select></label></>:null}
+        <p>Recurring schedules require a contractual valuation-date anchor. Published terms and existing approved PO bindings remain unchanged.</p>
+      </fieldset>
       <div className="admin-terms-offsets">
         <RuleOffset label="Due date" section="dueDate" rule={rules.dueDate} relativeOptions={[['anchor','anchor']]} setSection={setSection}/>
         <RuleOffset label="Payment Notice deadline" section="paymentNoticeDeadline" rule={rules.paymentNoticeDeadline} relativeOptions={[['anchor','anchor'],['due_date','due date']]} setSection={setSection}/>

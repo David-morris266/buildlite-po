@@ -20,6 +20,7 @@ const {
   parseExpectedVersion,
   progressEntriesToPayload,
   validateDraftPatchBody,
+  validateValuationInput,
   validateLinesAgainstEvents,
 } = require("./paymentCertificateValidation");
 const { loadActiveApplicationForCertificate, mapRow: mapApplicationRow } = require("./paymentApplicationRepository");
@@ -271,6 +272,7 @@ function payloadFromRow(row) {
     lockedGoverningTermsSnapshot: payload.lockedGoverningTermsSnapshot || null,
     sourceAuthoritySnapshot: payload.sourceAuthoritySnapshot || null,
     variationOnlyConfirmation: payload.variationOnlyConfirmation || null,
+    valuationDateEvidence:payload.valuationDateEvidence||null,
   };
 }
 
@@ -356,6 +358,9 @@ async function getCertificateForPackage(clientId, packageId, certificateId) {
 
 async function createCertificateForPackage(clientId, packageId, body = {}, { actor, auth } = {}) {
   require('../auth/authorization').assertServicePermission(auth, require('../auth/permissions').PERMISSIONS.CERTIFICATE_CREATE);
+  const dateErrors=validateValuationInput(body);if(dateErrors.length)return {ok:false,status:400,message:dateErrors[0],errors:dateErrors};
+  if(body.contractualValuationDate||body.valuationOverrideReason){try{require('../auth/authorization').assertServicePermission(auth,require('../auth/permissions').PERMISSIONS.CERTIFICATE_EDIT);}catch(error){if(error.status===403)return {ok:false,status:403,message:'Certificate editing authority is required for an explicitly agreed valuation date or override.'};throw error;}}
+
   if (!isValidPackageUuid(packageId)) return invalidPackageUuidResult();
 
   const dbClient = await pool.connect();
@@ -410,6 +415,7 @@ async function createCertificateForPackage(clientId, packageId, body = {}, { act
       ]
     );
 
+    if(body.valuationMonth||body.contractualValuationDate){const terms=await snapshotForPackage(clientId,packageId,dbClient),resolved=require('./valuationSchedule').resolveValuationCommand({terms,month:body.valuationMonth,manualDate:body.contractualValuationDate,reason:body.valuationOverrideReason,auth});const dated=(await dbClient.query('UPDATE package_payment_certificates SET contractual_valuation_date=$1,payload=payload||$2::jsonb WHERE id=$3 RETURNING *',[resolved.date,JSON.stringify({valuationDateEvidence:resolved.evidence}),inserted.rows[0].id])).rows[0];inserted.rows[0]=dated;}
     await insertAudit(dbClient, {
       clientId,
       certificateId: inserted.rows[0].id,
@@ -426,6 +432,7 @@ async function createCertificateForPackage(clientId, packageId, body = {}, { act
     };
   } catch (err) {
     await dbClient.query("ROLLBACK");
+    if(err.code?.startsWith('VALUATION_'))return {ok:false,status:err.status,message:err.message};
     if (isUniqueViolation(err)) {
       return {
         ok: false,
@@ -479,6 +486,19 @@ async function patchCertificateForPackage(clientId, packageId, certificateId, bo
     }
 
     const currentPayload = payloadFromRow(row);
+    let valuationDateEvidence=currentPayload.valuationDateEvidence;
+    if(parsed.valuationMonth!==undefined||parsed.valuationOverrideReason!==undefined||parsed.contractualValuationDate!==undefined){
+      if(row.contractual_valuation_date && parsed.contractualValuationDate!==undefined && String(parsed.contractualValuationDate)!==String(require('./paymentCertificateTimetable').dateOnly(row.contractual_valuation_date)) && !String(parsed.valuationOverrideReason||'').trim()){
+        await dbClient.query('ROLLBACK');return {ok:false,status:400,message:'A reason is required to change an already recorded contractual valuation date.'};
+      }
+      const terms=await snapshotForPackage(clientId,packageId,dbClient);
+      // Legacy manual entry is retained; configured recurring terms are never
+      // silently interpreted from an old date or a company default.
+      if(parsed.valuationMonth!==undefined||terms.paymentRules?.valuationSchedule||parsed.valuationOverrideReason!==undefined){
+        const resolved=require('./valuationSchedule').resolveValuationCommand({terms,month:parsed.valuationMonth,manualDate:parsed.contractualValuationDate,reason:parsed.valuationOverrideReason,auth});
+        parsed.contractualValuationDate=resolved.date;valuationDateEvidence=resolved.evidence;
+      }
+    }
     const nextProgress =
       parsed.progressEntries
         ? progressEntriesToPayload(parsed.progressEntries)
@@ -558,6 +578,7 @@ async function patchCertificateForPackage(clientId, packageId, certificateId, bo
           progress: nextProgress,
           commercialLines: nextLines,
           variationOnlyConfirmation: confirmation,
+          valuationDateEvidence,
           submissionApplicationSnapshot: currentPayload.submissionApplicationSnapshot,
           lockedApplicationSnapshot: currentPayload.lockedApplicationSnapshot,
           submissionGoverningTermsSnapshot: currentPayload.submissionGoverningTermsSnapshot,
@@ -577,7 +598,7 @@ async function patchCertificateForPackage(clientId, packageId, certificateId, bo
       clientId,
       certificateId,
       action: parsed.contractualValuationDate !== undefined ? "payment_cycle_updated" : "edited",
-      comment: parsed.zeroOrderedWorksConfirmed !== undefined ? JSON.stringify({zeroOrderedWorksConfirmed:parsed.zeroOrderedWorksConfirmed,confirmation}) : '',
+      comment: parsed.contractualValuationDate!==undefined ? JSON.stringify({valuationDateEvidence,date:parsed.contractualValuationDate}) : parsed.zeroOrderedWorksConfirmed !== undefined ? JSON.stringify({zeroOrderedWorksConfirmed:parsed.zeroOrderedWorksConfirmed,confirmation}) : '',
       actor,
       priorStatus: CERTIFICATE_STATUSES.draft,
       newStatus: CERTIFICATE_STATUSES.draft,
@@ -592,6 +613,7 @@ async function patchCertificateForPackage(clientId, packageId, certificateId, bo
     };
   } catch (err) {
     await dbClient.query("ROLLBACK");
+    if(err.code?.startsWith('VALUATION_'))return {ok:false,status:err.status,message:err.message};
     throw err;
   } finally {
     dbClient.release();

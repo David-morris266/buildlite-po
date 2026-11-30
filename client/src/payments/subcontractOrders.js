@@ -193,7 +193,7 @@ export function buildSubcontractOrdersFromPos(pos) {
     const matrixResolution = resolveOrderMatrixForPackage(order);
     return {
       ...order,
-      remaining: Math.max(0, order.committedValue - order.certifiedToDate),
+      remaining: order.commercialPosition?order.commercialPosition.remainingFormalContract:order.currentContractProvenance?null:Math.max(0, order.committedValue - order.certifiedToDate),
       certificateCount: getCertificateCount(order.orderKey),
       status: getSubcontractOrderStatus(order),
       hasMatrix: matrixResolution.present,
@@ -223,6 +223,14 @@ export function getSubcontractOrderStatus(order) {
   }
 
   const hasMatrix = matrixResolution.present;
+  const scope=order.commercialPosition;
+  if(!scope&&order.currentContractProvenance)return {label:'Attribution unavailable',modifier:'live'};
+  if(scope){
+    if(!scope.ready)return {label:'Attribution review',modifier:'live'};
+    if(scope.formalScopeCertification>0&&scope.remainingFormalContract<=0)return {label:'Formal scope certified',modifier:'live'};
+    if(scope.approvedCertification!==0)return {label:'Live',modifier:'live'};
+    return {label:hasMatrix?'Ready':'No matrix configured',modifier:'ready'};
+  }
   const committed =
     Number(order.currentContractValue ?? order.committedValue) || 0;
   const certified =
@@ -233,7 +241,7 @@ export function getSubcontractOrderStatus(order) {
     return { label: 'Matrix Required', modifier: 'matrix-required' };
   }
   if (committed > 0 && remaining <= 0 && certified > 0) {
-    return { label: 'Completed', modifier: 'completed' };
+    return { label: 'Formal scope certified', modifier: 'live' };
   }
   if (certified > 0) {
     return { label: 'Live', modifier: 'live' };
