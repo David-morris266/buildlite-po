@@ -1453,3 +1453,49 @@ Verification: 18/18 variationOrderFoundation server tests; 6/6 focused client te
 Intended files for this bounded correction: client/src/components/VariationOrderDrawer.jsx; client/src/components/VariationOrderDrawer.test.jsx; server/services/variationOrderRepository.js; server/test/variationOrderFoundation.test.js; docs/design/phase2c-vo-draft-recovery-1366.png; this dated supplement. No migration, hosted changes, commit, push or deployment. Master Register unchanged; PO-001 launch requirement retained; notice dispatch suspended; Wave C3 paused; Phase 3 deferred pending correction; Slice 4 deferred.
 
 Release checkpoint: product owner accepted the 18 server / 6 client tests, actual Chromium interaction, production build and diff check, and authorised the six-file correction commit/push. The exact failed hosted payload remains unknown. Existing hosted draft S0017/VO-0001 is retained for final product-owner acceptance. Category A; no migration or configuration changes; no deployment authorised. Master Register unchanged; PO-001 outstanding; notice dispatch suspended; Wave C3 paused.
+
+## 1 December 2026: hosted direct VO cost-code regression, root cause and bounded correction (local only)
+
+Hosted finding (f592897, frontier 075): Welford Road / Notice Test Contractor Ltd / S0017 / draft VO-0001 "Further works to plot 3 drainage runs", GBP 1,750. Source evidence showed 5571 External Works, the cost-code dropdown was empty ("No matches"), the line showed Needs Cost Code confirmation and Submit was rejected for missing Cost Code Master authority. The two preceding corrections failed hosted UAT.
+
+Root cause (end to end, established in code and reproduced locally):
+
+- The PO form stores the full Cost Code picker label as the PO cost code (CostCodeSelect emits e.g. "5571 — External Works"). Package materialisation stores that label lowercased as packages.cost_code ("5571 — external works").
+- Direct VO creation sends the package label as the line cost code. Server canonical resolution matched Cost Code Master only on the exact code ("5571"), so no canonical cost_code_id was hydrated and the label was retained as source evidence.
+- The draft editor's permitted-option filter compared raw strings (option "5571" against package "5571 — external works"), so every option was filtered out: an empty dropdown.
+- Submit correctly requires a canonical identity and rejected the line.
+- Earlier fixtures used a bare package code ("5218"), which is why the previous corrections passed locally but failed on hosted data.
+- Separate defect found during browser verification: every production parent echoes the saved VO back into the drawer, and the drawer's reset effect watched the whole VO object, so "Draft saved" / "Variation Order submitted" feedback was cleared immediately on hosted.
+
+Correction (bounded; PO-001 multi-code architecture remains deferred):
+
+- New shared costCodeIdentity service using the platform's existing CVR key rule (normalizeCostCodeKey): "5571 — External Works" and "5571" are one identity. Canonical resolution is tenant-scoped and requires exactly one active Cost Code Master record; inactive, missing, duplicate or blank authority returns an actionable explanation and is never guessed.
+- Direct VO create and Save: a line carrying the package's own reference inherits its canonical code automatically; source evidence is retained.
+- Existing drafts recover on Submit without deletion, recreation, re-entry or reselection: the canonical ID is hydrated in the Submit transaction, source evidence is preserved and a cost_code_inherited audit entry is written.
+- Unresolved authority: the draft is retained, Submit explains the administrator route (add or reactivate the code in Company Cost Codes) and the client disables Submit with the same explanation instead of an empty dropdown.
+- Non-direct (CE-derived) VOs are unchanged: other legacy labels remain review evidence requiring deliberate confirmation.
+- Existing restrictions preserved: alternative cost-code creation and reallocation remain withheld. Raw-string comparisons in the VO scope check, linked-VA Submit check, VA authority allocation, certificate reconciliation and authority presentation now compare canonical identity, so label-coded packages are neither falsely blocked nor opened to alternative codes.
+- Drawer feedback persists when parents echo the saved VO; the reset applies only when a different VO is opened.
+
+Verification:
+
+- Reproduced the hosted failure locally before the fix with DB-backed fixtures using the hosted package shape: the exact hosted Submit error and missing canonical ID on new drafts (5 of 7 new tests failing as expected).
+- Server: 150/150 affected tests passed on the guarded buildlite_test database, including the new directVoPackageCostCodeInheritance tests (new draft, existing draft via Submit, existing draft via Save, missing, inactive, tenant isolation, alternative-code restriction), variationOrderFoundation (including legacy review-evidence governance), VA foundation, certificate workflow, combined approval, authority presentation, permissions and VO certificate lines.
+- Client: 29/29 across VariationOrderDrawer, DirectVariationOrderPanel, PackageVariationsWorkspace and CommercialEventDrawer, including a parent-echo test reproducing the lost-feedback defect.
+- Actual browser interaction (Chromium, 1366px) against the real Express app and VO routes on buildlite_test with a test identity: existing hosted-shape VO-0001 showed the inherited 5571 — External Works package code with no dropdown or amber indicator and submitted without edits (same VO number, canonical ID hydrated, source evidence and GBP 1,750 preserved); new VO-0002 created, saved (Draft saved visible), reloaded from the server and submitted (Variation Order submitted visible); a package whose code is absent from Company Cost Codes showed the administrator explanation with Submit disabled and Save available.
+- Production build and git diff --check passed.
+- Guarded read-only hosted diagnostic: docs/operations/phase2c_vo_cost_code_s0017_readonly_command.txt. Validated syntactically and executed read-only against an equivalent test fixture; not run against hosted data.
+
+Intended files: server/services/costCodeIdentity.js (new); server/services/variationOrderRepository.js; server/services/variationAccountAuthorityRepository.js; server/services/certificateVariationWorkflow.js; server/services/certificateAuthorityPresentation.js; server/test/directVoPackageCostCodeInheritance.test.js (new); client/src/components/VariationOrderDrawer.jsx; client/src/components/VariationOrderDrawer.test.jsx; docs/operations/phase2c_vo_cost_code_s0017_readonly_command.txt (new); this supplement.
+
+No migration, hosted write, commit, push or deployment. Notice dispatch remains suspended; Wave C3 remains paused; the Master Improvement Register is unchanged.
+
+### Hosted read-only diagnostic result and release record
+
+Product owner ran docs/operations/phase2c_vo_cost_code_s0017_readonly_command.txt against hosted data (read-only; no hosted records changed). The result confirmed the root cause exactly: package S0017 / Welford Road; package cost code "5571 — external works"; original PO cost reference "5571 — External Works"; canonical key "5571"; old exact-resolver matches 0; active canonical matches 1; existing VO-0001 status draft, version 2, cost code ID null, line key matches package true, net value GBP 1,750.
+
+Codex independent review: GO for commit and Category A deployment. Independent verification: 37/37 server and 9/9 client tests passed.
+
+Retained minor presentation finding (for subsequent improvement; not expanded in this release): a line with an existing canonical ID can display "Package cost code confirmed" even when the current package authority is inactive or ambiguous. Server Submit safeguards (active tenant Cost Code Master identity required) remain effective.
+
+Commit and push authorised from the buildlite-V1-1 main checkout; deployment held. Category A application-only release; no migration or configuration change; frontier remains 075. Master Improvement Register unchanged; PO-001 remains outstanding; notice dispatch suspended; Wave C3 paused.

@@ -1,5 +1,6 @@
 // Read-only presentation of stored authority history. Never changes certification or authority.
 const {toPence:p,fromPence:m}=require('./variationAccountAuthorityRepository');
+const { sameCostCodeIdentity } = require('./costCodeIdentity');
 function phase(row,certificate){
  if(row.combined_approval===true)return 'original';
  if(row.authority_run_id)return 'subsequent';
@@ -17,7 +18,7 @@ function buildCertificateAuthorityPresentation({certificate,assessment,projectio
  const frozen=assessment.sourceAuthoritySnapshot?.unapprovedAmount;
  const relevant=new Set(grants.map(g=>g.id));
  const changes=allocations.filter(a=>relevant.has(a.reverses_allocation_id));
- const codeConflict=costCode!=null&&allocations.some(a=>['commercial_event','variation_order_line'].includes(a.source_type)&&projection.allocations?.some(p=>p.id===a.id&&p.effectiveAmount!==0)&&String(a.source_cost_code||'').trim().toLowerCase()!==String(costCode).trim().toLowerCase());
+ const codeConflict=costCode!=null&&allocations.some(a=>['commercial_event','variation_order_line'].includes(a.source_type)&&projection.allocations?.some(p=>p.id===a.id&&p.effectiveAmount!==0)&&!sameCostCodeIdentity(a.source_cost_code,costCode));
  const reversedWithUnattributedFormal=changes.some(a=>a.allocation_kind==='reversal'&&p(a.signed_allocated_amount)!==0)&&Math.abs(p(currentPosition?.previousCertified))>Math.abs(p(projection.effectivePaymentAuthority))&&(p(projection.effectiveCeAuthority)+p(projection.effectiveVoAuthority)!==0);
  const currentKnown=!codeConflict&&!reversedWithUnattributedFormal&&currentPosition&&!currentPosition.conflict&&currentPosition.previousCertified!=null&&projection.effectiveRecognisedAuthority!=null&&!projection.mixedSignAuthority;
  return {version:'certificate_authority_history_v1',originalApprovalKnown:!unknown&&frozen!=null,

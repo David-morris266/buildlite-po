@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,21 +42,53 @@ describe('VariationOrderDrawer direct overlap re-review',()=>{
 
 
 describe('direct draft package cost-code recovery',()=>{
- it('offers only permitted codes, clears a failed-save error after correction, saves canonical identity and submits',async()=>{
+ afterEach(()=>{vi.clearAllMocks();document.body.innerHTML='';});
+ // Exact hosted shape: package code held as the lowercased picker label, line carries the label, no canonical ID.
+ const hosted={...vo,status:'draft',sourcePoNumber:'S0017',packageCostCode:'5571 — external works',description:'Further works to plot 3 drainage runs',lines:[{...vo.lines[0],costCode:'5571 — External Works',costCodeId:null,costCodeSourceEvidence:'5571 — External Works',netValue:1750}],packageCostCodeAuthority:{state:'resolved',costCodeId:'code-5571',code:'5571',description:'External Works'}};
+ it('inherits the package code for the hosted label-coded draft without any picker, then saves and submits',async()=>{
   mocks.codes.mockResolvedValue([{id:'code-5571',code:'5571'},{id:'code-4110',code:'4110'}]);
-  const draft={...vo,status:'draft',sourcePoNumber:'S0017',packageCostCode:'5571',description:'Further works to plot 3 drainage runs',lines:[{...vo.lines[0],costCode:'5571',costCodeId:'code-5571',netValue:1750}]};
-  mocks.update.mockRejectedValueOnce(new Error('Use the package cost code for this Variation Order.')).mockResolvedValue({...draft,version:4});
-  mocks.submit.mockResolvedValue({...draft,status:'submitted',version:5});
+  const saved={...hosted,version:4,lines:[{...hosted.lines[0],costCode:'5571',costCodeId:'code-5571',costCodeDescription:'External Works'}]};
+  mocks.update.mockRejectedValueOnce(new Error('Gateway unavailable')).mockResolvedValue(saved);
+  mocks.submit.mockResolvedValue({...saved,status:'submitted',version:5});
   const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
-  await act(async()=>root.render(<VariationOrderDrawer open variationOrder={draft}/>));
-  expect([...host.querySelector('select').options].map(o=>o.value)).toEqual(['5571']);
-  await act(async()=>button(host,'Save Draft').click());expect(host.querySelector('[role="alert"]').textContent).toContain('Use the package cost code');
-  await act(async()=>{host.querySelector('select').dispatchEvent(new Event('change',{bubbles:true}));});
-  expect(host.querySelector('[role="alert"]')).toBeNull();
+  await act(async()=>root.render(<VariationOrderDrawer open variationOrder={hosted}/>));
+  expect(host.querySelector('select')).toBeNull();
+  expect(host.textContent).toContain('5571 — External Works');expect(host.textContent).toContain('Package cost code');
+  expect(host.textContent).not.toContain('Needs Cost Code confirmation');
+  expect(button(host,'Submit').disabled).toBe(false);
+  await act(async()=>button(host,'Save Draft').click());expect(host.querySelector('[role="alert"]').textContent).toContain('Gateway unavailable');
   await act(async()=>button(host,'Save Draft').click());
-  expect(host.textContent).toContain('Draft saved');expect(host.textContent).toContain('Cost Code confirmed');
-  expect(mocks.update.mock.calls.at(-1)[1].lines[0]).toMatchObject({costCodeId:'code-5571',costCode:'5571',netValue:1750});
+  expect(host.querySelector('[role="alert"]')).toBeNull();expect(host.textContent).toContain('Draft saved');expect(host.textContent).toContain('Package cost code confirmed');
+  expect(mocks.update.mock.calls.at(-1)[1].lines[0]).toMatchObject({costCode:'5571 — External Works',netValue:1750});
   await act(async()=>button(host,'Submit').click());expect(mocks.submit).toHaveBeenCalledWith('vo-1',4);expect(host.textContent).toContain('Variation Order submitted');
+  await act(async()=>root.unmount());
+ });
+ it('submits an existing unsaved hosted draft in one action; the server confirms the inherited code',async()=>{
+  mocks.update.mockResolvedValue({...hosted,version:4});mocks.submit.mockResolvedValue({...hosted,status:'submitted',version:5});
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  await act(async()=>root.render(<VariationOrderDrawer open variationOrder={hosted}/>));
+  await act(async()=>button(host,'Submit').click());
+  expect(mocks.update).toHaveBeenCalledTimes(1);expect(mocks.update.mock.calls[0][1].lines[0]).toMatchObject({costCode:'5571 — External Works',costCodeId:null});
+  expect(mocks.submit).toHaveBeenCalledWith('vo-1',4);expect(host.textContent).toContain('Variation Order submitted');
+  await act(async()=>root.unmount());
+ });
+ it('keeps save and submit feedback when the parent echoes the saved VO back, as production parents do',async()=>{
+  const saved={...hosted,version:4,lines:[{...hosted.lines[0],costCode:'5571',costCodeId:'code-5571',costCodeDescription:'External Works'}]};
+  mocks.update.mockResolvedValue(saved);mocks.submit.mockResolvedValue({...saved,status:'submitted',version:5});
+  function Parent(){const [current,setCurrent]=useState(hosted);return <VariationOrderDrawer open variationOrder={current} onChanged={setCurrent}/>;}
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  await act(async()=>root.render(<Parent/>));
+  await act(async()=>button(host,'Save Draft').click());expect(host.textContent).toContain('Draft saved');expect(host.textContent).toContain('Package cost code confirmed');
+  await act(async()=>button(host,'Submit').click());expect(host.textContent).toContain('Variation Order submitted');
+  await act(async()=>root.unmount());
+ });
+ it('explains unresolved canonical authority and its route instead of an empty dropdown',async()=>{
+  const missing={...hosted,packageCostCodeAuthority:{state:'missing',message:'Package cost code 5571 is not in Company Cost Codes. A Cost Code administrator must add it; this draft is retained and can then be submitted without re-entry.'}};
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  await act(async()=>root.render(<VariationOrderDrawer open variationOrder={missing}/>));
+  expect(host.querySelector('select')).toBeNull();expect(host.textContent).not.toContain('No matches');
+  expect(host.querySelector('[role="alert"]').textContent).toContain('A Cost Code administrator must add it');
+  expect(button(host,'Submit').disabled).toBe(true);expect(button(host,'Save Draft').disabled).toBe(false);
   await act(async()=>root.unmount());
  });
  it('retains an existing historical alternative on its own line without offering new alternatives',async()=>{

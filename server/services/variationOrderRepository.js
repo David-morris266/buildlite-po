@@ -11,6 +11,7 @@ const {
 } = require("./variationOrderConstants");
 const { CERTIFIABLE_EVENT_TYPES } = require("./paymentCertificateConstants");
 const { buildVariationOrderCertificationReadiness } = require("./variationOrderAuthority");
+const { resolveCanonicalCostCode, sameCostCodeIdentity } = require("./costCodeIdentity");
 
 function actorFrom(body = {}) {
   return body.actor || body.updatedBy || body.createdBy || null;
@@ -29,7 +30,9 @@ function sameMoney(left, right) {
   return Math.abs(signedMoney(left) - signedMoney(right)) < 0.005;
 }
 
-async function resolveDraftLineCostCodes(db, clientId, lines) {
+// inheritPackageCode is supplied only for direct VOs: a line carrying the package's own label-form
+// reference inherits its canonical code. Other legacy labels remain review evidence for confirmation.
+async function resolveDraftLineCostCodes(db, clientId, lines, { inheritPackageCode = null } = {}) {
   const ids = [...new Set((lines || []).map((line) => String(line.costCodeId || '').trim()).filter(Boolean))];
   const result = ids.length ? await db.query(
     `SELECT id,code,COALESCE(description,element,'') description
@@ -44,9 +47,15 @@ async function resolveDraftLineCostCodes(db, clientId, lines) {
   const missingCodes = [...new Set((lines || []).filter(line => !String(line.costCodeId || '').trim()).map(line => String(line.costCode || '').trim()).filter(Boolean))];
   const byCodeRows = missingCodes.length ? (await db.query(`SELECT id,code,COALESCE(description,element,'') description FROM cost_codes WHERE client_id=$1 AND is_active=true AND lower(code)=ANY($2::text[])`,[clientId,missingCodes.map(code=>code.toLowerCase())])).rows : [];
   const byCode = new Map(byCodeRows.map(row => [String(row.code).toLowerCase(),row]));
+  const byKey = new Map();
+  for (const reference of missingCodes.filter(code => inheritPackageCode && !byCode.has(code.toLowerCase()) && sameCostCodeIdentity(code, inheritPackageCode))) {
+    const resolved = await resolveCanonicalCostCode(db, clientId, inheritPackageCode);
+    if (resolved.state === 'resolved') byKey.set(reference.toLowerCase(), resolved);
+  }
   return (lines || []).map((line) => {
     const costCodeId = String(line.costCodeId || '').trim() || null;
-    const authority = costCodeId ? byId.get(costCodeId) : byCode.get(String(line.costCode || '').trim().toLowerCase());
+    const reference = String(line.costCode || '').trim().toLowerCase();
+    const authority = costCodeId ? byId.get(costCodeId) : (byCode.get(reference) || byKey.get(reference));
     return {
       ...line,
       costCodeId: authority?.id || costCodeId,
@@ -172,6 +181,12 @@ async function loadVariationOrder(clientId, id, db = null, history = null) {
     }];
   }
   const document = rowToVariationOrder(header.rows[0], lines.rows, sources.rows, audit.rows, mappedAllocations);
+  if (header.rows[0].status === VARIATION_ORDER_STATUSES.draft) {
+    const authority = await resolveCanonicalCostCode(run, clientId, header.rows[0].package_cost_code);
+    document.packageCostCodeAuthority = authority.state === 'resolved'
+      ? { state: 'resolved', costCodeId: authority.id, code: authority.code, description: authority.description, reference: authority.reference }
+      : { state: authority.state, reference: authority.reference, message: authority.message };
+  }
   document.sourceCommercialEvents = document.sourceCommercialEvents.map((source) => ({
     ...source,
     historicCertifiedValue: signedMoney(historicBySource.get(source.id) || 0),
@@ -311,7 +326,7 @@ async function validateCorrectiveRelationship(db, clientId, packageId, id, label
 function assertDirectCostCodeScope(lines,packageCode,previous=[],corrective=false){
  for(const [index,line] of lines.entries()){
   const prior=previous.find(p=>line.id&&p.id===line.id)||(corrective?previous[index]:null);
-  if(String(line.costCode).trim().toLowerCase()!==String(packageCode||'').trim().toLowerCase()&&(!prior||String(prior.cost_code).trim().toLowerCase()!==String(line.costCode).trim().toLowerCase()))throw Object.assign(new Error('Use the package cost code for this Variation Order. Changing to another cost code is currently withheld; existing line allocations can be retained.'),{httpStatus:409});
+  if(!sameCostCodeIdentity(line.costCode,packageCode)&&(!prior||!sameCostCodeIdentity(prior.cost_code,line.costCode)))throw Object.assign(new Error('Use the package cost code for this Variation Order. Changing to another cost code is currently withheld; existing line allocations can be retained.'),{httpStatus:409});
  }
 }
 async function createDraftVariationOrder(clientId, body = {}, { actor = actorFrom(body), auth = null, creationOrigin = null } = {}) {
@@ -414,7 +429,7 @@ async function createDraftVariationOrder(clientId, body = {}, { actor = actorFro
         body.reversesId || null, actor]
     );
     const vo = inserted.rows[0];
-    const resolvedLines = await resolveDraftLineCostCodes(db, clientId, body.lines);
+    const resolvedLines = await resolveDraftLineCostCodes(db, clientId, body.lines, { inheritPackageCode: direct ? pkg.cost_code : null });
     if(direct){const previous=superseded||reversed;const prior=previous?(await db.query('SELECT id,cost_code FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2 ORDER BY line_number',[clientId,previous.id])).rows:[];assertDirectCostCodeScope(resolvedLines,pkg.cost_code,prior,true);}
     for (const [index, line] of resolvedLines.entries()) {
       await db.query(
@@ -567,10 +582,11 @@ async function updateDraftVariationOrder(clientId, id, body = {}, { actor = acto
       throw Object.assign(new Error("Variation Order line identity is invalid."), { httpStatus: 400 });
     }
     const existingSourceEvidence = new Map(existingLines.rows.map((line) => [line.id, line.cost_code_source_evidence]));
+    const directPackage = row.terms_override?.directInstruction ? (await db.query('SELECT cost_code FROM packages WHERE client_id=$1 AND id=$2', [clientId, row.package_id])).rows[0] || { cost_code: null } : null;
     const resolvedLines = await resolveDraftLineCostCodes(db, clientId, body.lines.map((line) => line.id && existingSourceEvidence.has(line.id)
       ? { ...line, costCodeSourceEvidence: existingSourceEvidence.get(line.id) }
-      : line));
-    if(row.terms_override?.directInstruction){const pkg=(await db.query('SELECT cost_code FROM packages WHERE client_id=$1 AND id=$2',[clientId,row.package_id])).rows[0];assertDirectCostCodeScope(resolvedLines,pkg?.cost_code,existingLines.rows);}
+      : line), { inheritPackageCode: directPackage?.cost_code || null });
+    if(directPackage)assertDirectCostCodeScope(resolvedLines,directPackage.cost_code,existingLines.rows);
     await db.query("DELETE FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2", [clientId, id]);
     for (const [index, line] of resolvedLines.entries()) {
       if (line.id) {
@@ -712,6 +728,32 @@ async function validateAndCompleteLineAllocations(db, clientId, row, actor) {
   return { lines, sources, allocations, historic };
 }
 
+// Ordinary direct VOs inherit the package code. Drafts saved before canonical resolution keep their
+// source evidence and gain the canonical Cost Code Master identity on Submit; nothing is guessed.
+async function inheritDirectPackageCostCode(db, clientId, row, actor) {
+  if (row.status !== VARIATION_ORDER_STATUSES.draft || row.terms_override?.directInstruction?.schemaVersion !== 'direct_vo_v1') return;
+  const pending = (await db.query("SELECT id,cost_code,cost_code_source_evidence FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2 AND cost_code_id IS NULL ORDER BY line_number", [clientId, row.id])).rows;
+  if (!pending.length) return;
+  const pkg = (await db.query('SELECT cost_code FROM packages WHERE client_id=$1 AND id=$2', [clientId, row.package_id])).rows[0];
+  const inheritable = pending.filter((line) => sameCostCodeIdentity(line.cost_code, pkg?.cost_code));
+  if (!inheritable.length) return;
+  const authority = await resolveCanonicalCostCode(db, clientId, pkg.cost_code);
+  if (authority.state !== 'resolved') throw Object.assign(new Error(authority.message), { httpStatus: 400 });
+  for (const line of inheritable) {
+    await db.query(
+      `UPDATE variation_order_lines SET cost_code_id=$3,cost_code=$4,cost_code_description=$5,
+       cost_code_source_evidence=COALESCE(NULLIF(cost_code_source_evidence,''),$6)
+       WHERE client_id=$1 AND id=$2 AND cost_code_id IS NULL`,
+      [clientId, line.id, authority.id, authority.code, authority.description, line.cost_code]
+    );
+  }
+  await db.query(
+    `INSERT INTO variation_order_audit(client_id,variation_order_id,action,actor,comment,prior_status,new_status,prior_version,new_version)
+     VALUES($1,$2,'cost_code_inherited',$3,$4,$5,$5,$6,$6)`,
+    [clientId, row.id, actor, `Package cost code ${authority.code}${authority.description ? ` — ${authority.description}` : ''} confirmed from Company Cost Codes for ${inheritable.length} line(s); source evidence retained.`, row.status, row.version]
+  );
+}
+
 async function validateVariationOrderForSubmit(db, clientId, row) {
   const lines = await db.query("SELECT * FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2", [clientId, row.id]);
   if (!String(row.description || "").trim() || !lines.rows.length || lines.rows.some((line) => !String(line.cost_code || "").trim() || !String(line.description || "").trim() || !Number.isFinite(Number(line.net_value)))) {
@@ -746,7 +788,7 @@ async function validateVariationOrderForSubmit(db, clientId, row) {
     if (direct.treatment === 'link_variation_account') {
       const linked = await db.query(`SELECT cost_code FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3 AND status='active'`,[clientId,row.package_id,direct.variationAccountItemId]);
       if (!linked.rows.length) throw Object.assign(new Error('The linked Variation Account item is no longer valid for this package.'), { httpStatus: 409 });
-      if(lines.rows.some(line=>String(line.cost_code).trim().toLowerCase()!==String(linked.rows[0].cost_code).trim().toLowerCase()))throw Object.assign(new Error('VO lines cannot reconcile a VA liability attributed to a different Cost Code. Governed cross-code attribution is required.'),{httpStatus:409});
+      if(lines.rows.some(line=>!sameCostCodeIdentity(line.cost_code,linked.rows[0].cost_code)))throw Object.assign(new Error('VO lines cannot reconcile a VA liability attributed to a different Cost Code. Governed cross-code attribution is required.'),{httpStatus:409});
     }
     return { lines: lines.rows, directInstruction: direct };
   }
@@ -906,6 +948,7 @@ async function transitionVariationOrder(clientId, id, action, body = {}, { actor
     if (row.status === VARIATION_ORDER_STATUSES.issued) throw Object.assign(new Error("Issued Variation Orders are immutable."), { httpStatus: 409 });
     if (row.status !== transition.from) throw Object.assign(new Error(`Only ${transition.from} Variation Orders can be ${action}d.`), { httpStatus: 409 });
     if(action === "issue")await guardSubstitutedAuthority(db,clientId,row);
+    if (action === "submit") await inheritDirectPackageCostCode(db, clientId, row, actor);
     if (action === "submit" || action === "issue") await validateVariationOrderForSubmit(db, clientId, row);
     if ((action === "reject" || action === "issue") && !String(body.comment || "").trim()) {
       throw Object.assign(new Error(`${action === "reject" ? "Rejection" : "Issue"} comment is required.`), { httpStatus: 400 });
