@@ -28,6 +28,7 @@ export default function VariationOrderDrawer({ open, variationOrder, onClose, on
   const [form, setForm] = useState(() => formFrom(variationOrder));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('');
   const [issueComment, setIssueComment] = useState('Formal instruction approved and issued.');
   const [costCodes, setCostCodes] = useState([]);
   const [costCodeError, setCostCodeError] = useState('');
@@ -35,7 +36,7 @@ export default function VariationOrderDrawer({ open, variationOrder, onClose, on
   const [overlapReason, setOverlapReason] = useState('');
   const [overlapConfirmed, setOverlapConfirmed] = useState(false);
 
-  useEffect(() => { setVo(variationOrder); setForm(formFrom(variationOrder)); setError(''); setOverlapReview(null); setOverlapReason(''); setOverlapConfirmed(false); }, [variationOrder, open]);
+  useEffect(() => { setVo(variationOrder); setForm(formFrom(variationOrder)); setError(''); setSaveStatus(''); setOverlapReview(null); setOverlapReason(''); setOverlapConfirmed(false); }, [variationOrder, open]);
   useEffect(() => {
     if (!open || variationOrder?.status !== 'draft') return undefined;
     let current = true;
@@ -53,9 +54,16 @@ export default function VariationOrderDrawer({ open, variationOrder, onClose, on
     setForm((current) => ({ ...current, lines: current.lines.map((line, lineIndex) => lineIndex === index ? { ...line, [field]: value } : line) }));
   }
 
+  function permittedCode(index, code) {
+    if (!vo.termsOverride?.directInstruction) return true;
+    const normalise = value => String(value || '').trim().toLowerCase();
+    return normalise(code) === normalise(vo.packageCostCode) || normalise(code) === normalise(vo.lines[index]?.costCode);
+  }
+
   function selectLineCostCode(index, code) {
     const selected = costCodes.find((item) => item.code === code);
-    if (!selected) return;
+    if (!selected || !permittedCode(index, code)) return;
+    setError(''); setSaveStatus('');
     setForm((current) => ({ ...current, lines: current.lines.map((line, lineIndex) => lineIndex === index ? {
       ...line,
       costCodeId: selected.id,
@@ -87,7 +95,7 @@ export default function VariationOrderDrawer({ open, variationOrder, onClose, on
   }
 
   async function run(action) {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setSaveStatus('');
     try {
       if (action === 'save') {
         apply(await updateVariationOrder(vo.id, { ...form, version: vo.version, lines: form.lines.map((line) => ({ ...line, netValue: Number(line.netValue) })), sourceLineAllocations: form.sourceLineAllocations.filter((item) => item.allocatedValue !== '').map((item) => ({ ...item, allocatedValue: Number(item.allocatedValue), historicCertifiedValue: Number(item.historicCertifiedValue || 0) })) }));
@@ -97,6 +105,7 @@ export default function VariationOrderDrawer({ open, variationOrder, onClose, on
       } else {
         apply(await approveAndIssueVariationOrder(vo.id, vo.version, issueComment));
       }
+      setSaveStatus(action === 'save' ? 'Draft saved' : action === 'submit' ? 'Variation Order submitted' : 'Variation Order issued');
     } catch (err) { setError(err.message || 'Variation Order action failed.'); }
     finally { setBusy(false); }
   }
@@ -133,6 +142,7 @@ export default function VariationOrderDrawer({ open, variationOrder, onClose, on
           <div><p className="po-ce-drawer__eyebrow">{company.tradingName || company.companyName || 'BuildLite'} · Variation Order / Formal Instruction</p><h2>{formatVariationOrderReference(vo)}</h2><span className="po-status-badge po-status-badge--muted">{variationOrderStatusLabel(vo.status)}</span></div>
           <div className="vo-screen-actions">{vo.status === 'issued' ? <button type="button" className="po-list-btn-secondary" onClick={() => window.print()}>Print / Save PDF</button> : null}<button type="button" className="po-drawer-close" onClick={onClose}>Close</button></div>
         </header>
+        {saveStatus ? <p role="status">{saveStatus}</p> : null}
         {error ? <p className="po-ce-drawer__errors" role="alert">{error}</p> : null}
         <section className="po-ce-drawer__section"><div className="po-ce-drawer__section-body"><dl className="po-ce-drawer__linked-facts">
           <div><dt>Source Purchase Order</dt><dd>{vo.sourcePoNumber}</dd></div><div><dt>Subcontractor</dt><dd>{vo.supplierLabel}</dd></div>
@@ -143,8 +153,9 @@ export default function VariationOrderDrawer({ open, variationOrder, onClose, on
         <section className="po-ce-drawer__section"><div className="po-ce-drawer__section-body">
           <label className="po-ce-drawer__field po-ce-drawer__field--wide"><span>Description / scope</span><textarea rows={4} value={form.description} disabled={!draft} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
           <div className="po-table-wrap"><table className="po-data-table vo-lines-table"><colgroup><col className="vo-lines-table__cost" /><col className="vo-lines-table__description" /><col className="vo-lines-table__value" /></colgroup><thead><tr><th>Cost code</th><th>Description</th><th style={{ textAlign: 'right' }}>Signed net value</th></tr></thead><tbody>
-            {form.lines.map((line, index) => <tr key={line.id || index}><td>{draft ? <div className="vo-cost-code-authority">{!line.costCodeId && line.costCodeSourceEvidence ? <p className="vo-cost-code-authority__source">Current/source evidence: {line.costCodeSourceEvidence}</p> : null}<PrelimsCostCodePicker name={`VO line ${index + 1}`} options={costCodes} value={line.costCodeId ? line.costCode : ''} onChange={(code) => selectLineCostCode(index, code)} contextKey={`${vo.id}:${line.id || index}`} overlayClassName="vo-cost-code-picker-overlay" /><span className={`po-status-badge ${line.costCodeId ? 'po-status-badge--success' : 'po-status-badge--warning'}`}>{line.costCodeId ? 'Cost Code confirmed' : 'Needs Cost Code confirmation'}</span></div> : <span>{line.costCode}{line.costCodeDescription ? ` — ${line.costCodeDescription}` : ''}</span>}</td><td><input value={line.description} disabled={!draft} onChange={(e) => setLine(index, 'description', e.target.value)} /></td><td><input type="number" step="0.01" value={line.netValue} disabled={!draft} onChange={(e) => setLine(index, 'netValue', e.target.value)} /></td></tr>)}
+            {form.lines.map((line, index) => <tr key={line.id || index}><td>{draft ? <div className="vo-cost-code-authority">{!line.costCodeId && line.costCodeSourceEvidence ? <p className="vo-cost-code-authority__source">Current/source evidence: {line.costCodeSourceEvidence}</p> : null}<PrelimsCostCodePicker name={`VO line ${index + 1}`} options={costCodes.filter(option => permittedCode(index, option.code))} value={line.costCodeId ? line.costCode : ''} onChange={(code) => selectLineCostCode(index, code)} contextKey={`${vo.id}:${line.id || index}`} overlayClassName="vo-cost-code-picker-overlay" /><span className={`po-status-badge ${line.costCodeId && permittedCode(index, line.costCode) ? 'po-status-badge--success' : 'po-status-badge--warning'}`}>{line.costCodeId && permittedCode(index, line.costCode) ? 'Cost Code confirmed' : 'Needs Cost Code confirmation'}</span></div> : <span>{line.costCode}{line.costCodeDescription ? ` — ${line.costCodeDescription}` : ''}</span>}</td><td><input value={line.description} disabled={!draft} onChange={(e) => setLine(index, 'description', e.target.value)} /></td><td><input type="number" step="0.01" value={line.netValue} disabled={!draft} onChange={(e) => setLine(index, 'netValue', e.target.value)} /></td></tr>)}
           </tbody><tfoot><tr><th colSpan="2">Total Variation Order</th><th style={{ textAlign: 'right' }}>£{formatMoney(total)}</th></tr></tfoot></table></div>
+          {draft && vo.termsOverride?.directInstruction ? <p>Use the package cost code. Existing line allocations can be retained.</p> : null}
           {costCodeError ? <p className="po-ce-drawer__errors" role="alert">{costCodeError}</p> : null}
           <p>VAT treatment: {form.vatTreatment === 'inherit' ? 'Inherited from the original order' : form.vatTreatment}. Retention and terms: {form.retentionTreatment === 'inherit' ? 'Inherited from the original order' : form.retentionTreatment}.</p>
           {vo.sourceCommercialEvents?.length && (form.lines.length > 1 || vo.sourceCommercialEvents.length > 1) ? <div className="vo-allocation-readiness vo-screen-actions"><h3>Issue authority allocation</h3><p>Allocate each source CE explicitly to VO lines. Where historic certification exists, allocate that separately; BuildLite will not infer a distribution.</p>{vo.sourceCommercialEvents.map((source) => <div key={source.id} className="vo-allocation-source"><p><strong>{source.eventNumber}</strong> · CE authority £{formatMoney(source.approvedValue)} · Historic certified £{formatMoney(source.historicCertifiedValue || 0)}</p><div className="po-table-wrap"><table className="po-data-table"><thead><tr><th>VO line</th><th>Line value</th><th>CE authority allocated</th><th>Historic certified allocated</th></tr></thead><tbody>{form.lines.map((line) => { const allocation = allocationFor(line.id, source.id); return <tr key={`${source.id}-${line.id}`}><td>{line.costCode} · {line.description}</td><td>£{formatMoney(Number(line.netValue) || 0)}</td><td><input type="number" step="0.01" disabled={!draft} value={allocation?.allocatedValue ?? ''} onChange={(event) => setAllocation(line.id, source.id, 'allocatedValue', event.target.value)} /></td><td><input type="number" step="0.01" disabled={!draft || !(Number(source.historicCertifiedValue) || 0)} value={allocation?.historicCertifiedValue ?? '0'} onChange={(event) => setAllocation(line.id, source.id, 'historicCertifiedValue', event.target.value)} /></td></tr>; })}</tbody></table></div></div>)}</div> : null}

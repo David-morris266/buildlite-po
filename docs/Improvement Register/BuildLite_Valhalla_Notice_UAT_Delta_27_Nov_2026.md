@@ -1438,3 +1438,18 @@ Product-owner supplied final Claude closeout: GO for commit and Category A appli
 Accepted minor limitation for the future PO improvement round: archived approved subcontract POs may retain legacy manual terms wording rather than the bound reference. No historical binding or document is rewritten.
 
 The complete 54-file inventory above includes all subsequent corrective changes, including the final PO correction and maintained regression coverage. Commit/push authorised; deployment expressly held. Category A, frontier 075, no migration or configuration change. Master Register unchanged; PO-001 remains a commercial launch requirement. Notice dispatch suspended; Wave C3 paused; Phase 3 and Slice 4 deferred.
+
+
+## 1 December 2026: urgent hosted direct VO draft cost-code correction (local only)
+
+Hosted finding supplied by product owner: deployed 0e2604b, Welford Road / Notice Test Contractor Ltd / S0017, direct draft VO-0001, drainage works GBP 1,750. Selecting 4110 correctly rejected; returning to package code 5571 reportedly retained the same error with a green confirmation indicator. No hosted records inspected or changed here.
+
+Repository finding: creation drawer restricted package attribution but the existing draft editor still exposed all active company codes. Its confirmation badge checked canonical identity alone, not the permitted scope. Save already clears the previous request error; typing/searching in the picker does not commit a new selection. The exact hosted failed-save payload and persistence state remain unknown. Local database regression proves that a rejected alternative edit rolls back and does not poison a later canonical same-code save, reload or submission.
+
+Correction: direct draft picker offers only the package code and each line's own unchanged historical code; selection is defensively checked; scoped confirmation indicator; resolved selection errors clear; explicit Draft saved/submitted feedback. Server restriction retained with concise explanation. Historical multiline allocation and generic CE-linked workflows unchanged. No PO-001 architecture implemented.
+
+Verification: 18/18 variationOrderFoundation server tests; 6/6 focused client tests (VariationOrderDrawer and DirectVariationOrderPanel); production build and git diff --check passed. Actual Chromium at 1366px verified unavailable 4110 selection, 5571 reselection, error recovery, GBP 1,750 save/reload and submission against synthetic local mocked transport. Database-backed mutation tests separately verify authoritative persistence and rollback using existing isolated fixture codes. Browser screenshot: ../design/phase2c-vo-draft-recovery-1366.png. No hosted acceptance claimed.
+
+Intended files for this bounded correction: client/src/components/VariationOrderDrawer.jsx; client/src/components/VariationOrderDrawer.test.jsx; server/services/variationOrderRepository.js; server/test/variationOrderFoundation.test.js; docs/design/phase2c-vo-draft-recovery-1366.png; this dated supplement. No migration, hosted changes, commit, push or deployment. Master Register unchanged; PO-001 launch requirement retained; notice dispatch suspended; Wave C3 paused; Phase 3 deferred pending correction; Slice 4 deferred.
+
+Release checkpoint: product owner accepted the 18 server / 6 client tests, actual Chromium interaction, production build and diff check, and authorised the six-file correction commit/push. The exact failed hosted payload remains unknown. Existing hosted draft S0017/VO-0001 is retained for final product-owner acceptance. Category A; no migration or configuration changes; no deployment authorised. Master Register unchanged; PO-001 outstanding; notice dispatch suspended; Wave C3 paused.

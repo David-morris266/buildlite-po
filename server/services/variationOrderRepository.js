@@ -311,7 +311,7 @@ async function validateCorrectiveRelationship(db, clientId, packageId, id, label
 function assertDirectCostCodeScope(lines,packageCode,previous=[],corrective=false){
  for(const [index,line] of lines.entries()){
   const prior=previous.find(p=>line.id&&p.id===line.id)||(corrective?previous[index]:null);
-  if(String(line.costCode).trim().toLowerCase()!==String(packageCode||'').trim().toLowerCase()&&(!prior||String(prior.cost_code).trim().toLowerCase()!==String(line.costCode).trim().toLowerCase()))throw Object.assign(new Error('Alternative-code direct VO creation or reallocation is withheld pending governed development/package attribution. Existing unchanged multi-line cost-code evidence is preserved.'),{httpStatus:409});
+  if(String(line.costCode).trim().toLowerCase()!==String(packageCode||'').trim().toLowerCase()&&(!prior||String(prior.cost_code).trim().toLowerCase()!==String(line.costCode).trim().toLowerCase()))throw Object.assign(new Error('Use the package cost code for this Variation Order. Changing to another cost code is currently withheld; existing line allocations can be retained.'),{httpStatus:409});
  }
 }
 async function createDraftVariationOrder(clientId, body = {}, { actor = actorFrom(body), auth = null, creationOrigin = null } = {}) {
