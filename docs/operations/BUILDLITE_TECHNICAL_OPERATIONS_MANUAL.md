@@ -214,6 +214,20 @@ PostgreSQL 18 (Render-managed)
 | **Clerk** | Identity: sign-in, sign-up, invitations, verified email | [V] `@clerk/express`, `@clerk/react`, `authAdapters.js` | Instances per environment (dev/prod keys), allowed origins/redirects, sign-in methods, administrators: **VERIFY** |
 | **Cloudflare** | **Not referenced anywhere in the repository** [V] | — | Role (DNS, proxy/WAF, registrar) and domains covered: **VERIFY** |
 
+#### Current hosted inventory after infrastructure housekeeping (1 December 2026) [O]
+
+Product Owner-reported. This supersedes the service names above for current operations; deployment, backup and recovery procedures are unchanged.
+
+| Provider | Current (retained) | Permanently retired |
+|---|---|---|
+| **Render** | Project **BuildLite - Production**: `buildlite-pilot-api` (Frankfurt) and `buildlite-pilot-db` (Frankfurt), database `buildlite_pilot` | Project BuildLite Demo — JB Homes (`buildlite-demo-jb-api`, `buildlite-demo-jb-db`); Oregon `buildlite-po` web service, `buildlite-po-db` database and suspended `buildlite-po-api` web service |
+| **Netlify** | `app.buildlite.co.uk`, manual publication retained | `buildlite-demo-jb` (formerly `demo.buildlite.co.uk`); the original builtlite PO application |
+| **Clerk** | Main BuildLite authentication application | BuildLite Demo authentication application |
+| **Cloudflare** | Ten DNS records, including main application, main Clerk authentication and Resend notice email records | `demo.buildlite.co.uk` CNAME and five demo-specific Clerk authentication and email records |
+| **Resend** | Existing notice email configuration (dispatch remains suspended) | — |
+
+The hosted application remains `f823be82ab669726032494beee8bdfbeab72119f` at migration frontier 075. After housekeeping the Product Owner confirmed API health, sign-in and Welford Road operation. No GitHub branches were deleted. Historical names (for example `buildlite-po-api.onrender.com` and the JB Homes demo environment) elsewhere in this manual describe dated evidence only.
+
 ### 3.1 Required server environment variables [V `server/utils/productionConfig.js`]
 
 When `NODE_ENV=production`, the API **refuses to start** unless all of the following hold.
@@ -265,7 +279,7 @@ Never put a server secret in any `VITE_*` variable: Vite bakes these into public
 | **Automated test** | — | in-process (supertest) | `buildlite_test` (local) | Test auth adapter | Disposable fixtures | Tests only. Guard requires the name `buildlite_test` and a URL different from `DATABASE_URL` [V] |
 | **Blank-pilot rehearsal** | — | local, `NODE_ENV=production` | `buildlite_pilot_rehearsal_*` (local, empty) | — | None | Created and migrated by `npm run rehearse:blank-pilot` [V] |
 | **Owner-UAT (hosted, "owner-only")** | Netlify **VERIFY** | Render **VERIFY** | Render Postgres 18 **VERIFY name** | Clerk **VERIFY instance** | Oakfield Rise (P01 Sep-2026 Draft) and Ashfield Rise (locked Site Start) [O] | Real application use by the owner. No scripts or manual SQL |
-| **JB Homes demonstration (hosted)** | Dedicated Netlify site [O] | Dedicated Render API [O] | Dedicated Render Postgres [O] | Dedicated Clerk instance [O] | Synthetic JB Homes / mature Oak Meadow demonstration [O] | Demonstration use only. Never mix with customer or Owner-UAT data |
+| **JB Homes demonstration (hosted) — retired 1 December 2026** | Retired [O] | Retired [O] | Retired [O] | Retired [O] | Synthetic JB Homes / mature Oak Meadow demonstration [O] | Demonstration use only. Never mix with customer or Owner-UAT data |
 | **JB Homes local build databases** | — | — | `buildlite_demo_jb_homes`, `buildlite_demo_jb_homes_mature_rehearsal` (local) | Synthetic users not in Clerk | Synthetic | Historical build tools only (§14.3) |
 | **Future pilot customer** | New Netlify site | New Render service | New Render Postgres | New Clerk production instance | Customer data | Under full release controls (§8). Isolation model is a product-owner decision (§15) |
 | **Staging** | — | — | — | — | — | **Does not exist.** It is only mentioned in code comments |
@@ -764,6 +778,10 @@ BuildLite is **not externally pilot-ready** (`CURRENT_STATE.md`, GP-PILOT-05) [O
 
 ## 12. Current deployment / release matrix
 
+### 1 December 2026 infrastructure housekeeping [O]
+
+Product Owner retired the JB Homes demonstration environment, the Oregon `buildlite-po` services and database, the original Netlify PO application, the demo Clerk application and the demo DNS records. Main is now the only hosted environment: Render project BuildLite - Production (`buildlite-pilot-api`, `buildlite-pilot-db`, Frankfurt, database `buildlite_pilot`) and Netlify `app.buildlite.co.uk`. Application `f823be8` and frontier 075 are unchanged; API health, sign-in and Welford Road operation confirmed. Inventory in §3. Release, backup and recovery procedures are unchanged.
+
 ### 1 December 2026 current Main release [O]
 
 Product Owner reports commit `f823be82ab669726032494beee8bdfbeab72119f` deployed on Render (manual commit selection) and Netlify (manual publication); Main `buildlite_pilot` migration frontier **075**. Migrations 074 and 075 (Phase 2A.2 and 2B) and the Phase 2C and direct VO cost-code releases (Category A, no migration) are included. Hosted acceptance evidence is in `CURRENT_STATE.md` (current checkpoint) and the dated UAT supplement. Notice dispatch remains suspended; no activation is authorised. This is reported operational evidence, not a new live inspection in this documentation task. The section 8 A/B/C procedure is unchanged.
@@ -988,6 +1006,10 @@ Each item must be answered from the provider dashboards or by the Product Owner.
 ---
 
 ## 16. Maintenance procedure and log
+
+### 1 December 2026 - infrastructure housekeeping record
+
+Recorded Product Owner-reported retirement of demo and obsolete hosted infrastructure (§3 current inventory, §4.1, §12). Documentation only; no procedure, gate or configuration change.
 
 ### 1 December 2026 - version 1.3
 

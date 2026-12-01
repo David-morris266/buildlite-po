@@ -8,6 +8,7 @@ const {dateOnly}=require('./paymentCertificateTimetable');
 const preparation=require('./paymentNoticePreparation');
 const storage=require('./commercialDocumentStorage');
 const {companyMailbox}=require('./noticeEmailTransport');
+const {composeNoticeEmail}=require('./paymentNoticeEmail');
 const RETRY_WINDOW_MS=23*3600000;
 const retryKey=j=>`buildlite-notice/${j.id}${Number(j.envelope_revision)>1?'/revision-'+j.envelope_revision:''}`;
 const withinRetryWindow=(started,now=Date.now())=>!!started&&now-new Date(started).getTime()<RETRY_WINDOW_MS;
@@ -181,9 +182,7 @@ async function publishIssue(j,{render,signal}={}){
     await db.query("UPDATE package_payment_notices SET status='issued',version=version+1,updated_by=$3,updated_at=NOW() WHERE client_id=$1 AND id=$2",[i.client_id,n.id,auth.displayName]);
     const sha256=crypto.createHash('sha256').update(binary).digest('hex');
     const envelope={jobId:j.id,envelopeRevision:j.envelope_revision,from:companyMailbox(policy.settings.displayName,policy.settings.fromEmail),to:recipient.email,replyTo:policy.settings.replyTo,
-      subject:`${built.payload.presentation.payer.name} - Payment Notice ${built.reference}`,
-      text:`${policy.settings.displayName}\n\nPayment Notice ${built.reference} is attached.\nNotified sum: GBP ${Number(i.notified_sum).toFixed(2)}.\n${i.basis}\n\nReplies are monitored at ${policy.settings.replyTo}.`,
-      filename:`${built.reference}.pdf`,attachmentSha256:sha256,policyId:policy.id,recipientId:recipient.id};
+      ...composeNoticeEmail({payload:built.payload,reference:built.reference,notifiedSum:i.notified_sum,basis:i.basis,certificateNumber:certificate.certificate_number,sender:policy.settings}),attachmentSha256:sha256,policyId:policy.id,recipientId:recipient.id};
     const doc=await storage.insert(db,{clientId:i.client_id,developmentId:certificate.development_id,packageId:i.package_id,certificateId:i.certificate_id,documentType:i.authority.documentType,
       documentReference:built.reference,sourceAuthorityType:'issued_payment_notice_dispatch',sourceAuthorityId:snapshot.id,
       sourceSnapshotIds:{...built.sourceSnapshotIds,paymentNoticeId:n.id,paymentNoticeIssuedSnapshotId:snapshot.id,dispatchJobId:j.id},documentSchemaVersion:3,

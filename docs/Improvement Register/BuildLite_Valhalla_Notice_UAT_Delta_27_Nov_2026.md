@@ -1499,3 +1499,69 @@ Codex independent review: GO for commit and Category A deployment. Independent v
 Retained minor presentation finding (for subsequent improvement; not expanded in this release): a line with an existing canonical ID can display "Package cost code confirmed" even when the current package authority is inactive or ambiguous. Server Submit safeguards (active tenant Cost Code Master identity required) remain effective.
 
 Commit and push authorised from the buildlite-V1-1 main checkout; deployment held. Category A application-only release; no migration or configuration change; frontier remains 075. Master Improvement Register unchanged; PO-001 remains outstanding; notice dispatch suspended; Wave C3 paused.
+
+## 1 December 2026: Phase 3 Outbox and email polishing (local, awaiting independent review)
+
+Baseline `c47348f` (hosted application `f823be8`, frontier 075). Usability and presentation polishing of the Slice 3 Outbox; the dispatch architecture is unchanged. No migration, configuration change, hosted access, live email or dispatch activation.
+
+### Implemented
+
+- **Outbox register:** compact seven-column register (development and subcontractor, certificate, notified sum, notice deadline, status, actions) with no forced minimum width; no page or table overflow at 1366px. Long development and subcontractor names truncate with the full name on hover. UK dates (for example 30 Nov 2026); deadline flags (Due soon, Due today, Deadline passed); an urgency edge for open notices.
+- **Status clarity:** distinct labels for Prepared, Preparing, Queued, Issuing, Issued internally, Sending, Provider accepted, Delivered to mailbox, Submission uncertain, Action required, Failed or bounced, Rejected · not sent, Issue failed and Manual route. A "Held · dispatch suspended" indicator and a page banner appear while operations or company suspension applies.
+- **Filters:** status groups with counts (All open, Action required, Prepared, In progress, Sent and closed, All), development filter and subcontractor/certificate search.
+- **Notice detail and preview:** one Details panel per notice showing status explanation and next step, recipient and authority, delivery history (UK date-time), and only the actions relevant to the notice state and the user's authority. The issued PDF previews inline (read-only) with Open in new tab and Download. Release is a single control (tick and Release selected). Unavailable release or manual recovery is explained (for example "Submission outcome must be verified first; BuildLite never resends automatically") instead of showing dead buttons.
+- **Email wording:** new pure `paymentNoticeEmail` composer for subcontractor-facing subject, body and attachment name in concise UK commercial language; no internal or provider terminology. Applies only to newly issued notices: envelopes are frozen at issue, so previously issued emails are not re-worded. Example (Welford Road):
+  - Subject: `Valhalla Homes Ltd Payment Notice PN-S0017-006 - Welford Road - Certificate 6`
+  - Attachment: `Payment Notice PN-S0017-006 - Welford Road - Certificate 6.pdf`
+  - Body: greeting; development; subcontract order (PO and description); certificate and valuation date; notified sum in £; basis of calculation; final date for payment; reply route; signed by the company sender for and on behalf of the payer.
+- **Company settings:** moved from the Outbox page bottom into a "Notice and email settings" tab (company settings permission only). Grouped as Email readiness (operations controls distinguished from company settings, with no fallback sender), Sender and replies, Release and deadlines, Advanced operational controls (company emergency suspension, collapsed), and Contractual notice recipients (now listing current recipients). Inline validation mirrors the server policy rules; entries are kept on failure; save feedback with UK timestamp; unsaved-changes indicator.
+
+### Safeguards retained
+
+Preparation, approval, release, issue, dispatch and recipient authority; server validation and permission checks; deadline calculation; tenant isolation; idempotency, uncertain-response and no-automatic-resend controls; immutable issued documents, envelopes and delivery audit history are all unchanged. Provider acceptance and mailbox delivery are still stated not to prove contractual service. Company and global dispatch remain suspended; no provider credentials or hosted configuration changed; no emails sent. Pay Less automation and exceptional pre-approval notice authority are not implemented. The manual certificate Notices workflow (including manual Pay Less) is unchanged. Phase 2A/2B calculations, PO-001 and Wave C3 are untouched.
+
+### Verification
+
+- Server: 49/50 affected notice suites on guarded `buildlite_test` (email composer, dispatch, preparation, RBAC lifecycle, commercial notice documents, readiness, document corrections, approval evaluation). The single failure, "production intended-payment decisions enable Pay Less review and preparation only after confirmation" (`paymentNoticeReadiness.test.js`), fails identically at clean baseline `c47348f`; it is pre-existing and unrelated. Email composer 3/3 and dispatch 10/10 re-run after the final wording change.
+- Client: 63/63 across NoticeOutbox, NoticeOutboxSettings, PaymentCertificateNotices and PaymentApprovalRun.
+- Actual browser interaction (Chromium, 1366px, 100%) on the real components against an isolated Outbox API with a realistic 12-notice population (three developments, long subcontractor names, every state, overdue/today/approaching deadlines, credit sums). Policy saves were validated by the real server `validatePolicy`; the preview showed a genuine Payment Notice PDF rendered by the production template. Verified: register without overflow; filters; inline PDF preview; release of a notice with newly verified recipient confirmation and reason, refreshing to Queued; unavailable-action explanations; settings validation error, retained entries and successful save. No database, provider or email was used.
+- Production build and git diff --check passed.
+
+Screenshots (1 December 2026 implementation, distinct from earlier iterations): [register](../design/phase3-outbox-register-2026-12-01.png), [notice detail and PDF preview](../design/phase3-outbox-notice-detail-preview-2026-12-01.png), [release with recipient confirmation](../design/phase3-outbox-release-recipient-2026-12-01.png), [dispatch history filter](../design/phase3-outbox-dispatch-history-2026-12-01.png), [notice and email settings](../design/phase3-notice-settings-2026-12-01.png).
+
+### Limitations and open points
+
+- Delivery history shows events the server records; the Outbox API does not expose the notice reference or sent email subject, so search covers development, subcontractor and certificate only.
+- **Product decision (1 December 2026):** retain the existing manual certificate Notices workflow separately from the automated Outbox. Their interaction is to be revisited during Slice 4; Phase 3 scope is not expanded.
+- Not yet verified against hosted data or in the full signed-in application shell; recommended for hosted UAT after deployment approval.
+
+Intended files: client/src/components/NoticeOutbox.jsx; client/src/components/NoticeOutbox.test.jsx; client/src/components/NoticeOutboxSettings.jsx (new); client/src/components/NoticeOutboxSettings.test.jsx (new); client/src/components/noticeOutboxFormat.js (new); client/src/components/notice-outbox.css; server/services/paymentNoticeEmail.js (new); server/services/paymentNoticeDispatch.js; server/test/paymentNoticeEmail.test.js (new); the five dated screenshots above; this supplement; CURRENT_STATE.md (checkpoint reference and infrastructure record); docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md (1 December 2026 infrastructure housekeeping record only).
+
+No commit, push, deployment, migration or hosted access. Master Improvement Register workbook unchanged.
+
+## 1 December 2026: Phase 3 independent review corrections (local, awaiting targeted closeout)
+
+Codex independent review of the uncommitted Phase 3 implementation (baseline `c47348f`): STOP pending two focused corrections, with confirmations on permissions, tenant isolation, segregation, recipient authority, frozen envelopes/hashes/dispatch keys, authenticated PDF access, email composition, server-authoritative deadlines and the infrastructure record (10/10 client, 13/13 server). Product decision recorded: the manual certificate Notices workflow remains separate from the Outbox and is revisited in Slice 4.
+
+### Corrections
+
+- **P1 hidden selections:** changing the status group, development filter or search now clears selections. Selections are reconciled after every refresh against notices that are visible and still eligible. Release submits only visible, eligible selections, and the button count equals exactly the notices submitted. After release, successfully released notices leave the selection; failed notices stay selected only while they remain visible and eligible. Partial outcomes show both the released count and each failure reason. Hidden notices can never be released. A defect found while testing (a successful refresh cleared the partial-failure message) was corrected by refreshing before reporting the outcome.
+- **P2 manual recovery:** `manual_recovered` (set by migration 073 when a manual draft is created, before issue or service) now stays in All open and Action required as "Manual completion required", with next-step guidance and a "Complete in certificate Notices" link. "Sent and closed" is renamed "Dispatch history"; provider-accepted and delivered states state explicitly that they are not contractual completion or proof of service.
+- **Suspension wording:** distinct messages for dispatch switched off by operations (release refused), company suspension (release unavailable: checkboxes disabled with the reason, matching the server's `authorityProblem` rejection) and platform suspension (release authorised into a held queue; nothing issued or emailed until dispatch resumes). Released notices under suspension show "Held · email suspended". Server suspension and authority behaviour are unchanged.
+- **Ordering:** server order (exceptions first, then deadline) is retained; overdue and due-today open notices are lifted to the top. No wider sorting redesign.
+
+### Verification
+
+- Client: 69/69 across NoticeOutbox (including new tests for development/search/status filter clearing, refresh reconciliation, partial success, manual recovery, company/platform/off suspension and urgent ordering), NoticeOutboxSettings, PaymentCertificateNotices and PaymentApprovalRun. No server code changed in this correction.
+- Actual browser (Chromium, 1366px) on the isolated harness: company suspension disables release with the explanation; under platform suspension five eligible notices selected, then a development filter change cleared the selection to zero; a real-click release of two notices produced one success (Queued, held) and one failure (reason shown, still selected, count 1); manual recovery appears under Action required with the completion link. Production build and git diff --check passed.
+- Screenshots regenerated (1 December 2026): [register](../design/phase3-outbox-register-2026-12-01.png), [notice detail and PDF preview](../design/phase3-outbox-notice-detail-preview-2026-12-01.png), [release with recipient confirmation](../design/phase3-outbox-release-recipient-2026-12-01.png), [dispatch history](../design/phase3-outbox-dispatch-history-2026-12-01.png), [manual recovery](../design/phase3-outbox-manual-recovery-2026-12-01.png), [partial release](../design/phase3-outbox-partial-release-2026-12-01.png), [company suspension](../design/phase3-outbox-company-suspension-2026-12-01.png), [settings](../design/phase3-notice-settings-2026-12-01.png).
+
+Changed in this correction: client/src/components/NoticeOutbox.jsx, NoticeOutbox.test.jsx, notice-outbox.css, the regenerated and three new screenshots (the sent-filter image is replaced by dispatch-history), and this supplement. Accepted layouts, email composer and infrastructure documentation preserved. Both dispatch suspensions remain enabled; no migration, hosted access, email, commit or push.
+
+### Phase 3 final independent acceptance - 1 December 2026
+
+Codex independent closeout: **GO for commit and Category A deployment**; both previous blockers resolved; no remaining material findings. Accepted: hidden-selection and partial-release handling verified; manual recovery remains actionable; Dispatch history terminology; suspension presentation matches server authority; urgent deadline prioritisation. Independent focused client tests 16/16 passed. Previous commercial, contractual and security acceptance remains applicable.
+
+Nonblocking observation retained: a separately requested manual Refresh clears the previous failure banner. No further correction required.
+
+Commit/push of the 20 intended files authorised from the buildlite-V1-1 main checkout (baseline `c47348f`). Deployment not authorised by this record. Category A application-only; no migration or configuration change; frontier 075; hosted application remains `f823be8`. Both notice dispatch suspensions remain enabled. Hosted Product Owner acceptance remains outstanding. Master Improvement Register unchanged; Wave C3 paused; PO-001 outstanding; Slice 4 deferred.

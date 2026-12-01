@@ -6,6 +6,8 @@ Read this section first. Entries below it are dated history. Detailed acceptance
 
 **Baseline.** Branch `buildlite-V1-1` at `f823be82ab669726032494beee8bdfbeab72119f` is the current authorised development baseline. Product Owner reports it deployed on Render (manual commit selection) and Netlify (manual publication); `buildlite_pilot` migration frontier **075**. Hosting controls are unchanged (see below and Operations Manual section 8).
 
+**Hosted infrastructure (1 December 2026 housekeeping, Product Owner-reported).** Main is the only hosted environment: Render project BuildLite - Production (`buildlite-pilot-api` and `buildlite-pilot-db`, Frankfurt, database `buildlite_pilot`), Netlify `app.buildlite.co.uk` (manual publication), the main Clerk application, and the existing Resend notice configuration. The JB Homes demo environment, the Oregon `buildlite-po` services and database, the original Netlify PO application, the demo Clerk application and the demo DNS records are permanently retired; ten Cloudflare DNS records remain. API health, sign-in and Welford Road operation were confirmed afterwards. No GitHub branches were deleted. Inventory: Operations Manual §3.
+
 **Phase 2 commercial programme (Valhalla Homes / Welford Road pilot).** Evidence is in the supplement sections named here.
 
 - **Phase 2A** (2A.1 certification and authority integrity; 2A.2 credit retirement at Lock, combined/lock-only approval consistency, zero-net safeguards, migration 074): independent closeout GO and CVR numerical acceptance recorded under "Phase 2A.1 accepted commit checkpoint" and "Phase 2A.2 independent closeout and commit checkpoint".
@@ -17,7 +19,7 @@ Read this section first. Entries below it are dated history. Detailed acceptance
 
 **Next and parked work**
 
-- **Next:** Phase 3, Outbox and email polishing (building on [Slice 3](docs/operations/Payment_Notice_Dispatch_Slice_3.md)). It has not started and its scope is to be confirmed with the Product Owner.
+- **In progress:** Phase 3, Outbox and email polishing (building on [Slice 3](docs/operations/Payment_Notice_Dispatch_Slice_3.md)). Implemented locally on 1 December 2026 and awaiting independent review, commit and deployment approval; dispatch remains suspended. See the supplement entry "1 December 2026: Phase 3 Outbox and email polishing".
 - **PO-001**, multi-cost-code subcontract packages, is a **commercial launch requirement**, outstanding. Alternative-code direct VO creation remains withheld pending its design (supplement, "Finding C").
 - **Wave C3** remains PAUSED. **Slice 4** (Pay Less and exceptional pre-approval notice authority) remains deferred. **Notice dispatch** remains suspended.
 - **Master Improvement Register:** consolidation follows the current polishing programme. The workbook (v1.0) is unchanged until then.
