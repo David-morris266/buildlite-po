@@ -367,7 +367,16 @@ BL-038B implements the CE model / override / audit. BL-038C implements the close
 
 ## 7. Near-term sequencing
 
-### Internal / single-operator commercial development (current recommendation)
+### Current sequencing - 1 December 2026
+
+Authoritative current status is the "Current checkpoint" in `CURRENT_STATE.md`. This file's commercial policy (sections 1, 4 and 6) is unchanged by the sequencing below.
+
+- The Phase 2A, 2B and 2C commercial programme is implemented and accepted on the hosted pilot. Baseline `f823be8`, frontier 075. Its accepted commercial decisions, forecast methodology, limitations and evidence are recorded in the dated UAT supplement `docs/Improvement Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md`.
+- **Next:** Phase 3, Outbox and email polishing.
+- **PO-001**, multi-cost-code subcontract packages, is a commercial launch requirement. One contractual package, Variation Account and monthly certificate, with cost-code allocation flowing once from source facts; the wider design is still required (supplement, "Historical multi-cost-code discovery").
+- Wave C3 PAUSED; Slice 4 deferred; notice dispatch suspended; Master Improvement Register consolidation after the current polishing programme.
+
+### Historical: internal / single-operator commercial development (BL-037 to BL-038 sequence)
 
 ```
 BL-037A  Authoritative Draft CVR membership command  BANKED

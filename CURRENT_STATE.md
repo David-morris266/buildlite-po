@@ -1,5 +1,28 @@
 # BuildLite Current State
 
+## Current checkpoint - 1 December 2026
+
+Read this section first. Entries below it are dated history. Detailed acceptance evidence, accepted limitations and outstanding improvements are in the dated UAT supplement [`BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md`](docs/Improvement%20Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md); this section summarises and references it rather than duplicating it.
+
+**Baseline.** Branch `buildlite-V1-1` at `f823be82ab669726032494beee8bdfbeab72119f` is the current authorised development baseline. Product Owner reports it deployed on Render (manual commit selection) and Netlify (manual publication); `buildlite_pilot` migration frontier **075**. Hosting controls are unchanged (see below and Operations Manual section 8).
+
+**Phase 2 commercial programme (Valhalla Homes / Welford Road pilot).** Evidence is in the supplement sections named here.
+
+- **Phase 2A** (2A.1 certification and authority integrity; 2A.2 credit retirement at Lock, combined/lock-only approval consistency, zero-net safeguards, migration 074): independent closeout GO and CVR numerical acceptance recorded under "Phase 2A.1 accepted commit checkpoint" and "Phase 2A.2 independent closeout and commit checkpoint".
+- **Phase 2B** (cumulative variation certification and governed forecast minimums, migration 075): independent closeout GO; hosted functional and usability acceptance at `a9a0d09`, frontier 075, recorded under "Phase 2B hosted acceptance and Phase 2C discovery/design - 30 November 2026". The accepted forecast methodology and Certificate 4 commercial bridge are recorded there and are not restated here.
+- **Phase 2C** (unified Variation Account register, cumulative claim/assessment and claim amendment, historical certificate authority presentation, governed PO terms reference, Category A): owner-reported hosted UAT of Certificates 4 and 5 passed, including CVR/register reconciliation and verified Certificate 5 authority retirement (GBP 8,000 granted less GBP 7,000 retired = GBP 1,000 effective). See "Owner-reported hosted acceptance, 30 November and 1 December" and "final consolidated Phase 2C commit acceptance". Final Phase 2C hosted acceptance is concluding.
+- **Direct VO cost-code correction (`f823be8`):** hosted S0017/VO-0001 was recovered without recreation, then approved and issued for GBP 1,750 against cost code 5571. The root cause, read-only hosted diagnostic and release record are under the two "1 December 2026" direct VO entries.
+
+**Accepted limitations and outstanding improvements** are listed in the supplement, not here. They include commercial-only exceptional authority without cash, governed historical credit reconciliation, audited unwind of substituted authority, archived-PO terms wording, contractor references for existing variations, and the confirmed-badge presentation finding for inactive or ambiguous package authority.
+
+**Next and parked work**
+
+- **Next:** Phase 3, Outbox and email polishing (building on [Slice 3](docs/operations/Payment_Notice_Dispatch_Slice_3.md)). It has not started and its scope is to be confirmed with the Product Owner.
+- **PO-001**, multi-cost-code subcontract packages, is a **commercial launch requirement**, outstanding. Alternative-code direct VO creation remains withheld pending its design (supplement, "Finding C").
+- **Wave C3** remains PAUSED. **Slice 4** (Pay Less and exceptional pre-approval notice authority) remains deferred. **Notice dispatch** remains suspended.
+- **Master Improvement Register:** consolidation follows the current polishing programme. The workbook (v1.0) is unchanged until then.
+- **User handbook:** location remains unconfirmed. No replacement handbook has been created.
+
 ## Established deployment controls - 26 November 2026
 
 Established hosting control (Product Owner confirmed 26 November 2026): Render is ALWAYS deployed manually by selecting a specific commit. Netlify builds automatically after a push, but publication is manual. A push or successful Netlify build is not a live release. For schema releases, migrate before selecting the new Render commit, then manually publish the matching Netlify build after API readiness. Historical migration 073 instructions below are superseded by the owner-reported 27 November checkpoint: e99576907426e9acd7e3f5e60e1487f0a0cf37eb deployed, frontier 073 and API healthy. Controlled UAT subsequently demonstrated automatic preparation; both dispatch suspensions remain enabled and provider approval remains false. No hosted action or activation is performed by this documentation/document-correction commit.

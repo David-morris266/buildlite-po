@@ -2,12 +2,12 @@
 
 | Item | Value |
 |---|---|
-| Version | 1.2 |
-| Date | 26 November 2026 |
+| Version | 1.3 |
+| Date | 1 December 2026 |
 | Repository | GitHub `David-morris266/buildlite-po` (historic name `dmcc-cvr-system`) |
 | Branch | `buildlite-V1-1` |
-| Release checkpoint | `d0cb885231596dababbcc079c47e18d41c363425`; Main Render and Netlify aligned [O]. Earlier source descriptions retain their dated evidence; see section 12 |
-| Migration frontier in repository | `072_payment_notice_preparation.sql` |
+| Release checkpoint | `f823be82ab669726032494beee8bdfbeab72119f`; Main Render and Netlify reported deployed [O]. Earlier source descriptions retain their dated evidence; see section 12 |
+| Migration frontier in repository | `075_cumulative_variation_assessment.sql` (Main `buildlite_pilot` reported at 075 [O]) |
 | Audience | Product Owner; a software engineer taking over BuildLite |
 | Owner | Product Owner (David Morris) |
 
@@ -55,7 +55,7 @@ This manual covers technical operations. It does not replace these documents:
 
 | Document | Authority for |
 |---|---|
-| `AGENTS.md` | Operating boundaries for any human or AI working in the repo |
+| `AGENTS.md` | Shared developer instructions, reading hierarchy and operating boundaries for any human or AI working in the repo (`CLAUDE.md` imports it) |
 | `docs/PRODUCT_CONSTITUTION.md` | Product intent, settled decisions and the deferred register |
 | `CURRENT_STATE.md` | Implementation and UAT status log. The newest entries are at the top |
 | `docs/DATABASE.md` | Persistence boundary and per-table history |
@@ -64,7 +64,7 @@ Section 8 is the single authoritative release procedure, settled by the Product 
 
 ### 0.3 Historical operational instructions
 
-README, DATABASE and migration documentation now refer to section 8. Older phase-0 logs, continuity checkpoints and exported manual editions are historical only: never follow their hosted seed steps or universal fresh-restore requirements. Existing environments must never be seeded as part of deployment. The current migration frontier is 072; earlier frontiers elsewhere in this manual describe dated incidents, not today's release target.
+README, DATABASE and migration documentation now refer to section 8. Older phase-0 logs, continuity checkpoints and exported manual editions are historical only: never follow their hosted seed steps or universal fresh-restore requirements. Existing environments must never be seeded as part of deployment. The current migration frontier is 075; earlier frontiers elsewhere in this manual describe dated incidents, not today's release target.
 
 ---
 
@@ -764,7 +764,11 @@ BuildLite is **not externally pilot-ready** (`CURRENT_STATE.md`, GP-PILOT-05) [O
 
 ## 12. Current deployment / release matrix
 
-### 26 November 2026 successful Main release [O]
+### 1 December 2026 current Main release [O]
+
+Product Owner reports commit `f823be82ab669726032494beee8bdfbeab72119f` deployed on Render (manual commit selection) and Netlify (manual publication); Main `buildlite_pilot` migration frontier **075**. Migrations 074 and 075 (Phase 2A.2 and 2B) and the Phase 2C and direct VO cost-code releases (Category A, no migration) are included. Hosted acceptance evidence is in `CURRENT_STATE.md` (current checkpoint) and the dated UAT supplement. Notice dispatch remains suspended; no activation is authorised. This is reported operational evidence, not a new live inspection in this documentation task. The section 8 A/B/C procedure is unchanged.
+
+### 26 November 2026 historical Main release [O]
 
 Product Owner reports migration 072 deployment successful: commit `d0cb885231596dababbcc079c47e18d41c363425`, Render and Netlify aligned, Main `buildlite_pilot` migration frontier **072**, API health **ready**. `BUILDLITE_NOTICE_PREPARATION_ENABLED` remains **false/unset**. This is reported operational evidence, not a new live inspection in this documentation task. No automatic preparation, issue, email or Slice 3 activation is authorised. Wave C3 remains PAUSED. Other environments retain their last dated evidence below.
 
@@ -985,6 +989,10 @@ Each item must be answered from the provider dashboards or by the Product Owner.
 
 ## 16. Maintenance procedure and log
 
+### 1 December 2026 - version 1.3
+
+Documentation-only refresh: release checkpoint `f823be8` and migration frontier 075 recorded in the header, §0.3 and §12 from Product Owner-reported evidence. No procedure, gate, configuration or hosted change. The section 8 A/B/C release procedure is unchanged.
+
 ### 26 November 2026 - deployment control clarification
 
 Product Owner confirmed Render manual deployment of a selected commit and Netlify automatic builds/manual publication. Recorded as established policy in section 8.5 and governing instructions. The one-off external-connection migration 073 instructions were superseded after connection failure and the owner-reported successful 073 release; see section 8.5. Documentation only; no hosted actions or activation.
@@ -1045,4 +1053,4 @@ _(Append release records using the §12 template and incident records using §10
 | PDFs and branding | `server/puppeteer.config.cjs`, `server/services/commercialDocumentRenderer.js`, `commercialDocumentStorage.js`, `tenantBranding.js`; migrations `030`, `066` |
 | Dangerous and historical tools | `server/scripts/seed.js`, `reset-dev-data.js`, `server/services/devReset.js`, `server/routes/developerRoutes.js`, `server/scripts/prepare-/enrich-/accept-jb-homes-*.js` |
 | Tests | `server/test/` (incl. `rbacIdentityFoundation.test.js`, `siteStartPeriodFoundation.test.js`, `testDatabaseGuard.test.js`, `hostedReadiness.test.js`), `server/utils/testDatabaseGuard.js`, `client/vite.config.js` |
-| Governance and status | `AGENTS.md`, `CURRENT_STATE.md` (24 Oct checkpoint and retained GP-PILOT history), `PROJECT_SPINE.md`, `docs/PRODUCT_CONSTITUTION.md`, `docs/DATABASE.md`, `docs/HOSTED_PILOT_RUNBOOK.md`, `docs/Continuity and handovers/BuildLite_Continuity_Handover_07_Oct_2026.md`, `docs/Continuity and handovers/BuildLite_Continuity_Handover_24_Oct_2026.md` |
+| Governance and status | `AGENTS.md`, `CURRENT_STATE.md` (current checkpoint first; dated history retained), `PROJECT_SPINE.md`, `docs/PRODUCT_CONSTITUTION.md`, `docs/DATABASE.md`, `docs/HOSTED_PILOT_RUNBOOK.md`, `docs/Continuity and handovers/BuildLite_Continuity_Handover_07_Oct_2026.md`, `docs/Continuity and handovers/BuildLite_Continuity_Handover_24_Oct_2026.md` |

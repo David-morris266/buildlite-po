@@ -1,11 +1,16 @@
 # BuildLite Agent Rules
 
-Before investigating, planning, or changing BuildLite, read and obey:
+This file is the single shared developer instruction source for every agent (`CLAUDE.md` imports it). Keep rules here rather than in tool-specific files.
 
-- `docs/PRODUCT_CONSTITUTION.md`
-- `CURRENT_STATE.md`
-- `PROJECT_SPINE.md`
-- `docs/DATABASE.md`
+## Reading hierarchy
+
+Read current checkpoints first; consult detailed history only when the task needs it.
+
+1. **Current position:** the top "Current checkpoint" section of `CURRENT_STATE.md` and of `PROJECT_SPINE.md`. Older dated entries below them are historical evidence, not current instructions.
+2. **Durable intent and settled decisions:** `docs/PRODUCT_CONSTITUTION.md` (§1 principles, §6 human decisions, §7 sequencing) before planning a slice.
+3. **Persistence and operations:** `docs/DATABASE.md`; for release, migration, backup or recovery, `docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md` section 8 (single A/B/C procedure) and section 7.
+4. **Detailed evidence:** the dated UAT supplement named in the current checkpoint (currently `docs/Improvement Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md`) for acceptance evidence, accepted limitations and outstanding improvements; the Master Improvement Register workbook for the backlog.
+5. **Historical only:** continuity handovers, older register versions and deltas, print exports and the external `BuildLite Master Documentation` folder. They add no instructions or release gates unless promoted into the documents above.
 
 ## Product invariants
 
@@ -17,10 +22,20 @@ Before investigating, planning, or changing BuildLite, read and obey:
 - Preserve settled Prelims and Selling Costs replacement-adjustment rules.
 - Hawthorn Gardens is a protected client-chart known-answer end-to-end UAT. Do not discard, normalise, or remap it.
 
+## Working principles
+
+- Routine QS workflows must be at least as efficient as Excel. Governance must not add unnecessary routine user steps, duplicate entry or mandatory extra confirmations.
+- Reproduce a defect before correcting it wherever practical.
+- Test with realistic production-shaped fixtures (for example, label-form cost-code references as hosted data stores them), not only simplified fixtures.
+- Verify actual browser interaction states, including editing, saving, reloading and error states, for user-facing changes.
+- Apply proportionate testing and independent review: focused tests for the change, broader regression where risk warrants it. Roles are assigned per task; any agent may implement or review as directed.
+- Start each new assignment from the current authorised development baseline recorded in the current checkpoint, not from an older branch or worktree.
+- Maintain the shared repository documentation (this file, CURRENT_STATE, Spine, Constitution, Operations Manual, dated UAT supplement) rather than creating competing records.
+
 ## Operating boundaries
 
 - `buildlite_clone` is SELECT-only unless a human explicitly approves a controlled write.
-- Never commit/bank or push without explicit instruction. Never silently start the next slice.
+- Never commit/bank, push, deploy, migrate or write to any hosted system without explicit authorisation. Hosted evidence is gathered only through guarded read-only diagnostics run with approval. Never silently start the next slice.
 - Stop for genuine product-owner decisions, human UAT, clone writes, commit/bank, push, or deployment.
 - Within an approved slice, proceed autonomously through safe investigation, implementation, focused tests, and test-failure fixes.
 - Preserve unrelated worktree changes. Never stage unrelated dirty files, UAT material, forensic scripts, build output, or local environment files.

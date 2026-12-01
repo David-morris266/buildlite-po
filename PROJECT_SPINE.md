@@ -1,5 +1,16 @@
 # BuildLite Project Spine
 
+## Current checkpoint - 1 December 2026
+
+Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint, and evidence is in the dated UAT supplement it references.
+
+- **Baseline:** `buildlite-V1-1` at `f823be82ab669726032494beee8bdfbeab72119f`, reported deployed on Render and Netlify; migration frontier **075**. Start new assignments from this baseline.
+- **Completed:** the Phase 2A, 2B and 2C commercial programme (certification and authority integrity, credit retirement, cumulative variation certification, governed forecast minimums, unified Variation Account and certificate presentation). Accepted on the Valhalla Welford Road pilot. The direct VO cost-code correction recovered and issued hosted S0017/VO-0001 for GBP 1,750 against cost code 5571.
+- **Next:** Phase 3, Outbox and email polishing. Not started; scope to be confirmed.
+- **Commercial launch requirement:** PO-001, multi-cost-code subcontract packages (outstanding).
+- **Parked:** Wave C3 PAUSED; Slice 4 (Pay Less and exceptional pre-approval notice authority) deferred; notice dispatch suspended. Master Improvement Register consolidation follows the polishing programme.
+- **Commercial authority is unchanged.** It is defined in `docs/PRODUCT_CONSTITUTION.md` (fixed Site Start Budget, factual System Forecast, Final Forecast = System Forecast + CE Expected Liability + Commercial Adjustment, immutable locked evidence, client-owned cost codes), plus the accepted Phase 2A/2B forecast methodology recorded in the UAT supplement.
+
 ## Established deployment controls - 26 November 2026
 
 Established hosting control (Product Owner confirmed 26 November 2026): Render is ALWAYS deployed manually by selecting a specific commit. Netlify builds automatically after a push, but publication is manual. A push or successful Netlify build is not a live release. For schema releases, migrate before selecting the new Render commit, then manually publish the matching Netlify build after API readiness. Follow Operations Manual section 8 Category B for migration 073; no fresh restore or exhaustive comparisons. No hosted action is performed by this documentation update.
@@ -126,7 +137,9 @@ Management Reporting
 
 ---
 
-## Current Development Priority
+## Historical development priority (Doc 67 persistence programme)
+
+Historical record only. The current priority is in the "Current checkpoint" section at the top of this file.
 
 Doc 67 persistence migration on branch `buildlite-V1-1`.
 
