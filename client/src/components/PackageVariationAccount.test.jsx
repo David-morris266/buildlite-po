@@ -11,7 +11,7 @@ import PackageVariationAccount from './PackageVariationAccount';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 function inputValue(element, value) {
-  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(element, value);
+  Object.getOwnPropertyDescriptor(element.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype, 'value').set.call(element, value);
   element.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
@@ -81,7 +81,7 @@ describe('PackageVariationAccount', () => {
       return [cachedCertificate];
     });
     const selects = host.querySelectorAll('select');
-    const inputs = Array.from(host.querySelectorAll('input'));
+    const inputs = Array.from(host.querySelectorAll('input,textarea'));
     await act(async () => {
       selects[0].value = 'commercial_event|ce9'; selects[0].dispatchEvent(new Event('change', { bubbles: true }));
       inputValue(inputs[0], '7000'); inputValue(inputs.at(-1), 'Allocate approved authority');
@@ -102,7 +102,7 @@ describe('PackageVariationAccount', () => {
     const item = { id: 'va1', reference: 'VA-0001', description: 'Roof variation', qsForecast: 7000, status: 'active', authority: { allocations: [] } };
     const { host, root } = await render([item], [{ sourceType: 'commercial_event', sourceId: 'ce9', reference: 'CE-HG009', availableAmount: 8000 }]);
     mocks.allocate.mockResolvedValue({ ok: true }); mocks.refresh.mockRejectedValue(new Error('Certificate refresh failed'));
-    const selects = host.querySelectorAll('select'), inputs = Array.from(host.querySelectorAll('input'));
+    const selects = host.querySelectorAll('select'), inputs = Array.from(host.querySelectorAll('input,textarea'));
     await act(async () => { selects[0].value = 'commercial_event|ce9'; selects[0].dispatchEvent(new Event('change', { bubbles: true })); inputValue(inputs[0], '7000'); inputValue(inputs.at(-1), 'Allocate approved authority'); });
     await act(async () => Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Link authority').click());
     expect(mocks.allocate).toHaveBeenCalledTimes(1);
@@ -118,7 +118,7 @@ describe('PackageVariationAccount', () => {
     const item = { id: 'va1', reference: 'VA-0001', description: 'Roof variation', qsForecast: 7000, status: 'active', authority: { allocations: [] } };
     const { host, root } = await render([item], [{ sourceType: 'commercial_event', sourceId: 'ce9', reference: 'CE-HG009', availableAmount: 8000 }]);
     mocks.allocate.mockRejectedValue(new Error('Allocation rejected'));
-    const selects = host.querySelectorAll('select'), inputs = Array.from(host.querySelectorAll('input'));
+    const selects = host.querySelectorAll('select'), inputs = Array.from(host.querySelectorAll('input,textarea'));
     await act(async () => { selects[0].value = 'commercial_event|ce9'; selects[0].dispatchEvent(new Event('change', { bubbles: true })); inputValue(inputs[0], '7000'); inputValue(inputs.at(-1), 'Allocate approved authority'); });
     await act(async () => Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Link authority').click());
     expect(mocks.allocate).toHaveBeenCalledTimes(1); expect(mocks.refresh).not.toHaveBeenCalled();

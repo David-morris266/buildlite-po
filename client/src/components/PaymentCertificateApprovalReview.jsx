@@ -21,7 +21,12 @@ function dateTimeLabel(value) {
   }).format(date);
 }
 
-export function VariationAuthorityItems({ items }) {
+export function approvalCoverage(item,approvalRows){
+ const history=approvalRows?.find(row=>row.assessment?.id===item.id)?.approvalHistory;
+ if(!history)return {known:false,granted:null,outstanding:null,currentOutstanding:null};
+ return {known:history.originalApprovalKnown,granted:history.grantedAtOriginalApproval,outstanding:history.outstandingAtOriginalApproval,currentOutstanding:history.currentVariationOutstanding,history};
+}
+export function VariationAuthorityItems({ items, approvalRows = null, lockedEvidence = false }) {
   if (!items.length) return null;
   return (
     <div className="po-cert-approval__authority-items" aria-label="Commercial items in this certificate">
@@ -30,13 +35,15 @@ export function VariationAuthorityItems({ items }) {
         const unsupported = Number(item.unapprovedAmount) || 0;
         const appliedSupport = assessment - unsupported;
         const sources = item.authorityClassification?.supportingSources || [];
-        const warning = unsupported !== 0;
+        const coverage=approvalCoverage(item,approvalRows),granted=coverage.granted;
+        const covered=coverage.known&&unsupported!==0&&coverage.outstanding===0;
+        const warning = unsupported !== 0&&!covered;
         return (
-          <article className={`po-cert-approval__authority-item${warning ? ' po-cert-approval__authority-item--warning' : ''}`} key={item.id}>
+          <article className={`po-cert-approval__authority-item${warning||lockedEvidence&&coverage.currentOutstanding>0 ? ' po-cert-approval__authority-item--warning' : ''}`} key={item.id}>
             <header>
               <strong>{item.variationReference || 'Variation Account item'}{item.description ? ` — ${item.description}` : ''}</strong>
               <span className={`po-status-badge po-status-badge--${warning ? 'warning' : 'approved'}`}>
-                {warning ? (appliedSupport !== 0 ? 'Partly supported' : 'Unapproved') : 'Supported'}
+                {lockedEvidence&&unsupported!==0&&!coverage.known?'Approval evidence unavailable':covered?'Exceptionally approved for payment':lockedEvidence&&coverage.known&&coverage.currentOutstanding===0?'Authority granted subsequently':warning ? (appliedSupport !== 0 ? 'Partly supported' : 'Unapproved') : 'Supported'}
               </span>
             </header>
             <dl>
@@ -51,7 +58,8 @@ export function VariationAuthorityItems({ items }) {
                   )) : formatMoneyLabel(appliedSupport)}
                 </dd>
               </div>
-              {warning ? <div className="po-cert-approval__authority-unapproved"><dt>Unapproved</dt><dd>{formatMoneyLabel(unsupported)}</dd></div> : null}
+              {coverage.known&&granted!==0?<div><dt>Exceptional Payment Authority at original approval</dt><dd>{formatMoneyLabel(granted)}</dd></div>:null}{warning ? <div className="po-cert-approval__authority-unapproved"><dt>{lockedEvidence?coverage.known?'Outstanding at original approval':'Without prior authority at lock; subsequent coverage unverified':'Unapproved'}</dt><dd>{formatMoneyLabel(lockedEvidence&&coverage.known?coverage.outstanding:unsupported)}</dd></div> : null}
+              {lockedEvidence&&coverage.history?<><div><dt>Exceptional Payment Authority granted subsequently</dt><dd>{formatMoneyLabel(coverage.history.grantedSubsequently)}</dd></div>{coverage.history.originalFormalSupport?<div><dt>Formal authority applied at original approval</dt><dd>{formatMoneyLabel(coverage.history.originalFormalSupport)}</dd></div>:null}{coverage.history.subsequentFormalSupport?<div><dt>Formal authority applied subsequently</dt><dd>{formatMoneyLabel(coverage.history.subsequentFormalSupport)}</dd></div>:null}<div><dt>Exceptional authority reversals / credit retirements</dt><dd>{formatMoneyLabel(coverage.history.subsequentReversals)} / {formatMoneyLabel(coverage.history.creditRetirements)}</dd></div><div><dt>Current locked variation certification</dt><dd>{formatMoneyLabel(coverage.history.currentLockedCertification)}</dd></div><div><dt>Current effective exceptional Payment Authority</dt><dd>{formatMoneyLabel(coverage.history.currentEffectiveExceptionalAuthority)}</dd></div><div><dt>Current effective variation authority</dt><dd>{formatMoneyLabel(coverage.history.currentEffectiveAuthority)}</dd></div><div className={coverage.currentOutstanding?'po-cert-approval__authority-unapproved':undefined}><dt>Current variation authority shortfall</dt><dd>{formatMoneyLabel(coverage.currentOutstanding)}</dd></div>{coverage.currentOutstanding==null?<div><dt>Current attribution</dt><dd role="status">{coverage.history.currentUnavailableReason||'Current attribution requires verification.'}</dd></div>:null}{coverage.history.substitutions?.length?<div><dt>Substitutions</dt><dd>{coverage.history.substitutions.map(s=><span key={s.id}>{formatMoneyLabel(s.substitutedAmount)} {s.reason}</span>)}</dd></div>:null}</>:null}
             </dl>
           </article>
         );
@@ -104,7 +112,7 @@ export default function PaymentCertificateApprovalReview({
         <div><span>Contractor Application</span><strong>{formatMoneyLabel(facts.applicationGross)}</strong></div>
         <div><span>BuildLite Assessment</span><strong>{formatMoneyLabel(totals?.grossWorksThisCertificate)}</strong></div>
         <div><span>Difference</span><strong>{signedMoney(facts.difference)}</strong></div>
-        <div className="po-cert-submit__net"><span>Net Payment</span><strong>{formatMoneyLabel(totals?.netPayment)}</strong></div>
+        <div className="po-cert-submit__net"><span>{Number(totals?.netPayment)<0?'Net credit':'Net Payment'}</span><strong>{formatMoneyLabel(totals?.netPayment)}</strong></div>
       </div>
       <p className="po-cert-submit__difference">{differenceDescription}</p>
 
@@ -122,10 +130,10 @@ export default function PaymentCertificateApprovalReview({
         <section>
           <h3>Payment calculation</h3>
           <MoneyRows rows={[
-            { label: `Retention${totals?.retentionRate != null ? ` (${Number(totals.retentionRate) * 100}%)` : ''}`, value: deductionMoney(totals?.retention) },
+            { label: `${Number(totals?.retention)<0?'Retention credit adjustment':'Retention'}${totals?.retentionRate != null ? ` (${Number(totals.retentionRate) * 100}%)` : ''}`, value: deductionMoney(totals?.retention) },
             { label: 'Recoveries', value: signedMoney(totals?.recoveryDeductionSigned) },
             { label: `VAT${totals?.vatRate != null ? ` (${Number(totals.vatRate) * 100}%)` : ''}`, value: formatMoneyLabel(totals?.vat) },
-            { label: 'Net Payment', value: formatMoneyLabel(totals?.netPayment), emphasis: true },
+            { label: Number(totals?.netPayment)<0?'Net credit':'Net Payment', value: formatMoneyLabel(totals?.netPayment), emphasis: true },
           ]} />
         </section>
 

@@ -122,7 +122,16 @@ async function getItem(clientId, id, auth, db = null) {
   ]);
   const mapped=mapItem(rows[0]);
   const authority=await require('./variationAccountAuthorityRepository').getProjection(clientId,id,auth,db);
-  return {...mapped,authority,
+  const references=(await run(`SELECT a.id,d.id decision_id,c.certificate_number approval_certificate_number,cc.certificate_number credit_certificate_number
+    FROM package_variation_account_authority_allocations a
+    LEFT JOIN package_variation_account_authority_allocations original ON original.client_id=a.client_id AND original.id=a.reverses_allocation_id
+    LEFT JOIN payment_authority_decision_lines l ON l.client_id=a.client_id AND l.id=COALESCE(a.payment_authority_decision_line_id,original.payment_authority_decision_line_id)
+    LEFT JOIN payment_authority_decisions d ON d.client_id=l.client_id AND d.id=l.decision_id
+    LEFT JOIN package_payment_certificates c ON c.client_id=l.client_id AND c.id=l.certificate_id
+    LEFT JOIN package_variation_account_certificate_assessments credit ON credit.client_id=a.client_id AND credit.id=a.credit_assessment_id
+    LEFT JOIN package_payment_certificates cc ON cc.client_id=credit.client_id AND cc.id=credit.certificate_id
+    WHERE a.client_id=$1 AND a.variation_account_item_id=$2`,[clientId,id])).rows;
+  return {...mapped,authority:{...authority,allocations:authority.allocations.map(a=>{const ref=references.find(r=>r.id===a.id);return {...a,decisionId:ref?.decision_id||null,approvalCertificateNumber:ref?.approval_certificate_number??null,creditCertificateNumber:ref?.credit_certificate_number??null};})},
     forecastHistory:forecasts.rows.map(row=>({id:row.id,priorValue:row.prior_qs_forecast==null?null:Number(row.prior_qs_forecast),newValue:Number(row.new_qs_forecast),reason:row.reason,itemVersion:Number(row.item_version),at:row.created_at,actor:{userId:row.actor_user_id,membershipId:row.actor_membership_id,providerUserId:row.actor_provider_user_id,displayName:row.actor_display_name}})),
     contractorPositionHistory:positions.rows.map(row=>({id:row.id,value:Number(row.contractor_value),contractorReference:row.contractor_reference,sourceType:row.source_type,sourceId:row.source_id,reason:row.reason,itemVersion:Number(row.item_version),at:row.created_at})),
     lifecycleHistory:lifecycle.rows.map(row=>({id:row.id,action:row.action,priorStatus:row.prior_status,newStatus:row.new_status,reason:row.reason,itemVersion:Number(row.item_version),at:row.created_at})),

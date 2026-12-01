@@ -77,8 +77,8 @@ export default function SubcontractPackageOverview({
         <section className="po-module-card po-package-next">
           <h2 className="po-matrix-section__title">Get started</h2>
           <p className="po-package-next__lead">
-            Import your plot × stage valuation matrix to unlock payment certificates
-            and commercial event tracking for this package.
+            Import a plot × stage valuation matrix to assess ordered works
+            only. Variations and Commercial Events do not require a matrix. Variation-only certification requires explicit zero ordered works confirmation.
           </p>
           <button
             type="button"

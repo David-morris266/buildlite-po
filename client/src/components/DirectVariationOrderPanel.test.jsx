@@ -8,12 +8,13 @@ vi.mock('../auth/BuildLiteAuthProvider', () => ({ useBuildLitePermission: () => 
 vi.mock('../api/variationOrders', () => ({ createDirectVariationOrder: mocks.create, listDirectVariationOrderOverlaps: mocks.overlaps }));
 vi.mock('../api/variationAccounts', () => ({ listVariationAccount: mocks.list }));
 vi.mock('./VariationOrderDrawer', () => ({ default: ({ open, variationOrder }) => open ? <div data-testid="drawer">{variationOrder.description}</div> : null }));
+vi.mock('../admin/costCodeMasterStore',()=>({listActiveCostCodesForSelect:async()=>[{id:'code-1',code:'5105',description:'Package work'},{id:'code-2',code:'5571',description:'External works'}]}));
 import DirectVariationOrderPanel from './DirectVariationOrderPanel';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 function setValue(element, value) {
-  const prototype = element.tagName === 'SELECT' ? window.HTMLSelectElement.prototype : window.HTMLInputElement.prototype;
+  const prototype = element.tagName === 'SELECT' ? window.HTMLSelectElement.prototype : element.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value);
   element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 }
@@ -36,7 +37,7 @@ describe('DirectVariationOrderPanel', () => {
     mocks.create.mockResolvedValue({ id: 'vo-1', description: 'Extra scaffold lift' });
     const { host, root } = await render();
     await act(async () => host.querySelector('button').click());
-    const inputs = host.querySelectorAll('input');
+    const inputs = host.querySelectorAll('textarea,input:not([role=combobox]):not([readonly])');
     await act(async () => {
       setValue(inputs[0], 'Extra scaffold lift');
       setValue(inputs[1], '750');
@@ -53,11 +54,12 @@ describe('DirectVariationOrderPanel', () => {
     await act(async () => root.unmount());
   });
 
+  it('withholds the new alternative-code selector while preserving package-code creation',async()=>{const {host,root}=await render();await act(async()=>host.querySelector('button').click());expect(host.querySelector('[role=combobox]')).toBeNull();expect(host.textContent).toContain('Alternative-code creation is withheld');expect(host.querySelector('input[readonly]').value).toBe('5105');await act(async()=>root.unmount());});
   it('requires a selected VA item when the direct VO reconciles existing evidence', async () => {
     const { host, root } = await render();
     await act(async () => host.querySelector('button').click());
-    const inputs = host.querySelectorAll('input');
-    const treatment = host.querySelector('select');
+    const inputs = host.querySelectorAll('textarea,input:not([role=combobox]):not([readonly])');
+    const treatment = host.querySelector('[aria-label="Existing evidence treatment"]');
     await act(async () => {
       setValue(inputs[0], 'Formal instruction after assessment');
       setValue(inputs[1], '500');

@@ -162,6 +162,10 @@ async function reconcileAndAssessInTransaction(db,clientId, packageId, certifica
       const candidate = candidates.find(entry => entry.id === candidateId);
       if (!candidate || candidate.reviewRequired) {  return fail(409, candidate?.reviewReason || 'The selected commercial authority is no longer available.'); }
       source = candidate;
+      const sourceCode=(await db.query(source.sourceType==='variation_order_line'
+        ? 'SELECT l.cost_code FROM variation_order_lines l JOIN variation_orders vo ON vo.client_id=l.client_id AND vo.id=l.variation_order_id WHERE vo.client_id=$1 AND vo.package_id=$2 AND l.id=$3'
+        : 'SELECT COALESCE(ce.cost_code,p.cost_code) cost_code FROM commercial_events ce JOIN packages p ON p.client_id=ce.client_id AND p.id=ce.package_id WHERE ce.client_id=$1 AND ce.package_id=$2 AND ce.id=$3',[clientId,packageId,source.sourceId])).rows[0]?.cost_code;
+      if(!sourceCode||String(sourceCode).trim().toLowerCase()!==String(pkg.cost_code).trim().toLowerCase())return fail(409,'Formal source and package VA liability have incompatible Cost Code attribution. Cross-code reconciliation requires governed allocation.');
       const column = source.sourceType === 'commercial_event' ? 'commercial_event_id' : 'variation_order_line_id';
       const representedIds = (await db.query(`SELECT DISTINCT a.variation_account_item_id
         FROM package_variation_account_authority_allocations a
@@ -175,6 +179,7 @@ async function reconcileAndAssessInTransaction(db,clientId, packageId, certifica
         : [];
       if (represented.length > 1) {  return fail(409, 'This authority is represented by more than one variation and requires review.'); }
       item = represented[0] || null;
+      if(item&&String(item.cost_code).trim().toLowerCase()!==String(sourceCode).trim().toLowerCase())return fail(409,'Existing VA and formal source Cost Code attribution require reconciliation before assessment.');
     }
     if (!item) item = await createPendingItem(db, { clientId, packageId, pkg, cert, line, auth, reason: source ? `Created internally for ${source.reference}` : 'Created from an unapproved application variation' });
 

@@ -14,3 +14,8 @@ it('an internally issued notice is not presented as outstanding overdue or serve
 it('failed reads disclose unavailable readiness rather than inventing a deadline',async()=>{
  read.mockRejectedValue(new Error('Network failed'));await render();expect(host.textContent).toContain('readiness unavailable');expect(host.textContent).toContain('Unavailable');
 });
+
+it('missing contractual valuation date is actionable without substituting a browser date',async()=>{
+ read.mockResolvedValue({readiness:{paymentNotice:{state:'missing'}}});const open=vi.fn();await act(async()=>root.render(<NoticeDeadlineSummary packageId="package" certificate={{id:'certificate',status:'draft',paymentTimetable:{reasons:['Required contractual_valuation_date is unavailable.']}}} onOpenTimetable={open}/>));
+ expect(host.textContent).toContain('Contractual valuation date required');await act(async()=>host.querySelector('button').click());expect(open).toHaveBeenCalledOnce();
+});

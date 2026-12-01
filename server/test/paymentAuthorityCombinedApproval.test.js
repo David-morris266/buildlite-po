@@ -1180,6 +1180,8 @@ test('XREV1: lock-only credit retires PA before delayed cash approval, with repl
  assert.equal(outcomes.filter(r=>r.ok).length,1);assert.equal(outcomes.find(r=>!r.ok).status,409);
  assert.equal((await counts(f.ids.certificate)).decisions,0,'Lock cannot invent cash authority');
  assert.equal((await authRepo().getProjection(f.ids.client,a.va,integrityAuth(f))).effectivePaymentAuthority,3000);
+ const evidence=await require('../services/variationAccountRepository').getItem(f.ids.client,a.va,integrityAuth(f));const retirementEvidence=evidence.authority.allocations.find(a=>a.allocationKind==='credit_retirement');assert.equal(retirementEvidence.approvalCertificateNumber,1);assert.equal(retirementEvidence.creditCertificateNumber,2);assert.ok(retirementEvidence.decisionId);
+ const originalCert=(await pool.query('SELECT id FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND certificate_number=1',[f.ids.client,f.ids.package])).rows[0];const historical=(await require('../services/cumulativeCertificateVariations').read(f.ids.client,f.ids.package,originalCert.id,integrityAuth(f))).rows.find(row=>row.variationAccountItemId===a.va).approvalHistory;assert.equal(historical.grantedAtOriginalApproval,5000);assert.equal(historical.outstandingAtOriginalApproval,0);assert.equal(historical.creditRetirements,-2000);assert.equal(historical.currentLockedCertification,3000);assert.equal(historical.currentVariationOutstanding,0);
  const retired=await retirementRows(f);assert.equal(retired.length,1);assert.equal(retired[0].credit_assessment_id,credit.assessment.id);assert.equal(retired[0].payment_authority_decision_line_id,null);
  const locked=(await pool.query('SELECT * FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0];
  const decision=body(f,{certificateVersion:locked.version,cashAmount:-2280,lines:[{assessmentId:credit.assessment.id,newCommercialAuthority:0,basis:'Delayed cash decision',supportUsages:[]}]});
@@ -1366,7 +1368,7 @@ test('Phase 2B recovery: committed request replay is authoritative, rechecks gra
  await assert.rejects(service.save(f.ids.client,f.ids.package,f.ids.certificate,request,{...auth,permissions:[PERMISSIONS.VARIATION_ACCOUNT_VIEW]}),{status:403});
  const revoked=await service.save(f.ids.client,f.ids.package,f.ids.certificate,request,{...auth,permissions:[PERMISSIONS.VARIATION_ACCOUNT_VIEW,PERMISSIONS.VARIATION_ACCOUNT_CREATE]});assert.equal(revoked.status,403);
  assert.equal(Number((await pool.query('SELECT count(*) n FROM subcontract_payment_application_variation_audit WHERE client_id=$1',[f.ids.client])).rows[0].n),audits);
- const existing=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0],revision={...request,requestId:randomUUID(),variationAccountItemId:existing.variationAccountItemId,expectedToken:existing.token,claimToDate:200,assessmentToDate:200,reconcileContractorPosition:true};
+ const existing=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0],revision={...request,requestId:randomUUID(),variationAccountItemId:existing.variationAccountItemId,expectedToken:existing.token,claimToDate:200,assessmentToDate:200,reconcileContractorPosition:true,claimAmendmentReason:'Revised contractor claim evidence'};
  assert.equal((await service.save(f.ids.client,f.ids.package,f.ids.certificate,revision,auth)).ok,true);
  const replayWithoutClaimGrant=await service.save(f.ids.client,f.ids.package,f.ids.certificate,revision,{...auth,permissions:auth.permissions.filter(key=>key!==PERMISSIONS.VARIATION_ACCOUNT_CREATE)});
  assert.equal(replayWithoutClaimGrant.status,403,'Replay must check the original claim mutation grant even though this row now has matching saved claim evidence');
@@ -1429,4 +1431,31 @@ test('Phase 2B predeployment diagnostic executes read-only before 075 and identi
  const sql=require('fs').readFileSync(require('path').join(__dirname,'../scripts/phase2b_predeployment_readonly.sql'),'utf8');assert.doesNotMatch(sql,/assessment_decision|workflow_request_id/);
  const db=await pool.connect();try{const results=await db.query(sql.replace(/^\\set.*$/gm,'').replaceAll(":'client_id'",`'${f.ids.client}'`));const rows=results.flatMap(result=>result.rows||[]);assert.ok(rows.some(r=>r.claim_line_id===saved.claimLineId&&r.review_reason==='matched_claim_without_assessment'));assert.ok(rows.some(r=>r.claim_line_id===unmatched.line.id&&r.review_reason==='unmatched_application_claim'));assert.ok(rows.some(r=>r.claim_line_id===saved.claimLineId&&r.review_reason==='prior_claim_evidence_unavailable'));}finally{await db.query('ROLLBACK');db.release();}
  assert.equal((await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0].assessment,null);
+});
+
+test('Hosted UAT correction: current claim amendment requires an audited reason and preserves assessment intent',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('UAT-AMEND-CLAIM');
+ const initial=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);
+ const first=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{requestId:randomUUID(),applicationId:app.id,expectedToken:initial.baseToken,description:'Contractor quote remains separate',contractorReference:'CPH-Q3',claimToDate:8000},auth);assert.equal(first.ok,true,first.message);
+ const row=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0];assert.equal(row.contractorReference,'CPH-Q3');assert.equal(row.assessment,null);
+ const request={requestId:randomUUID(),applicationId:app.id,variationAccountItemId:row.variationAccountItemId,expectedToken:row.token,claimToDate:9000};
+ assert.equal((await service.save(f.ids.client,f.ids.package,f.ids.certificate,request,auth)).status,400);
+ const saved=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...request,claimAmendmentReason:'Revised application received from contractor'},auth);assert.equal(saved.ok,true,saved.message);
+ const latest=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0];assert.equal(latest.assessment,null);assert.equal(latest.claimHistory.at(-1).reason,'Revised application received from contractor');assert.equal(Number(latest.claimHistory.at(-1).before),8000);assert.equal(Number(latest.claimHistory.at(-1).after),9000);
+});
+
+test('closeout: original combined authority survives a later reversal in historical presentation; current shortfall remains visible',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('HISTORICAL-AUTHORITY'),a=await addVaAssessment(f,5000);const decision=await repository.approveSubmittedCertificate(f.ids.client,body(f,{cashAmount:6840,lines:[{assessmentId:a.assessment,newCommercialAuthority:5000,exceptionalAuthorityDecision:'approve',exceptionalAuthorityReason:'Original approval',basis:'Original',supportUsages:[]}]}),f.auth);assert.equal(decision.ok,true,decision.message);
+ const before=(await pool.query('SELECT payload FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0].payload;
+ const read=()=>require('../services/cumulativeCertificateVariations').read(f.ids.client,f.ids.package,f.ids.certificate,integrityAuth(f));let history=(await read()).rows.find(r=>r.variationAccountItemId===a.va).approvalHistory;assert.equal(history.grantedAtOriginalApproval,5000);assert.equal(history.outstandingAtOriginalApproval,0);
+ const reversed=await repository.reverseDecision(f.ids.client,decision.decisionId,{reason:'Cash/authority decision reversed',idempotencyKey:randomUUID()},integrityAuth(f));assert.equal(reversed.ok,true,reversed.message);history=(await read()).rows.find(r=>r.variationAccountItemId===a.va).approvalHistory;assert.equal(history.grantedAtOriginalApproval,5000);assert.equal(history.outstandingAtOriginalApproval,0);assert.equal(history.currentVariationOutstanding,5000);assert.equal(history.subsequentReversals,-5000);assert.deepEqual((await pool.query('SELECT payload FROM package_payment_certificates WHERE id=$1',[f.ids.certificate])).rows[0].payload,before);
+});
+test('closeout: cross-code authority cannot be allocated to an existing VA, including replacement attempts',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('CROSS-CODE-VA'),a=await addVaAssessment(f,5000),vo=await integrityVo(f,null,8000);await pool.query("UPDATE variation_order_lines SET cost_code='OTHER' WHERE id=$1",[vo.line.id]);
+ const result=await authRepo().allocateAuthority(f.ids.client,a.va,{sourceType:'variation_order_line',sourceId:vo.line.id,allocatedAmount:5000,reason:'Would split liability across CVR codes'},integrityAuth(f));assert.equal(result.status,409);assert.match(result.message,/Cost Code/);
+});
+
+test('closeout: cumulative formal-source matching cannot create a cross-code VA, claim or assessment',async t=>{
+ if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CROSS-CODE-CUMULATIVE'),vo=await integrityVo(f,null,8000);await pool.query("UPDATE variation_order_lines SET cost_code='OTHER' WHERE id=$1",[vo.line.id]);const state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);const source=state.sources.find(s=>s.id==='vo:'+vo.line.id);assert.ok(source);
+ const saved=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{requestId:randomUUID(),applicationId:app.id,expectedToken:source.token,sourceCandidateId:source.id,description:'Would reattribute a VO',claimToDate:100,assessmentToDate:100},auth);assert.equal(saved.status,409);assert.match(saved.message,/Cost Code/);assert.equal(Number((await pool.query('SELECT count(*) n FROM package_variation_account_items WHERE client_id=$1',[f.ids.client])).rows[0].n),0);assert.equal(Number((await pool.query('SELECT count(*) n FROM subcontract_payment_application_variation_lines WHERE client_id=$1',[f.ids.client])).rows[0].n),0);
 });

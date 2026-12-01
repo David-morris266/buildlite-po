@@ -613,6 +613,7 @@ router.get("/po/:poNumber/pdf", asyncRoute(async (req, res) => {
     }
 
     const brandCtx = await getBrandContextForClient(active.id, active);
+    if(isSubcontractPoType(po)&&String(po.status).toLowerCase()==='approved'){const bound=await resolveForPo(active.id,poNumber);if(bound?.state==='bound'&&!bound.legacyProspective)po.governingTerms=bound;}
     const ctx = mapPOToContext(po, brandCtx);
     const pdfBuffer = await renderPOToPDF(ctx);
 

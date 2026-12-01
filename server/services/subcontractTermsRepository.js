@@ -80,6 +80,11 @@ async function updateDraft(clientId,id,body={}) {
   const current=await mapVersion(clientId,id);
   if(!current||current.status!=='draft')return fail(409,'Draft not found or version conflict. Published terms are immutable.');
   if (!body.paymentRules || typeof body.paymentRules !== 'object' || Array.isArray(body.paymentRules)) return fail(400,'paymentRules must be an object.');
+  if(body.automaticConfiguration===true){
+    const complete={...body.paymentRules,configurationState:'complete'};
+    const result=validatePaymentRules(complete,body.rulesSchemaVersion||1);
+    body={...body,paymentRules:{...body.paymentRules,configurationState:result.valid&&result.complete?'complete':'incomplete'}};
+  }
   const rulesValidation=validatePaymentRules(body.paymentRules,body.rulesSchemaVersion||1);
   if(!rulesValidation.valid)return fail(400,rulesValidation.errors.join(' '));
   const {rows}=await query(`UPDATE subcontract_terms_versions SET version_label=$3,effective_from=$4,
@@ -114,7 +119,7 @@ async function cloneVersion(clientId,id,body={}) {
     const row=(await db.query(`INSERT INTO subcontract_terms_versions(client_id,family_id,revision_number,
       version_label,rules_schema_version,payment_rules,source_document,created_by,updated_by)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id`,[clientId,src.family_id,next,body.versionLabel||null,
-      src.rules_schema_version,src.payment_rules,src.source_document,who(body)])).rows[0];
+      2,Number(src.rules_schema_version)<2?{...src.payment_rules,configurationState:'incomplete'}:src.payment_rules,src.source_document,who(body)])).rows[0];
     await audit(db,clientId,'cloned',{familyId:src.family_id,versionId:row.id,actor:who(body),detail:{fromVersionId:id}});
     await db.query('COMMIT'); return {ok:true,version:await mapVersion(clientId,row.id)};
   } catch(error){await db.query('ROLLBACK');if(error.code==='23505')return fail(409,'This family already has an active Draft.');throw error;} finally{db.release();}

@@ -15,7 +15,7 @@ function DraftEditor({version,onSave}){
   const [saveState,setSaveState]=useState({busy:false,message:''});
   useEffect(()=>{const v=Number(version.rules_schema_version||1);setSchemaVersion(v);setRules(v===2?normalisePaymentRulesV2(version.payment_rules):normalisePaymentRules(version.payment_rules));},[version.record_version,version.payment_rules,version.rules_schema_version]);
   const setSection=(section,field,value)=>setRules(current=>({...current,[section]:{...current[section],[field]:value}}));
-  async function submit(event){event.preventDefault();setSaveState({busy:true,message:''});const result=await onSave({...version,versionLabel:label,paymentRules:rules,sourceDocument:{...source,name:documentName,reference:documentReference,sha256:checksum,humanConfirmed:true},rulesSchemaVersion:schemaVersion,recordVersion:version.record_version});setSaveState({busy:false,message:result.ok?'Draft saved.':result.message});}
+  async function submit(event){event.preventDefault();setSaveState({busy:true,message:''});const result=await onSave({...version,versionLabel:label,paymentRules:rules,sourceDocument:{...source,name:documentName,reference:documentReference,sha256:checksum,humanConfirmed:true},automaticConfiguration:true,rulesSchemaVersion:schemaVersion,recordVersion:version.record_version});setSaveState({busy:false,message:result.ok?'Draft saved.':result.message});}
   return <form className="admin-terms-form" onSubmit={submit}>
     <div className="admin-terms-form__grid">
       <label className="dev-form__field"><span className="dev-form__label">Version label</span><input className="input" value={label} onChange={event=>setLabel(event.target.value)} /></label>
@@ -23,9 +23,9 @@ function DraftEditor({version,onSave}){
       <label className="dev-form__field"><span className="dev-form__label">Document reference</span><input className="input" value={documentReference} onChange={event=>setDocumentReference(event.target.value)} placeholder="Internal or external reference" /></label>
     </div>
     <fieldset className="admin-terms-payment-rules"><legend>Payment rules</legend>
-      <label className="dev-form__field"><span className="dev-form__label">Rules capability</span><select className="input" value={schemaVersion} onChange={event=>{const next=Number(event.target.value);setSchemaVersion(next);setRules(next===2?normalisePaymentRulesV2(rules):normalisePaymentRules(rules));}}><option value="1">V1 · timetable only</option><option value="2">V2 · timetable + notices</option></select></label>
+      <details className="admin-terms-compatibility"><summary>Compatibility with older timetable-only terms</summary><label className="dev-form__field"><span className="dev-form__label">Rules capability</span><select className="input" value={schemaVersion} onChange={event=>{const next=Number(event.target.value);setSchemaVersion(next);setRules(next===2?normalisePaymentRulesV2(rules):normalisePaymentRules(rules));}}><option value="1">V1 · timetable only</option><option value="2">V2 · timetable + notices</option></select></label></details>
       <div className="admin-terms-form__grid">
-        <label className="dev-form__field"><span className="dev-form__label">Configuration state</span><select className="input" value={rules.configurationState} onChange={event=>setRules({...rules,configurationState:event.target.value})}><option value="incomplete">Incomplete</option><option value="complete">Complete</option></select></label>
+        <p>Configuration state: validated automatically when saving. Saved state: {rules.configurationState}. Publishing remains blocked until the server confirms completeness.</p>
         <label className="dev-form__field"><span className="dev-form__label">Jurisdiction</span><select className="input" value={rules.jurisdiction} onChange={event=>setRules({...rules,jurisdiction:event.target.value})}><option value="england_wales">England &amp; Wales</option></select></label>
         <label className="dev-form__field"><span className="dev-form__label">Timezone</span><select className="input" value={rules.timezone} onChange={event=>setRules({...rules,timezone:event.target.value})}><option value="Europe/London">Europe/London</option></select></label>
         <label className="dev-form__field"><span className="dev-form__label">Payment-cycle anchor</span><select className="input" value={rules.anchor.type} onChange={event=>setSection('anchor','type',event.target.value)}>{anchorOptions.map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></label>
@@ -77,7 +77,7 @@ export default function AdminSubcontractTermsPage({onBack}){
   return <AdminPageShell title="Subcontract Terms" onBack={onBack}>
     <p>Versioned company subcontract terms. Controls are provisionally audited; authoritative role security is a future slice.</p>
     {message?<p className="admin-terms-message" role="status">{message}</p>:null}
-    <form onSubmit={event=>{event.preventDefault();act(()=>createSubcontractTerms({name,paymentRules:{configurationState:'incomplete'},rulesSchemaVersion:1}),'Draft created.');setName('');}}>
+    <form onSubmit={event=>{event.preventDefault();act(()=>createSubcontractTerms({name,paymentRules:{configurationState:'incomplete'},rulesSchemaVersion:2}),'Draft created.');setName('');}}>
       <label className="dev-form__field"><span className="dev-form__label">New terms family</span><input className="input" value={name} onChange={event=>setName(event.target.value)} required /></label>
       <button type="submit">Create Draft</button>
     </form>

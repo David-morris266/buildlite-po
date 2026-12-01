@@ -66,10 +66,10 @@ export default function PaymentCertificateTimetable({ certificate, orderKey, ord
         <span className="po-status-badge">{STATE_LABELS[timetable.state] || 'Payment timetable'}</span>
       </div>
       {editableAnchor ? (
-        <div className="po-cert-timetable__editor">
-          {recurring?<><label>Valuation month<input className="input" type="month" value={month} onChange={event=>setMonth(event.target.value)}/></label><p>{schedule.mode==='month_end'?'Last calendar day':`Calendar day ${schedule.dayOfMonth}`} · calculated by the server from these bound terms.</p><label><input type="checkbox" checked={override} onChange={event=>setOverride(event.target.checked)}/> Agreed date exception</label></>:null}
-          {!recurring||override?<><label htmlFor="contractual-valuation-date">Contractual valuation date</label><input id="contractual-valuation-date" className="input" type="date" value={value} onChange={(event) => setValue(event.target.value)} /></>:null}
-          {override||!recurring&&certificate.contractualValuationDate&&value!==certificate.contractualValuationDate?<label>Override reason<input className="input" value={reason} onChange={event=>setReason(event.target.value)}/></label>:null}
+        <div className="po-cert-timetable__editor po-commercial-editor">
+          {recurring?<><label>Valuation month<input className="input" type="month" value={month} onChange={event=>setMonth(event.target.value)}/></label><p>{schedule.mode==='month_end'?'Last calendar day':`Calendar day ${schedule.dayOfMonth}`} · calculated by the server from these bound terms.</p><label className="po-cert-timetable__override"><input type="checkbox" checked={override} onChange={event=>setOverride(event.target.checked)}/> Agreed date exception</label></>:null}
+          {!recurring||override?<><label htmlFor="contractual-valuation-date">Contractual valuation date<input id="contractual-valuation-date" className="input" type="date" value={value} onChange={(event) => setValue(event.target.value)} /></label></>:null}
+          {override||!recurring&&certificate.contractualValuationDate&&value!==certificate.contractualValuationDate?<label className="po-cert-timetable__reason">Override reason<textarea rows="3" className="input" value={reason} onChange={event=>setReason(event.target.value)}/></label>:null}
           {!schedule?<p>These bound terms have no structured schedule. Record the agreed date; company defaults are not substituted.</p>:null}
           <button type="button" className="po-list-btn-secondary" onClick={save} disabled={busy||(recurring&&!month)||((override||!recurring&&certificate.contractualValuationDate&&value!==certificate.contractualValuationDate)&&!reason.trim())}>{busy ? 'Saving…' : recurring?'Save valuation cycle':'Save date'}</button>
         </div>

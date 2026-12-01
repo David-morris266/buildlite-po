@@ -63,7 +63,7 @@ export default function PaymentCertificateSubmissionReview({
         <div><span>Contractor Application</span><strong>{formatMoneyLabel(applicationGross)}</strong></div>
         <div><span>BuildLite Assessment</span><strong>{formatMoneyLabel(totals?.grossWorksThisCertificate)}</strong></div>
         <div><span>Difference</span><strong>{signedMoney(difference)}</strong></div>
-        <div className="po-cert-submit__net"><span>Net Payment</span><strong>{formatMoneyLabel(totals?.netPayment)}</strong></div>
+        <div className="po-cert-submit__net"><span>{Number(totals?.netPayment)<0?'Net credit':'Net Payment'}</span><strong>{formatMoneyLabel(totals?.netPayment)}</strong></div>
       </div>
       <p className="po-cert-submit__difference">{differenceDescription}</p>
 

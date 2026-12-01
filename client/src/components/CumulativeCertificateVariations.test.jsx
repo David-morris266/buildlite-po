@@ -12,7 +12,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 let host,root,data,changed;
 const row=i=>({variationAccountItemId:'va-'+i,reference:`VA-${String(i).padStart(4,'0')}`,description:'Additional circulation pipework '+i,contractorPosition:1500,previousCertified:1500,previousClaim:1500,claimToDate:1500,assessmentToDate:1500,assessment:null,forecastStatus:'assessed',qsForecast:8000,token:'token-'+i,authority:{effectivePaymentAuthority:1500}});
 const input=(name)=>host.querySelector(`[aria-label="${name}"]`);
-const set=async(el,value)=>{await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));});};
+const set=async(el,value)=>{await act(async()=>{Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));});};
 const render=async(props={})=>act(async()=>{root.render(<Workspace packageId="package" certificate={{id:'certificate',version:2,status:'draft'}} editable onChanged={changed} {...props}/>);});
 beforeEach(()=>{host=document.createElement('div');document.body.append(host);root=createRoot(host);changed=vi.fn();data={rows:Array.from({length:40},(_,i)=>row(i+1)),sources:[],baseToken:'base',application:{id:'app2',version:2},unmatchedClaims:[]};mocks.read.mockReset().mockImplementation(async()=>structuredClone(data));mocks.save.mockReset();mocks.refresh.mockReset().mockResolvedValue();});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
@@ -80,3 +80,17 @@ it('a permission rejection on uncertain recovery cannot establish that the origi
  await act(async()=>[...tr.querySelectorAll('button')].find(b=>b.textContent==='Retry same save').click());
  expect(mocks.save.mock.calls[2][2]).toBe(original);expect(host.querySelectorAll('tbody tr')).toHaveLength(41);
 });
+
+it('recorded claims are read-only until deliberately amended; reason and original request survive uncertainty',async()=>{
+ data.rows[2].claimLineId='claim-3';data.rows[2].claimToDate=8000;data.rows[2].contractorReference='CPH-Q3';
+ await render();expect(input('VA-0003 claim to date')).toBeNull();const tr=host.querySelector('[data-variation-id="va-3"]');expect(tr.textContent).toContain('Recorded current application claim');
+ await act(async()=>[...tr.querySelectorAll('button')].find(b=>b.textContent==='Amend claim').click());await set(input('VA-0003 claim to date'),'9000');const save=[...tr.querySelectorAll('button')].find(b=>b.textContent==='Save row');expect(save.disabled).toBe(true);
+ await set(input('VA-0003 claim amendment reason'),'Revised monthly application received');mocks.save.mockRejectedValueOnce(Object.assign(new Error('Gateway lost'),{status:504}));await act(async()=>save.click());
+ const request=mocks.save.mock.calls[0][2];expect(request.claimAmendmentReason).toBe('Revised monthly application received');expect(request.assessmentToDate).toBeUndefined();
+ mocks.save.mockRejectedValueOnce(new Error('Still unavailable'));await act(async()=>[...tr.querySelectorAll('button')].find(b=>b.textContent==='Retry same save').click());expect(mocks.save.mock.calls[1][2]).toBe(request);expect(input('VA-0003 claim to date').value).toBe('9000');
+});
+it('a subsequent-period carry-forward remains easy to enter and is not labelled newly recorded',async()=>{
+ await render();expect(input('VA-0003 claim to date').value).toBe('1500');expect(host.querySelector('[data-variation-id="va-3"]').textContent).toContain('Carried forward; not recorded');
+});
+
+it('locked authority never substitutes a later reversal into the original approval position',async()=>{data.rows[2].assessmentAuthority={unapprovedAmount:6500};data.rows[2].certificatePaymentAuthority=0;data.rows[2].approvalHistory={originalApprovalKnown:true,grantedAtOriginalApproval:6500,outstandingAtOriginalApproval:0,currentVariationOutstanding:6500};await render({certificate:{id:'certificate',status:'locked',version:2},editable:false});const tr=host.querySelector('[data-variation-id="va-3"]');expect(tr.textContent).toContain('Original approval covered');expect(tr.textContent).toContain('current authority shortfall');expect(tr.textContent).not.toContain('requires approval');});

@@ -60,3 +60,12 @@ test('clean approved package needs explicit anchor after terms confirmation, the
   assert.equal(unchanged.status,'draft');assert.equal(unchanged.version,3);assert.equal(Number(unchanged.gross_value),38400);assert.equal(Number(unchanged.net_value),43776);assert.equal(Number(unchanged.retention),1920);assert.equal(Number(unchanged.vat),7296);assert.equal(unchanged.submitted_at,null);assert.equal(unchanged.approved_at,null);assert.deepEqual(unchanged.payload.progress,{plots:['1','2','3']});
   assert.equal((await pool.query(`SELECT count(*)::int n FROM package_payment_certificate_deadline_snapshots WHERE certificate_id=$1`,[certificate.id])).rows[0].n,0);
 });
+
+test('UAT terms completeness is server-derived for Drafts; cloning upgrades capability without changing published bindings',async t=>{
+ if(!isDbConfigured())return t.skip();const f=await seed('AUTO'),created=await repo.createFamily(f.client.id,familyBody('Automatic completeness'));
+ const published=(await repo.publish(f.client.id,created.version.id)).version;await repo.setTenantDefault(f.client.id,published.id);await repo.bindOnApproval(f.client.id,f.po,{resolvedTerms:await repo.resolveForPo(f.client.id,f.po)});
+ const draft=(await repo.cloneVersion(f.client.id,published.id)).version;assert.equal(draft.rulesSchemaVersion,2);assert.equal(draft.paymentRules.configurationState,'incomplete');
+ const saved=await repo.updateDraft(f.client.id,draft.id,{recordVersion:draft.recordVersion,rulesSchemaVersion:2,automaticConfiguration:true,paymentRules:{...completeRules(),notice:{paymentNoticeMode:'separate_payment_notice',paymentNoticeIssuer:'company',certificateDocumentConstitutesNotice:false,basisOfCalculationRequired:true,paymentNoticeDocumentIdentity:'payment_notice',payLessIssuer:'company',payLessWorkflowSupported:true}}});
+ assert.equal(saved.ok,true,saved.message);assert.equal(saved.version.paymentRules.configurationState,'complete');assert.equal((await repo.resolveForPo(f.client.id,f.po)).version.id,published.id);
+ const incomplete=await repo.updateDraft(f.client.id,draft.id,{recordVersion:saved.version.recordVersion,rulesSchemaVersion:2,automaticConfiguration:true,paymentRules:{...saved.version.paymentRules,notice:{...saved.version.paymentRules.notice,paymentNoticeMode:''}}});assert.equal(incomplete.ok,true,incomplete.message);assert.equal(incomplete.version.paymentRules.configurationState,'incomplete');assert.equal((await repo.publish(f.client.id,draft.id)).status,400);
+});

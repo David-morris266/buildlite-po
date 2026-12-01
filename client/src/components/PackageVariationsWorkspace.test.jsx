@@ -13,11 +13,11 @@ const mocks = vi.hoisted(() => ({
   canViewVa: true,
   canCreateVa: true,
   getVo: vi.fn(),
-  createVa: vi.fn(),
+  createVa: vi.fn(), revise:vi.fn(),
 }));
 
 vi.mock('../auth/BuildLiteAuthProvider', () => ({ useBuildLitePermission: permission => permission === 'variation_account.view' ? mocks.canViewVa : permission === 'variation_account.create' ? mocks.canCreateVa : true }));
-vi.mock('../commercial/commercialEvents', () => ({ subscribeCommercialChanged: () => () => {} }));
+vi.mock('../commercial/commercialEvents', () => ({ subscribeCommercialChanged: () => () => {}, notifyCommercialChanged:vi.fn() }));
 vi.mock('../commercialEvents/commercialEventStore', () => ({
   listCommercialEventsByPackage: () => mocks.events,
 }));
@@ -27,6 +27,7 @@ vi.mock('../api/variationOrders', () => ({
   getVariationOrder: (...args) => mocks.getVo(...args),
 }));
 vi.mock('../api/variationAccounts', () => ({
+  reviseVariationForecast:(...args)=>mocks.revise(...args),
   loadPackageVariationAccount: async () => ({ items: mocks.items, packageExposure: mocks.packageExposure }),
   createVariationAccountItem: (...args) => mocks.createVa(...args),
 }));
@@ -95,6 +96,13 @@ describe('unified package Variation Account', () => {
     await act(async () => Promise.resolve());
   }
 
+  it('opens the forecast editor below the intact register row and preserves its identity',async()=>{
+    mocks.items=[{id:'va-forecast',reference:'VA-0003',description:'Additional works',status:'active',version:2,costCode:'5470',qsForecast:8000,contractorValue:9000,authority:{allocations:[]}}];
+    await render();const row=host.querySelector('[data-variation-key]');
+    await act(async()=>host.querySelector('[aria-label="Revise forecast VA-0003"]').click());
+    const editor=host.querySelector('.po-variation-forecast-editor');expect(editor.querySelector('td').colSpan).toBe(7);expect(editor.querySelector('textarea').rows).toBe(3);expect(row.querySelector('textarea')).toBeNull();expect(row.textContent).toContain('\u00a38,000.00');
+    await act(async()=>[...editor.querySelectorAll('button')].find(b=>b.textContent==='Cancel').click());expect(host.querySelector('[data-variation-key]')).toBe(row);expect(host.querySelector('.po-variation-forecast-editor')).toBeNull();
+  });
   it('counts a multi-cost-code direct VO once and preserves expandable line allocation', async () => {
     mocks.vos = [directVo];
     mocks.certification = [
@@ -285,7 +293,7 @@ describe('unified package Variation Account', () => {
     const setValue = async (label, value) => {
       const input = host.querySelector(`[aria-label="${label}"]`);
       await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        const setter = Object.getOwnPropertyDescriptor(input.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype, 'value').set;
         setter.call(input, value);
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
@@ -345,7 +353,7 @@ describe('unified package Variation Account', () => {
     const setValue = async (label, value) => {
       const input = host.querySelector(`[aria-label="${label}"]`);
       await act(async () => {
-        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+        Object.getOwnPropertyDescriptor(input.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype, 'value').set.call(input, value);
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
     };

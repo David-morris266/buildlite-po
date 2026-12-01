@@ -1,0 +1,30 @@
+{
+  "fixture": "Synthetic local data only",
+  "cases": [
+    {
+      "mode": "locked",
+      "width": 1366,
+      "passed": true
+    },
+    {
+      "mode": "locked-reversed",
+      "width": 1366,
+      "passed": true
+    },
+    {
+      "mode": "locked-delayed",
+      "width": 1366,
+      "passed": true
+    },
+    {
+      "mode": "locked-unavailable",
+      "width": 1366,
+      "passed": true
+    },
+    {
+      "mode": "vo",
+      "width": 1366,
+      "passed": true
+    }
+  ]
+}

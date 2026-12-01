@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer');
+const { isSubcontractPoType } = require('./packagePoExtract');
 
 // Registers Handlebars + helpers (formatMoney, formatDate, etc.)
 const Handlebars = require('../hbs-helpers');
@@ -206,12 +207,15 @@ function mapPOToContext(po, brandOverride = null) {
     !!rawClauses.termsEnabled ||
     !!rawClauses.termsRef?.enabled;
 
+  const boundTerms=isSubcontractPoType(po)&&po.governingTerms?.state==='bound'&&!po.governingTerms.legacyProspective?po.governingTerms.version:null;
   const termsVersion =
     rawClauses.termsVersion ||
     rawClauses.termsRef?.version ||
     '';
 
-  if (termsEnabled) {
+  if(boundTerms){
+    clauseLines.push([boundTerms.familyName,boundTerms.versionLabel,boundTerms.revisionNumber!=null?'Revision '+boundTerms.revisionNumber:null,boundTerms.sourceDocument?.reference].filter(Boolean).join(' · ')+'.');
+  } else if (termsEnabled) {
     let line = `Refer to ${companyLabel} sub-contract terms and conditions`;
     if (termsVersion) line += ` version ${termsVersion}`;
     line += '.';

@@ -96,7 +96,7 @@ describe('PaymentCertificateReconcile', () => {
       applicationComparison: { ...comparison, difference: -1524 },
     });
     expect(node.textContent).toContain('Difference−£1,524.00');
-    expect(node.textContent).toContain('Retention (5%)+£100.00');
+    expect(node.textContent).toContain('Retention credit adjustment (5%)+£100.00');
     expect(node.textContent).toContain('Recoveries−£240.00');
   });
 

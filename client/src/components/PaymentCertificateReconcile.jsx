@@ -121,10 +121,10 @@ export default function PaymentCertificateReconcile({
         <section>
           <h4>Payment calculation</h4>
           <MoneyRows rows={[
-            { label: `Retention${retentionRate != null ? ` (${Number(retentionRate) * 100}%)` : ''}`, value: deductionMoney(totals?.retention) },
+            { label: `${Number(totals?.retention)<0?'Retention credit adjustment':'Retention'}${retentionRate != null ? ` (${Number(retentionRate) * 100}%)` : ''}`, value: deductionMoney(totals?.retention) },
             { label: 'Recoveries', value: signedMoney(totals?.recoveryDeductionSigned) },
             { label: `VAT${vatRate != null ? ` (${Number(vatRate) * 100}%)` : ''}`, value: formatMoneyLabel(totals?.vat) },
-            { label: 'Net payment', value: formatMoneyLabel(totals?.netPayment), emphasis: true },
+            { label: Number(totals?.netPayment)<0?'Net credit':'Net payment', value: formatMoneyLabel(totals?.netPayment), emphasis: true },
           ]} />
         </section>
 

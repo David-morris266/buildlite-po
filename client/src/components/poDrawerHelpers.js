@@ -112,6 +112,8 @@ export function getPoSubtitle(po) {
 }
 
 export function getPaymentTermsLabel(po) {
+  const bound=po?.governingTerms?.version;
+  if(bound&&['bound','proposed'].includes(po?.governingTerms?.state))return [bound.familyName,bound.versionLabel,bound.revisionNumber!=null?'Revision '+bound.revisionNumber:null,'Governing payment timetable'].filter(Boolean).join(' · ');
   const fromPo = String(po?.paymentTerms || po?.termsLabel || '').trim();
   if (fromPo) return fromPo;
 

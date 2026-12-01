@@ -1217,3 +1217,224 @@ packageIdentityMerge.js and DevelopmentWorkspace.orderMatrices.test.jsx are excl
 - server/test/packageCommercialPositionFailure.test.js
 - server/test/paymentAuthorityCombinedApproval.test.js
 - server/test/valuationSchedule.test.js
+
+
+## 1 December 2026: consolidated hosted Phase 2C UAT corrections (local, awaiting review)
+
+Baseline: buildlite-V1-1 / 513b67873fa50f2e47a2afa529fd932c65c78527; owner reports Render and Netlify aligned, migration frontier 075. No hosted access was used for this correction. No staging, commit, push, migration, configuration change, deployment or email. Keep dispatch suspended. Wave C3 remains PAUSED; Phase 3 and Slice 4 remain deferred. Master workbook remains unchanged.
+
+### Owner-reported hosted acceptance, 30 November and 1 December
+
+Valhalla Homes Ltd / Welford Road / Notice Test Contractor Ltd / S0017 / 5571 External Works: original formal commitment £10,000, no matrix and no ordered works certified.
+
+- After Certificate 4: approved additional variation certification £11,000; formal-scope consumption £0; remaining formal contract £10,000; forecast liability £21,000; remaining forecast liability to certify £10,000.
+- Certificate 5: overall application £500; VA-0003 cumulative contractor claim £9,000, QS forecast £8,000, previous certification £8,000, revised cumulative assessment £1,000; current credit −£7,000; retention credit adjustment +£350; net credit −£6,650. Approved and locked.
+- After Certificate 5: package certification £4,000; contractor stated positions £12,000; QS variation forecast £11,000; remaining variation liability £7,000; formal remaining £10,000; package forecast £21,000; remaining package liability £17,000.
+- Development: certified £23,229.43; commitment £6,731,452.84; outstanding certification £17,448.09. Code 5571 EFC £21,000 and change exposure £11,000. Development EFC £18,347,652.49; variance −£29,700. These CVR/VA numbers PASSED owner UAT; no formula change is made here.
+- Automatic approval refresh without F5 and the single-action explicit zero-ordered-works flow PASSED owner UAT.
+- Boundary Fencing Contractors Ltd / Certificate 3: application and saved gross £504.58, retention £25.23, net £479.35, prospective cumulative £13,534.01 PASSED. Whether unsaved matrix edits enter the saved-summary display remains UNVERIFIED, not a confirmed defect.
+- S0018 / Apex Access Solutions Ltd / 5155 Garage Scaffolding: 20 at £1,750, net £35,000, VAT £7,000, gross £42,000. Valhalla Standard Rev 3, source VH-SC-UAT-003, month-end valuation. Explicit December 2026 selection produced 31 Dec valuation, 7 Jan 2027 due, 12 Jan Payment Notice, 28 Jan final payment, 21 Jan Pay Less: owner UAT PASSED. Manually typing V3 in the old clause field was not evidence of authoritative PDF binding.
+
+### Individual findings and implementation status
+
+| Finding | Existing register links | Local correction / disposition | Acceptance remaining |
+| --- | --- | --- | --- |
+| UAT-01 | VA-001, UX-014, UX-007 | Implemented: forecast editor is a full-width row beneath the stable register row, compact right-aligned amount, multiline reason, save/cancel and saved/error feedback. Another forecast cannot replace an open draft. | Independent review and hosted visual UAT. |
+| UAT-02 | VA-001, UX-014, UX-010 | Implemented within this slice: descriptions/reasons receive multiline space in VA/VO creation and cumulative assessment evidence; money stays compact, evidence is separate. Creation uses the existing drawer shell; the CE drawer is unchanged. This is the form standard for later polishing, not permission to redesign every form. | Hosted visual UAT; apply the same standard to future forms when those forms are authorised. |
+| UAT-03 | PO-001, VA-001, CVR-005 | PARTIAL / DESIGN GATE: existing direct VO line creation now exposes the same searchable active Company Cost Code picker already used by VO editing, with the package code as default. VA alternative attribution is NOT enabled: VA creation stores package.cost_code, CE-to-VA requires matching package code, assessments retain that VA identity and CVR deliberately flags item/package mismatch as ambiguous. Existing allocation/substitution and code confirmation safeguards are retained. | Approve a separate governed VA attribution design before allowing alternative VA codes: define identity-level attribution, linked/split formal-authority treatment and CVR absorption/commitment allocation consistently. Migration need is not established; no historical recoding or workaround is introduced. |
+| UAT-04 | VA-001, CE-002, UX-014 | Implemented: direct VO creation uses PODrawerShell, generous description/reason, compact signed value, existing overlap evidence and independent/linked treatment. Add Variation uses the same drawer/form principles. Existing multi-line VO editing, Additional/Replaces allocation, submission, issue and historical evidence remain available. CE is not compulsory. | Hosted visual/workflow UAT. |
+| UAT-05 | VA-001, UX-014 | Implemented: one routine register with inline forecast revision. The secondary action is Authority and history; it presents expandable advanced authority/evidence, without another routine QS table. Allocation, replacement/substitution, reversal, change identity and quotation history remain accessible. | Hosted advanced-action UAT. |
+| UAT-06 | CERT-002, CERT-006 | Implemented: locked views distinguish frozen certificate financial evidence (including formal contract where captured) from separately labelled current live package position. A historical package forecast is not reconstructed. Missing evidence is disclosed. | Hosted locked C4/C5 visual UAT. |
+| UAT-07 | CERT-004, CERT-006 | Implemented: locked records no longer show the pre-submission alert. Frozen lack of prior authority remains visible, separately from actual assessment-linked PA allocation/reversal evidence. Exceptional coverage and outstanding approval are reported only where evidence supports them; unknown coverage is not zero. Status alone grants nothing. Later credit retirement is disclosed separately in authority history. | Verify hosted C4 prior authority 0 / recorded PA 6500 / outstanding 0 from returned evidence; no hosted records were inspected here. |
+| UAT-08 | VA-001, CERT-002, UX-007 | Implemented using the existing transactional cumulative save: recorded current claim is read-only until Amend claim; an amendment requires a reason, retained in authenticated before/after audit evidence. One Save row still records claim and deliberate assessment edits together. Previous claim carry-forward is expressly not a recorded current-period claim. Permanent VA reference, contractor reference and claim history are distinct. Contractor reference can be entered for a newly created identity; existing quotation/reference history is retained. Uncertain request IDs/payloads and later edits remain protected. | Hosted initial claim, amendment and subsequent-application UAT; no historical claim or quotation rewriting. |
+| UAT-09 | CERT-006, UX-008 | Implemented: provisional/saved negative assessments are labelled credits; retention release is a credit adjustment; negative net is Net credit. No signed calculation, authority retirement, cash recovery or entitlement rule changes. | Hosted C5 visual acceptance. |
+| UAT-10 | CERT-002, CERT-003, TERM-001 | Implemented: Draft missing valuation/timetable is visible above preparation stages, with direct Stage 1 route. Certificate-only notice mode does not hide missing timetable evidence. Existing server timetable and submission guards remain. | Hosted missing-date navigation UAT. |
+| UAT-11 | VA-001, CERT-004, CVR-005 | Implemented disclosure: original allocations/additions, signed retirements, substitutions, effective amounts, reasons, actor/date, decision and original/credit certificate references. Added a scoped, guarded read-only Render command using the deployed projection module. | Exact hosted C3 +1500 / C4 +6500 / C5 retirement -7000 / effective PA 1000 remains UNVERIFIED until the command is run and its output reviewed. Never repair automatically. |
+| UAT-12 | TERM-001, CERT-008, UX-014 | Implemented after inspecting validator/lifecycle semantics: V1 is timetable-only compatibility, now secondary; new families and cloned revisions use V2. A V1 clone starts incomplete, never silently acquires notice configuration. Draft completeness is derived by the existing server validator on save; publishing still rejects invalid/incomplete rules. Commercial notice/issuer/schedule choices remain explicit. Published versions and PO bindings are unchanged. | Hosted terms administration UAT. |
+| UAT-13 | TERM-001, PO-001, PO-002 | Implemented: PO rendering takes its printed contractual reference from the authoritative bound published revision/document reference, overriding independent legacy version text. Approved PO PDF reads resolve only the existing binding, never a current default. Prospective legacy confirmation does not retrospectively replace the old printed reference. Review payment-terms summary identifies the governing revision/timetable rather than generic 30 days where a binding/proposal exists. No stored issued PDF or binding is rewritten. | Hosted S0018 PDF/approval-summary UAT. The independent legacy text field remains for legacy documents; it cannot override a bound reference in this renderer. |
+| UAT-14 | PO-002, UX-014 | RECORDED ONLY: checkbox alignment, oversized PO actions and broader PO layout polish are deferred. | Separate authorisation; not implemented. |
+| UAT-15 | PO-002, PO-005, TERM-001 | RECORDED ONLY: company clause library/defaults/bespoke clauses, printed versus internal notes and frozen clause/template provenance are deferred. Small overview copy correction removes the false matrix prerequisite for variations/CEs while preserving explicit zero-work certification governance. | Separate design/implementation authorisation; no clause library or general PO redesign. |
+| UAT-16 | TERM-001, CERT-002, UX-014 | Implemented presentation: governing revision, valuation month, server-calculated dates, secondary agreed-date exception, multiline reason and save status have distinct layout. Explicit period selection remains required; no application month, today's date or company default is silently adopted. | Automatic date calculation already owner-accepted as recorded above; revised layout awaits hosted acceptance. |
+
+### Verification and remaining boundaries
+
+- Server: 122/122 affected regressions passed against guarded buildlite_test, including authority/credit, claim-only/amendment/replay, tenant/permission, terms binding and valuation schedule cases. The added actual PO PDF renderer test also passed; the PO file passed 3/3 (123 unique server tests across these runs).
+- Client: 121/121 tests passed across 14 affected files, including recorded versus carried-forward claims, uncertain gateway recovery, full-width evidence, partial/reversed/unknown authority coverage and the frozen Certificate 5 credit presentation.
+- Browser: 42 unique synthetic interaction cases passed at 1280/1366/1600px, at 100% and 80%-equivalent scale. Forty-row registers, open forecast/VA/VO editors, expanded claim evidence, provisional credits, locked authority and established/missing timetables were checked. A further 12 creation-form bounds checks confirmed no overlapping or clipped controls. No page overflow or browser errors; forecast focus/scroll remained stable. Existing table containers retain necessary scrolling. Actual screenshots were visually inspected.
+- Production build passed (existing large-chunk advisory only). git diff --check passed. No comprehensive wider-suite or hosted acceptance claim is made.
+
+Actual screenshots: [forecast editor](../design/phase2c-uat-register-1366.png), [VA creation](../design/phase2c-uat-add-1366.png), [VO creation](../design/phase2c-uat-vo-1366.png), [claim amendment / credit](../design/phase2c-uat-claim-1366.png), [locked evidence](../design/phase2c-uat-locked-1366.png), [timetable exception](../design/phase2c-uat-timetable-1366.png), [missing timetable](../design/phase2c-uat-timetable-missing-1366.png). Synthetic local data only, not screenshots of hosted commercial records. Browser results: [42 unique width/zoom/state cases](../design/phase2c-uat-browser-results.json).
+
+[Copyable guarded Render Shell command](../operations/phase2c_welford_authority_readonly_command.txt): run from /opt/render/project/src/server only. It asserts buildlite_pilot and a READ ONLY transaction, requires exactly one Valhalla/Welford/S0017/5571/VA-0003 match, shows only scoped authority/retirement/substitution evidence, and compares original C3/C4 grants, C5 retirement and effective exceptional authority with the expected values. It uses existing deployed modules and frontier-075 columns, requires no deployment, prints no credentials and performs no repair. The command was syntax/quoting checked locally; it has NOT been executed against hosted data.
+
+Preserved: Phase 2A/2B financial/consumption controls, CVR EFC/Uncommitted/accounting CTC methodology, immutable locked evidence, tenant/RBAC checks, authenticated audit, transactional request replay protection, existing notice/dispatch safeguards, PO numbering and stored document binaries. The new amendment reason is an audit/validation addition within existing storage, not a new financial authority or schema. Previously recorded wider/baseline regression limitations remain in force; this targeted test run is not a claim that the entire repository suite passes.
+
+GO for independent review of the bounded local corrections only, with verification recorded above. STOP alternative VA cost-code implementation pending its design decision. Hosted product-owner visual acceptance and the targeted authority diagnostic remain outstanding. Publish the matching UI/API together in any subsequently authorised release: older UI sessions cannot supply the newly required claim-amendment reason and must refresh; no historical or in-flight evidence is rewritten. No release action is authorised by this record.
+
+### Complete intended file inventory for this correction
+
+- client/src/components/CumulativeCertificateVariations.jsx
+- client/src/components/CumulativeCertificateVariations.test.jsx
+- client/src/components/DirectVariationOrderPanel.jsx
+- client/src/components/DirectVariationOrderPanel.test.jsx
+- client/src/components/NoticeDeadlineSummary.jsx
+- client/src/components/NoticeDeadlineSummary.test.jsx
+- client/src/components/PackageVariationAccount.jsx
+- client/src/components/PackageVariationAccount.test.jsx
+- client/src/components/PackageVariationsWorkspace.jsx
+- client/src/components/PackageVariationsWorkspace.test.jsx
+- client/src/components/PaymentCertificateApprovalReview.jsx
+- client/src/components/PaymentCertificateApprovalReview.test.jsx
+- client/src/components/PaymentCertificateDetail.jsx
+- client/src/components/PaymentCertificateLockedRecord.jsx
+- client/src/components/PaymentCertificateLockedRecord.test.jsx
+- client/src/components/PaymentCertificateReconcile.jsx
+- client/src/components/PaymentCertificateReconcile.test.jsx
+- client/src/components/PaymentCertificateSubmissionReview.jsx
+- client/src/components/PaymentCertificateTimetable.jsx
+- client/src/components/SubcontractPackageOverview.jsx
+- client/src/components/admin/AdminSubcontractTermsPage.jsx
+- client/src/components/poDrawerHelpers.js
+- client/src/styles/po-module.css
+- docs/Improvement Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md
+- docs/design/phase2c-uat-add-1366.png
+- docs/design/phase2c-uat-browser-results.json
+- docs/design/phase2c-uat-claim-1366.png
+- docs/design/phase2c-uat-locked-1366.png
+- docs/design/phase2c-uat-register-1366.png
+- docs/design/phase2c-uat-timetable-1366.png
+- docs/design/phase2c-uat-timetable-missing-1366.png
+- docs/design/phase2c-uat-vo-1366.png
+- docs/operations/phase2c_welford_authority_readonly_command.txt
+- server/routes/poRoutes.js
+- server/services/cumulativeCertificateVariations.js
+- server/services/pdf.js
+- server/services/subcontractTermsRepository.js
+- server/services/variationAccountRepository.js
+- server/test/paymentAuthorityCombinedApproval.test.js
+- server/test/poGoverningTermsPresentation.test.js
+- server/test/subcontractTermsFoundation.test.js
+
+
+## 1 December 2026: independent review closeout corrections (local only)
+
+This section supersedes the earlier local authority-after-reversal presentation and the newly exposed alternative VO selector. Owner reports independent acceptance of the contractor-claim amendments (76/76 client and 111/111 server tests). Those counts are independent-review evidence supplied by the owner, not new hosted acceptance. Baseline remains 513b678 / frontier 075. No staging, commit, push, migration, hosted access, activation or deployment.
+
+### Findings A and B: historical authority and current warnings
+
+Corrected using a read-only certificateAuthorityPresentation projection of existing immutable decision lines, allocations, support evidence, substitutions and retirement/reversal records. The original combined approval is identified by its recorded approval run. A separate normal approval run is subsequent even if its timestamp equals Lock; timestamps alone cannot invent original approval. Missing historical timing remains unavailable.
+
+The locked record now distinguishes frozen prior authority; exceptional PA granted at original approval; formal support applied at original approval; subsequent exceptional PA/formal support; reversals, substitutions and retirements; current effective authority; current locked variation certification; and current variation authority shortfall. The old certificatePaymentAuthority compatibility field remains net of reversals and has an explicit NetOfReversals alias; historical views use approvalHistory / GrantedAtOriginalApproval instead. The read-only Stage 3 authority label also preserves original approval coverage after a reversal.
+
+A later reversal never rewrites the original grant or creates a fictitious shortfall at the original approval date. Genuine current shortfalls receive prominent warning emphasis, without pre-submission instructions. Permission/authentication errors are distinguished from ordinary evidence-loading failure. Missing evidence is unavailable, not zero or approval. Current figures describe the relevant variation identity, separately from the historical certificate. Where reversal plus non-replacement formal authority cannot safely establish expenditure attribution, current coverage remains explicitly unavailable with an actionable review reason; aggregate authority is not used to infer replacement. Existing audited substitution-unwind restrictions remain, rather than inventing an unwind.
+
+Regression coverage includes combined and lock-only approval, delayed normal runs, equal-timestamp boundaries, partial PA/formal support, real decision reversal with unchanged certificate payload, substitution, signed corrections and retirement. The real credit-retirement case checks that the original grant remains 5000 while subsequent retirement of 2000 leaves current certification and PA at 3000, with no current shortfall.
+
+### Finding C: temporary containment, not completion of multi-code packages
+
+The newly exposed alternative-code creation picker is WITHHELD. New direct VO creation cannot bypass this with a different canonical cost-code ID; the server restricts it to package attribution. Existing unchanged multi-line code evidence in corrective workflows is preserved; legacy documents and allocations are not recoded. Existing line-level multi-code storage is not advertised as complete CVR/certificate capability.
+
+Server-side checks also prevent incompatible source/VA allocation, direct VO-to-VA issue reconciliation and cumulative formal-source matching. The latter rejects before creating a cross-code VA, with the entire claim/assessment transaction rolled back. Explicit CE codes must match; a legacy CE without an explicit code retains the existing governed package-code inheritance used by the established CE read model. This is not an invented company-default code. No positive-budget condition is introduced. Package-code multi-line creation remains valid without a positive budget allowance. New unrelated-code direct creation/edit attempts return an actionable 409; existing read-only access is retained.
+
+No new alternative independent-code capability is retained, so no new end-to-end cross-code numerical capability is claimed. Development onboarding/applicability and full original-order/matrix/certification/CVR allocation remain within the wider PO-001 design, not bypassed through active Company Cost Codes alone.
+
+### Historical multi-cost-code discovery
+
+[Separate discovery report](../design/Phase_2C_Multi_Cost_Code_Discovery_01_Dec_2026.md). **PO-001** already exists in v0.6, v0.9 and v1.0, with explicit unresolved package/certificate/CVR allocation semantics and Needs UAT Yes. Older versions say Partially Implemented; v1.0 says Partially Complete. The Roadmap explicitly records One Package vs multiple authorities. The 19 October competitive handover also records this procurement requirement. No replacement ID is created.
+
+Owner direction is recorded as a CORE COMMERCIAL LAUNCH REQUIREMENT: the contractual relationship must be one package/VA/monthly certificate; cost-code allocation must flow once from source facts. A wider design is required for contractual identity, PO-line and matrix-stage allocation, variation/certification provenance, CVR parity and safe legacy transition. Do not remove the code from grouping keys and silently merge contracts. Related existing IDs: CERT-002, VA-001, CE-002, CVR-005; MAT-003 remains the distinct historical previous-certification investigation. The Master workbook is unchanged.
+
+### Certificate 5 diagnostic and accepted claim controls
+
+The [copyable Render command](../operations/phase2c_welford_authority_readonly_command.txt) now checks buildlite_pilot, migration frontier 075, deployed 513b678, exact tenant 9c85a5f6-7843-4a66-a4a6-4e3d42b6cff7, package 8393f251-322a-4286-bf09-4e2a599ac428, item b4d1fdd2-4059-47a0-9e4d-dce2c60667ed, Welford Road, S0017 and code 5571. It retains a timeout and a repeatable-read, read-only transaction. It identifies each retirement's original allocation, amount and certificate; shows all scoped source kinds/reversals/substitutions; and uses the existing deployed integrity/projection modules for cumulative locked certification and effective authority. Expected C3 +1500 / C4 +6500 / C5 retirement -7000 / effective PA and VA certification 1000 are explicit comparisons, not assumed facts. Any discrepancy requires review, never repair. JavaScript and shell quoting were checked; the command was NOT executed hosted.
+
+Accepted transactional claim controls are retained: one routine save, appropriate permissions/reasons, durable request identity, uncertain-response recovery, old/new audit values, actor/time and preserved previous applications. Routine history now omits assessment-only unchanged-value saves; underlying audit records are not deleted or altered. Existing variations cannot retrospectively receive a contractor reference in this interface (future VA-001 improvement). Assess-only permission still cannot create a carried-forward claim; no permission expansion.
+
+### Verification and release hold
+
+- Final affected server suites: **144/144 passed**, including authority history/timing, real combined approval/reversal/retirement, direct VO and cumulative cross-code rejection, tenant/permission checks, unchanged claim recovery, and variation-only submit/lock regression coverage.
+- Final focused client suites: **33/33 passed**. Original versus current authority, prominent warnings, permission-unavailable handling, withheld VO option and accepted transactional claim edits/retries are covered.
+- After the final read-model adjustment retaining transitive PA-to-CE-to-VO substitution evidence, all **9/9 authority presentation model tests passed**. This preserves the full substitution history without recounting authority.
+- Production build passed (existing large-chunk advisory only); git diff --check passed. Five actual local Chromium component states passed at 1366px, without page overflow or browser errors. These targeted results do not claim the complete repository suite or hosted UAT passed.
+
+Five synthetic browser states at 1366px: [original approval](../design/phase2c-closeout-locked-1366.png), [later reversal](../design/phase2c-closeout-locked-reversed-1366.png), [delayed authority](../design/phase2c-closeout-locked-delayed-1366.png), [permission unavailable](../design/phase2c-closeout-locked-unavailable-1366.png), [withheld VO option](../design/phase2c-closeout-vo-1366.png). These are local component checks, not hosted evidence; earlier screenshots record the pre-closeout implementation. [Browser results](../design/phase2c-closeout-authority-browser-results.json).
+
+**Outstanding independent checks:** Claude's prior review was truncated before checking the subcontract terms configuration and governing PO document-reference corrections. Their independent review remains outstanding, irrespective of local tests. Hosted authority diagnostic execution and product-owner functional/visual UAT also remain outstanding. PO-001 launch capability is not closed by this correction. Existing CVR EFC, Uncommitted, accounting CTC, notice lifecycle/dispatch safeguards and immutable financial evidence remain unchanged. No new schema or role model.
+
+GO for renewed independent closeout review only; STOP for commit/deployment under the current hold. Keep notice dispatch suspended. Master Register unchanged. Wave C3 PAUSED; Phase 3 and Slice 4 deferred.
+
+### Updated complete intended inventory (including the prior uncommitted correction)
+
+- client/src/components/CumulativeCertificateVariations.jsx
+- client/src/components/CumulativeCertificateVariations.test.jsx
+- client/src/components/DirectVariationOrderPanel.jsx
+- client/src/components/DirectVariationOrderPanel.test.jsx
+- client/src/components/NoticeDeadlineSummary.jsx
+- client/src/components/NoticeDeadlineSummary.test.jsx
+- client/src/components/PackageVariationAccount.jsx
+- client/src/components/PackageVariationAccount.test.jsx
+- client/src/components/PackageVariationsWorkspace.jsx
+- client/src/components/PackageVariationsWorkspace.test.jsx
+- client/src/components/PaymentCertificateApprovalReview.jsx
+- client/src/components/PaymentCertificateApprovalReview.test.jsx
+- client/src/components/PaymentCertificateDetail.jsx
+- client/src/components/PaymentCertificateLockedRecord.jsx
+- client/src/components/PaymentCertificateLockedRecord.test.jsx
+- client/src/components/PaymentCertificateReconcile.jsx
+- client/src/components/PaymentCertificateReconcile.test.jsx
+- client/src/components/PaymentCertificateSubmissionReview.jsx
+- client/src/components/PaymentCertificateTimetable.jsx
+- client/src/components/SubcontractPackageOverview.jsx
+- client/src/components/admin/AdminSubcontractTermsPage.jsx
+- client/src/components/poDrawerHelpers.js
+- client/src/styles/po-module.css
+- docs/Improvement Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md
+- docs/design/Phase_2C_Multi_Cost_Code_Discovery_01_Dec_2026.md
+- docs/design/phase2c-closeout-authority-browser-results.json
+- docs/design/phase2c-closeout-locked-1366.png
+- docs/design/phase2c-closeout-locked-delayed-1366.png
+- docs/design/phase2c-closeout-locked-reversed-1366.png
+- docs/design/phase2c-closeout-locked-unavailable-1366.png
+- docs/design/phase2c-closeout-vo-1366.png
+- docs/design/phase2c-uat-add-1366.png
+- docs/design/phase2c-uat-browser-results.json
+- docs/design/phase2c-uat-claim-1366.png
+- docs/design/phase2c-uat-locked-1366.png
+- docs/design/phase2c-uat-register-1366.png
+- docs/design/phase2c-uat-timetable-1366.png
+- docs/design/phase2c-uat-timetable-missing-1366.png
+- docs/design/phase2c-uat-vo-1366.png
+- docs/operations/phase2c_welford_authority_readonly_command.txt
+- server/routes/poRoutes.js
+- server/services/certificateAuthorityPresentation.js
+- server/services/certificateVariationWorkflow.js
+- server/services/cumulativeCertificateVariations.js
+- server/services/pdf.js
+- server/services/subcontractTermsRepository.js
+- server/services/variationAccountAuthorityRepository.js
+- server/services/variationAccountRepository.js
+- server/services/variationOrderRepository.js
+- server/test/certificateAuthorityPresentation.test.js
+- server/test/paymentAuthorityCombinedApproval.test.js
+- server/test/poGoverningTermsPresentation.test.js
+- server/test/subcontractTermsFoundation.test.js
+- server/test/variationOrderFoundation.test.js
+
+
+## 1 December 2026: final Phase 2C PO document blocker correction (local only)
+
+- Governed subcontract terms references are now restricted through canonical isSubcontractPoType classification in both the PO PDF route and payload mapper. Approved non-subcontract orders retain their existing wording even when an immutable terms binding already exists. No binding, historical approved document, financial calculation or stored evidence is rewritten.
+- Focused verification: 16/16 PO presentation and subcontract terms tests passed, including actual Chromium PDF generation for approved subcontract and type-P orders with existing bindings. Template wording, unchanged totals and input immutability are asserted. Production build and git diff --check passed. Existing build advisory messages remain unchanged.
+- Product-owner supplied hosted read-only acceptance: Valhalla Homes / Welford Road / S0017 / VA-0003 PASSED. Certificate 3 grant GBP 1,500; Certificate 4 grant GBP 6,500; Certificate 5 retires GBP 6,500 from Certificate 4 and GBP 500 from Certificate 3. Effective authority GBP 1,000; no substitutions; reconciles with previously verified cumulative certification GBP 1,000. The original diagnostic failed its additional scope joins; a simplified read-only query using confirmed tenant/package/variation UUIDs succeeded. No hosted records changed. Codex did not execute or independently inspect that hosted query in this correction.
+- Claude final independent acceptance, as supplied by the product owner: historical/subsequent authority presentation, alternative cost-code restrictions, subcontract terms configuration/publication and claim amendment regression passed; governed PO references passed except the non-subcontract defect corrected above. Independent tests: 138/138 server and 33/33 client. This supersedes the earlier outstanding independent terms/PO-review notation; the targeted correction above has local verification, not a newly claimed independent review.
+- Four files affected by this final correction: server/routes/poRoutes.js; server/services/pdf.js; server/test/poGoverningTermsPresentation.test.js; this dated supplement. The existing intended inventory otherwise remains unchanged.
+- No commit, push, deployment, migration, hosted configuration or emails. Unrelated working files and Master Improvement Register unchanged. PO-001 remains a commercial launch requirement. Notice dispatch remains suspended; Wave C3 paused; Phase 3 and Slice 4 deferred.
+
+
+## 1 December 2026: final consolidated Phase 2C commit acceptance
+
+Product-owner supplied final Claude closeout: GO for commit and Category A application-only deployment; final PO correction independently verified with real Chromium PDF rendering, 5/5 focused tests passed. All preceding Phase 2C independent findings accepted. Hosted Certificate 5 retirement verified: GBP 8,000 granted less GBP 7,000 retired leaves GBP 1,000 effective authority, matching cumulative certification.
+
+Accepted minor limitation for the future PO improvement round: archived approved subcontract POs may retain legacy manual terms wording rather than the bound reference. No historical binding or document is rewritten.
+
+The complete 54-file inventory above includes all subsequent corrective changes, including the final PO correction and maintained regression coverage. Commit/push authorised; deployment expressly held. Category A, frontier 075, no migration or configuration change. Master Register unchanged; PO-001 remains a commercial launch requirement. Notice dispatch suspended; Wave C3 paused; Phase 3 and Slice 4 deferred.

@@ -360,7 +360,7 @@ export default function PaymentCertificateDetail({
         </p>
       ) : null}
 
-      <NoticeDeadlineSummary packageId={authoritativePackageId} certificate={certificate}/>
+      <NoticeDeadlineSummary packageId={authoritativePackageId} certificate={certificate} onOpenTimetable={!locked?()=>setActiveStage('application'):undefined}/>
       {editable ? <CertificateCommercialPosition
         totals={summary?.totals}
         applicationComparison={applicationComparison}
@@ -384,7 +384,7 @@ export default function PaymentCertificateDetail({
         </nav>
       ) : null}
 
-      {!editable && !['reconcile', 'release'].includes(activeStage) && Number(certificate?.sourceAuthority?.unapprovedCertifiedGross || 0) !== 0 ? (
+      {!editable && !locked && !['reconcile', 'release'].includes(activeStage) && Number(certificate?.sourceAuthority?.unapprovedCertifiedGross || 0) !== 0 ? (
         <div className="po-list-feedback po-list-feedback--warning po-cert-detail__authority-alert" role="status">
           {formatMoneyLabel(certificate.sourceAuthority.unapprovedCertifiedGross)} of this assessment has no prior commercial authority. Review before submitting.
         </div>
@@ -534,6 +534,8 @@ export default function PaymentCertificateDetail({
       {locked ? (
         <PaymentCertificateLockedRecord
           certificate={certificate}
+          packageId={authoritativePackageId}
+          commercialPosition={order.commercialPosition}
           totals={summary?.totals}
           applicationComparison={applicationComparison}
           supportingDetail={(

@@ -1,0 +1,554 @@
+{
+  "passed": 42,
+  "fixture": "Synthetic local data only; 40 variations",
+  "widths": [
+    1280,
+    1366,
+    1600
+  ],
+  "zoom": [
+    1,
+    0.8
+  ],
+  "cases": [
+    {
+      "mode": "register",
+      "width": 1280,
+      "zoom": 1,
+      "passed": true,
+      "document": 1280,
+      "viewport": 1280,
+      "dialog": []
+    },
+    {
+      "mode": "add",
+      "width": 1280,
+      "zoom": 1,
+      "passed": true,
+      "document": 1280,
+      "viewport": 1280,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 926,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "vo",
+      "width": 1280,
+      "zoom": 1,
+      "passed": true,
+      "document": 1280,
+      "viewport": 1280,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 950,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "locked",
+      "width": 1280,
+      "zoom": 1,
+      "passed": true,
+      "document": 1280,
+      "viewport": 1280,
+      "dialog": []
+    },
+    {
+      "mode": "timetable",
+      "width": 1280,
+      "zoom": 1,
+      "passed": true,
+      "document": 1280,
+      "viewport": 1280,
+      "dialog": []
+    },
+    {
+      "mode": "register",
+      "width": 1280,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "add",
+      "width": 1280,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 926,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "vo",
+      "width": 1280,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 950,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "locked",
+      "width": 1280,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "timetable",
+      "width": 1280,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "register",
+      "width": 1366,
+      "zoom": 1,
+      "passed": true,
+      "document": 1366,
+      "viewport": 1366,
+      "dialog": []
+    },
+    {
+      "mode": "add",
+      "width": 1366,
+      "zoom": 1,
+      "passed": true,
+      "document": 1366,
+      "viewport": 1366,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 926,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "vo",
+      "width": 1366,
+      "zoom": 1,
+      "passed": true,
+      "document": 1366,
+      "viewport": 1366,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 950,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "locked",
+      "width": 1366,
+      "zoom": 1,
+      "passed": true,
+      "document": 1366,
+      "viewport": 1366,
+      "dialog": []
+    },
+    {
+      "mode": "timetable",
+      "width": 1366,
+      "zoom": 1,
+      "passed": true,
+      "document": 1366,
+      "viewport": 1366,
+      "dialog": []
+    },
+    {
+      "mode": "register",
+      "width": 1366,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1708,
+      "viewport": 1708,
+      "dialog": []
+    },
+    {
+      "mode": "add",
+      "width": 1366,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1708,
+      "viewport": 1708,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 926,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "vo",
+      "width": 1366,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1708,
+      "viewport": 1708,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 950,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "locked",
+      "width": 1366,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1708,
+      "viewport": 1708,
+      "dialog": []
+    },
+    {
+      "mode": "timetable",
+      "width": 1366,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1708,
+      "viewport": 1708,
+      "dialog": []
+    },
+    {
+      "mode": "register",
+      "width": 1600,
+      "zoom": 1,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "add",
+      "width": 1600,
+      "zoom": 1,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 926,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "vo",
+      "width": 1600,
+      "zoom": 1,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 950,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "locked",
+      "width": 1600,
+      "zoom": 1,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "timetable",
+      "width": 1600,
+      "zoom": 1,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "register",
+      "width": 1600,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 2000,
+      "viewport": 2000,
+      "dialog": []
+    },
+    {
+      "mode": "add",
+      "width": 1600,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 2000,
+      "viewport": 2000,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 926,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "vo",
+      "width": 1600,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 2000,
+      "viewport": 2000,
+      "dialog": [
+        {
+          "width": 921,
+          "scroll": 950,
+          "client": 920
+        }
+      ]
+    },
+    {
+      "mode": "locked",
+      "width": 1600,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 2000,
+      "viewport": 2000,
+      "dialog": []
+    },
+    {
+      "mode": "timetable",
+      "width": 1600,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 2000,
+      "viewport": 2000,
+      "dialog": []
+    },
+    {
+      "mode": "claim",
+      "width": 1280,
+      "zoom": 1,
+      "passed": true,
+      "document": 1280,
+      "viewport": 1280,
+      "dialog": []
+    },
+    {
+      "mode": "timetable-missing",
+      "width": 1280,
+      "zoom": 1,
+      "passed": true,
+      "document": 1280,
+      "viewport": 1280,
+      "dialog": []
+    },
+    {
+      "mode": "claim",
+      "width": 1280,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "timetable-missing",
+      "width": 1280,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "claim",
+      "width": 1366,
+      "zoom": 1,
+      "passed": true,
+      "document": 1366,
+      "viewport": 1366,
+      "dialog": []
+    },
+    {
+      "mode": "timetable-missing",
+      "width": 1366,
+      "zoom": 1,
+      "passed": true,
+      "document": 1366,
+      "viewport": 1366,
+      "dialog": []
+    },
+    {
+      "mode": "claim",
+      "width": 1366,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1708,
+      "viewport": 1708,
+      "dialog": []
+    },
+    {
+      "mode": "timetable-missing",
+      "width": 1366,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 1708,
+      "viewport": 1708,
+      "dialog": []
+    },
+    {
+      "mode": "claim",
+      "width": 1600,
+      "zoom": 1,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "timetable-missing",
+      "width": 1600,
+      "zoom": 1,
+      "passed": true,
+      "document": 1600,
+      "viewport": 1600,
+      "dialog": []
+    },
+    {
+      "mode": "claim",
+      "width": 1600,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 2000,
+      "viewport": 2000,
+      "dialog": []
+    },
+    {
+      "mode": "timetable-missing",
+      "width": 1600,
+      "zoom": 0.8,
+      "passed": true,
+      "document": 2000,
+      "viewport": 2000,
+      "dialog": []
+    }
+  ],
+  "creationControlBounds": {
+    "passed": 12,
+    "cases": [
+      {
+        "mode": "add",
+        "width": 1280,
+        "zoom": 1,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "vo",
+        "width": 1280,
+        "zoom": 1,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "add",
+        "width": 1280,
+        "zoom": 0.8,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "vo",
+        "width": 1280,
+        "zoom": 0.8,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "add",
+        "width": 1366,
+        "zoom": 1,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "vo",
+        "width": 1366,
+        "zoom": 1,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "add",
+        "width": 1366,
+        "zoom": 0.8,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "vo",
+        "width": 1366,
+        "zoom": 0.8,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "add",
+        "width": 1600,
+        "zoom": 1,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "vo",
+        "width": 1600,
+        "zoom": 1,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "add",
+        "width": 1600,
+        "zoom": 0.8,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      },
+      {
+        "mode": "vo",
+        "width": 1600,
+        "zoom": 0.8,
+        "passed": true,
+        "noClippedOrOverlappingControls": true
+      }
+    ]
+  }
+}

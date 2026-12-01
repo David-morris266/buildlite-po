@@ -87,6 +87,7 @@ async function seed(label) {
   return { client, development, pkg, po, costCodeIds };
 }
 
+function directBody(seed,overrides={}){const value=body(seed,overrides);return {...value,lines:overrides.lines||value.lines.map(line=>({...line,costCode:'5218',costCodeId:seed.costCodeIds['5218']}))};}
 function body(seed, overrides = {}) {
   return {
     developmentId: seed.development,
@@ -269,12 +270,12 @@ test('direct PO instruction is explicit, tenant scoped and follows governed issu
   }));
   assert.equal(spoofed.status,400);
   assert.match(spoofed.message,/governed Direct Variation Order route/i);
-  const missing = await repository.createDirectVariationOrder(a.client.id, body(a,{sourceCommercialEvents:[],directInstruction:{}}));
+  const missing = await repository.createDirectVariationOrder(a.client.id, directBody(a,{sourceCommercialEvents:[],directInstruction:{}}));
   assert.equal(missing.status,400);
-  const crossTenantPo = await repository.createDirectVariationOrder(a.client.id, body(a,{sourcePoNumber:b.po,sourceCommercialEvents:[],directInstruction:{treatment:'independent',reason:'Invalid foreign PO test'}}));
+  const crossTenantPo = await repository.createDirectVariationOrder(a.client.id, directBody(a,{sourcePoNumber:b.po,sourceCommercialEvents:[],directInstruction:{treatment:'independent',reason:'Invalid foreign PO test'}}));
   assert.equal(crossTenantPo.status,400);
   const overlap = await repository.listDirectVariationOrderOverlaps(a.client.id,a.pkg.id,null);
-  const created = await repository.createDirectVariationOrder(a.client.id, body(a,{
+  const created = await repository.createDirectVariationOrder(a.client.id, directBody(a,{
     sourceCommercialEvents:[],
     directInstruction:{treatment:'independent',reason:'Separate instructed work reviewed against existing package evidence',reviewedEvidence:overlap.records.map(({type,id})=>({type,id}))},
   }));
@@ -318,7 +319,7 @@ test('direct PO instruction is explicit, tenant scoped and follows governed issu
   assert.equal(issued.ok,true,issued.message);
   assert.equal(issued.variationOrder.status,'issued');
   const reversalOverlap = await repository.listDirectVariationOrderOverlaps(a.client.id,a.pkg.id,null);
-  const reversal = await repository.createDirectVariationOrder(a.client.id,body(a,{
+  const reversal = await repository.createDirectVariationOrder(a.client.id,directBody(a,{
     sourceCommercialEvents:[],description:'Reverse direct instruction',reversesId:issued.variationOrder.id,
     lines:[{costCodeId:a.costCodeIds['5218'],costCode:'5218',description:'Full reversal',netValue:-1200}],
     directInstruction:{treatment:'independent',reason:'Direct instruction cancelled',reviewedEvidence:reversalOverlap.records.map(({type,id})=>({type,id}))},
@@ -353,7 +354,7 @@ test('a linked direct VO rejects ambiguous existing CE authority instead of doub
     VALUES($1,$2,$3,$4,'commercial_event',$9,500,'Historic certified evidence','approved',500,'CE authority',$5,$6,$7,$8)`,
   [a.client.id,a.development,a.pkg.id,va.id,userId,membershipId,auth.providerUserId,auth.displayName,ceA]);
   const overlap = await repository.listDirectVariationOrderOverlaps(a.client.id,a.pkg.id,auth);
-  const created = await repository.createDirectVariationOrder(a.client.id, body(a,{
+  const created = await repository.createDirectVariationOrder(a.client.id, directBody(a,{
     sourceCommercialEvents:[],description:'Formal instruction after certification',
     lines:[{costCodeId:a.costCodeIds['5218'],costCode:'5218',description:'Formal instruction',netValue:500}],
     directInstruction:{treatment:'link_variation_account',variationAccountItemId:va.id,reason:'Reconciles previously certified VA item',reviewedEvidence:overlap.records.map(({type,id})=>({type,id}))},
@@ -376,7 +377,7 @@ test('a linked direct VO rejects ambiguous existing CE authority instead of doub
   [a.client.id,a.development,a.pkg.id,userId,membershipId,auth.providerUserId,auth.displayName])).rows[0];
   const issueLinked = async ({ value, description, supersedesId = null, reversesId = null }) => {
     const currentOverlap = await repository.listDirectVariationOrderOverlaps(a.client.id,a.pkg.id,auth);
-    const draft = await repository.createDirectVariationOrder(a.client.id,body(a,{
+    const draft = await repository.createDirectVariationOrder(a.client.id,directBody(a,{
       sourceCommercialEvents:[],description,supersedesId,reversesId,
       lines:[{costCodeId:a.costCodeIds['5218'],costCode:'5218',description,netValue:value}],
       directInstruction:{treatment:'link_variation_account',variationAccountItemId:linkedVa.id,reason:description,reviewedEvidence:currentOverlap.records.map(({type,id})=>({type,id}))},
@@ -416,7 +417,7 @@ test('approved direct VO overlap re-review returns it to Submitted for fresh app
   await pool.query(`INSERT INTO client_user_memberships(id,client_id,user_id,role_id,is_active) VALUES($1,$2,$3,$4,true)`,[membershipId,a.client.id,userId,role.id]);
   const auth={userId,membershipId,providerUserId:`overlap-${userId}`,displayName:'Overlap Reviewer',permissions:['vo.create','vo.submit','vo.approve','vo.issue']};
   const initialOverlap=await repository.listDirectVariationOrderOverlaps(a.client.id,a.pkg.id,auth);
-  const created=await repository.createDirectVariationOrder(a.client.id,body(a,{sourceCommercialEvents:[],description:'Approved overlap refresh',directInstruction:{treatment:'independent',reason:'Reviewed initial package evidence',reviewedEvidence:initialOverlap.records.map(({type,id})=>({type,id}))}}),{actor:auth.displayName,auth});
+  const created=await repository.createDirectVariationOrder(a.client.id,directBody(a,{sourceCommercialEvents:[],description:'Approved overlap refresh',directInstruction:{treatment:'independent',reason:'Reviewed initial package evidence',reviewedEvidence:initialOverlap.records.map(({type,id})=>({type,id}))}}),{actor:auth.displayName,auth});
   assert.equal(created.ok,true,created.message);
   const submitted=await repository.transitionVariationOrder(a.client.id,created.variationOrder.id,'submit',{version:created.variationOrder.version},{actor:auth.displayName,auth});
   const approved=await repository.transitionVariationOrder(a.client.id,created.variationOrder.id,'approve',{version:submitted.variationOrder.version},{actor:'Commercial Director',auth});
@@ -736,4 +737,10 @@ test("multi-line historically over-certified authority issues with explicit capp
   assert.equal(vo.sourceCertificationExceptions[0].overCertifiedAmount, 200);
   assert.equal(vo.certificationReadiness.overCertifiedAmount, 200);
   assert.equal(vo.certificationReadiness.certifiable, false);
+});
+
+test('new cross-code direct instructions are withheld server-side, while package-code multiline needs no positive budget',async t=>{
+ if(!isDbConfigured())return t.skip();const overlap=await repository.listDirectVariationOrderOverlaps(a.client.id,a.pkg.id,null);const directInstruction={treatment:'independent',reason:'Distinct independent work',reviewedEvidence:overlap.records.map(({type,id})=>({type,id}))};
+ const bad=await repository.createDirectVariationOrder(a.client.id,directBody(a,{sourceCommercialEvents:[],directInstruction,lines:[{costCodeId:a.costCodeIds['5219'],costCode:'5219',description:'Not package attributed',netValue:123}]}));assert.equal(bad.status,409);assert.match(bad.message,/withheld/);
+ const good=await repository.createDirectVariationOrder(a.client.id,directBody(a,{sourceCommercialEvents:[],directInstruction}));assert.equal(good.ok,true,good.message);assert.equal(good.variationOrder.lines.length,2);
 });

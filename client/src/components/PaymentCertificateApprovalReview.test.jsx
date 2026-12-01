@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import PaymentCertificateApprovalReview from './PaymentCertificateApprovalReview';
+import PaymentCertificateApprovalReview,{approvalCoverage} from './PaymentCertificateApprovalReview';
 
 let permissions = ['certificate.lock'];
 vi.mock('../auth/BuildLiteAuthProvider', () => ({
@@ -174,4 +174,8 @@ describe('PaymentCertificateApprovalReview', () => {
     expect([...host.querySelectorAll('button')].some((button) => button.textContent === 'Return to Draft')).toBe(false);
     expect(host.textContent).toContain('You do not have permission');
   });
+});
+
+it('locked approval reporting preserves partial, reversed and unavailable evidence distinctly',()=>{
+ const item={id:'a',unapprovedAmount:6500};expect(approvalCoverage(item,[{assessment:{id:'a'},certificatePaymentAuthority:1500,approvalHistory:{originalApprovalKnown:true,grantedAtOriginalApproval:1500,grantedSubsequently:0,outstandingAtOriginalApproval:5000,currentVariationOutstanding:5000,currentEffectiveAuthority:1500,subsequentReversals:0,creditRetirements:0,substitutions:[]}}])).toMatchObject({known:true,granted:1500,outstanding:5000});expect(approvalCoverage(item,[{assessment:{id:'a'},certificatePaymentAuthority:0,approvalHistory:{originalApprovalKnown:true,grantedAtOriginalApproval:0,grantedSubsequently:0,outstandingAtOriginalApproval:6500,currentVariationOutstanding:6500,currentEffectiveAuthority:0,subsequentReversals:0,creditRetirements:0,substitutions:[]}}]).outstanding).toBe(6500);expect(approvalCoverage(item,null)).toMatchObject({known:false,outstanding:null});
 });

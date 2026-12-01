@@ -308,6 +308,12 @@ async function validateCorrectiveRelationship(db, clientId, packageId, id, label
   return rows[0];
 }
 
+function assertDirectCostCodeScope(lines,packageCode,previous=[],corrective=false){
+ for(const [index,line] of lines.entries()){
+  const prior=previous.find(p=>line.id&&p.id===line.id)||(corrective?previous[index]:null);
+  if(String(line.costCode).trim().toLowerCase()!==String(packageCode||'').trim().toLowerCase()&&(!prior||String(prior.cost_code).trim().toLowerCase()!==String(line.costCode).trim().toLowerCase()))throw Object.assign(new Error('Alternative-code direct VO creation or reallocation is withheld pending governed development/package attribution. Existing unchanged multi-line cost-code evidence is preserved.'),{httpStatus:409});
+ }
+}
 async function createDraftVariationOrder(clientId, body = {}, { actor = actorFrom(body), auth = null, creationOrigin = null } = {}) {
   assertServicePermission(auth, PERMISSIONS.VO_CREATE);
   const direct = creationOrigin === 'direct_po';
@@ -409,6 +415,7 @@ async function createDraftVariationOrder(clientId, body = {}, { actor = actorFro
     );
     const vo = inserted.rows[0];
     const resolvedLines = await resolveDraftLineCostCodes(db, clientId, body.lines);
+    if(direct){const previous=superseded||reversed;const prior=previous?(await db.query('SELECT id,cost_code FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2 ORDER BY line_number',[clientId,previous.id])).rows:[];assertDirectCostCodeScope(resolvedLines,pkg.cost_code,prior,true);}
     for (const [index, line] of resolvedLines.entries()) {
       await db.query(
         `INSERT INTO variation_order_lines
@@ -554,7 +561,7 @@ async function updateDraftVariationOrder(clientId, id, body = {}, { actor = acto
        WHERE client_id=$1 AND id=$2 RETURNING *`,
       [clientId, id, String(body.reference || ""), String(body.description).trim(), body.vatTreatment || "inherit", body.retentionTreatment || "inherit", termsOverride, actor]
     );
-    const existingLines = await db.query("SELECT id,cost_code_source_evidence FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2", [clientId, id]);
+    const existingLines = await db.query("SELECT id,cost_code,cost_code_source_evidence FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2", [clientId, id]);
     const existingLineIds = new Set(existingLines.rows.map((line) => line.id));
     if (body.lines.some((line) => line.id && !existingLineIds.has(line.id))) {
       throw Object.assign(new Error("Variation Order line identity is invalid."), { httpStatus: 400 });
@@ -563,6 +570,7 @@ async function updateDraftVariationOrder(clientId, id, body = {}, { actor = acto
     const resolvedLines = await resolveDraftLineCostCodes(db, clientId, body.lines.map((line) => line.id && existingSourceEvidence.has(line.id)
       ? { ...line, costCodeSourceEvidence: existingSourceEvidence.get(line.id) }
       : line));
+    if(row.terms_override?.directInstruction){const pkg=(await db.query('SELECT cost_code FROM packages WHERE client_id=$1 AND id=$2',[clientId,row.package_id])).rows[0];assertDirectCostCodeScope(resolvedLines,pkg?.cost_code,existingLines.rows);}
     await db.query("DELETE FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2", [clientId, id]);
     for (const [index, line] of resolvedLines.entries()) {
       if (line.id) {
@@ -736,8 +744,9 @@ async function validateVariationOrderForSubmit(db, clientId, row) {
       throw Object.assign(new Error(`Direct instruction overlap review is stale. Review these records before Submit/Issue: ${overlaps.map((item) => item.reference || item.id).join(', ')}.`), { httpStatus: 409 });
     }
     if (direct.treatment === 'link_variation_account') {
-      const linked = await db.query(`SELECT 1 FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3 AND status='active'`,[clientId,row.package_id,direct.variationAccountItemId]);
+      const linked = await db.query(`SELECT cost_code FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3 AND status='active'`,[clientId,row.package_id,direct.variationAccountItemId]);
       if (!linked.rows.length) throw Object.assign(new Error('The linked Variation Account item is no longer valid for this package.'), { httpStatus: 409 });
+      if(lines.rows.some(line=>String(line.cost_code).trim().toLowerCase()!==String(linked.rows[0].cost_code).trim().toLowerCase()))throw Object.assign(new Error('VO lines cannot reconcile a VA liability attributed to a different Cost Code. Governed cross-code attribution is required.'),{httpStatus:409});
     }
     return { lines: lines.rows, directInstruction: direct };
   }
