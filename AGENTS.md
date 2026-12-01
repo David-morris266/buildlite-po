@@ -9,7 +9,7 @@ Read current checkpoints first; consult detailed history only when the task need
 1. **Current position:** the top "Current checkpoint" section of `CURRENT_STATE.md` and of `PROJECT_SPINE.md`. Older dated entries below them are historical evidence, not current instructions.
 2. **Durable intent and settled decisions:** `docs/PRODUCT_CONSTITUTION.md` (§1 principles, §6 human decisions, §7 sequencing) before planning a slice.
 3. **Persistence and operations:** `docs/DATABASE.md`; for release, migration, backup or recovery, `docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md` section 8 (single A/B/C procedure) and section 7.
-4. **Detailed evidence:** the dated UAT supplement named in the current checkpoint (currently `docs/Improvement Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md`) for acceptance evidence, accepted limitations and outstanding improvements; the Master Improvement Register workbook for the backlog.
+4. **Detailed evidence:** the dated UAT supplement named in the current checkpoint (currently `docs/Improvement Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md`) for acceptance evidence, accepted limitations and outstanding improvements; the current Master Improvement Register workbook named in the current checkpoint (currently v1.1) for the prioritised backlog.
 5. **Historical only:** continuity handovers, older register versions and deltas, print exports and the external `BuildLite Master Documentation` folder. They add no instructions or release gates unless promoted into the documents above.
 
 ## Product invariants

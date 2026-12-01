@@ -2,13 +2,14 @@
 
 ## Current checkpoint - 1 December 2026
 
-Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint, and evidence is in the dated UAT supplement it references.
+Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint; the prioritised backlog is the Master Improvement Register v1.1 (`docs/Improvement Register/BuildLite_Master_Improvement_Register_v1_1.xlsx`); evidence is in the dated UAT supplement.
 
-- **Baseline:** `buildlite-V1-1` at `f823be82ab669726032494beee8bdfbeab72119f`, reported deployed on Render and Netlify; migration frontier **075**. Start new assignments from this baseline.
+- **Baseline:** `buildlite-V1-1` at `bf96766130571cea06258203feb8eea9625aacc0`, reported deployed on Render and Netlify; migration frontier **075**. Start new assignments from this baseline.
 - **Completed:** the Phase 2A, 2B and 2C commercial programme (certification and authority integrity, credit retirement, cumulative variation certification, governed forecast minimums, unified Variation Account and certificate presentation). Accepted on the Valhalla Welford Road pilot. The direct VO cost-code correction recovered and issued hosted S0017/VO-0001 for GBP 1,750 against cost code 5571.
-- **Next:** Phase 3, Outbox and email polishing. Not started; scope to be confirmed.
+- **Completed:** the Phase 1–3 polishing programme; Phase 3 Outbox and email presentation accepted on hosted 1 December 2026 (controlled delivery verification of the revised wording outstanding, CERT-008).
+- **Next:** PO-001 multi-cost-code subcontract orders and packages, the next major development workstream, on its separate development brief, with TEST-002 independent numerical acceptance scenarios developed alongside it. Master Improvement Register v1.1 accepted 1 December 2026 with milestones: controlled customer pilot, commercial launch and future product development.
 - **Commercial launch requirement:** PO-001, multi-cost-code subcontract packages (outstanding).
-- **Parked:** Wave C3 PAUSED; Slice 4 (Pay Less and exceptional pre-approval notice authority) deferred; notice dispatch suspended. Master Improvement Register consolidation follows the polishing programme.
+- **Parked or scheduled separately:** Wave C3 PAUSED pending a targeted assessment; Slice 4 (CERT-009) outstanding, required for a complete automated notice solution but not a controlled-pilot blocker; notice dispatch suspended; operational verification scheduled proportionately. Master Improvement Register v1.0 preserved; v1.1 is current.
 - **Commercial authority is unchanged.** It is defined in `docs/PRODUCT_CONSTITUTION.md` (fixed Site Start Budget, factual System Forecast, Final Forecast = System Forecast + CE Expected Liability + Commercial Adjustment, immutable locked evidence, client-owned cost codes), plus the accepted Phase 2A/2B forecast methodology recorded in the UAT supplement.
 
 ## Established deployment controls - 26 November 2026

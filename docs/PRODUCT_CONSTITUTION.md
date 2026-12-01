@@ -372,9 +372,9 @@ BL-038B implements the CE model / override / audit. BL-038C implements the close
 Authoritative current status is the "Current checkpoint" in `CURRENT_STATE.md`. This file's commercial policy (sections 1, 4 and 6) is unchanged by the sequencing below.
 
 - The Phase 2A, 2B and 2C commercial programme is implemented and accepted on the hosted pilot. Baseline `f823be8`, frontier 075. Its accepted commercial decisions, forecast methodology, limitations and evidence are recorded in the dated UAT supplement `docs/Improvement Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md`.
-- **Next:** Phase 3, Outbox and email polishing.
+- **Phase 3** Outbox and email polishing is complete and hosted-accepted (`bf96766`). The prioritised backlog is the Master Improvement Register v1.1, accepted 1 December 2026 with three milestones (controlled customer pilot, commercial launch, future product development). PO-001 is the next major development workstream, with TEST-002 acceptance scenarios developed alongside it.
 - **PO-001**, multi-cost-code subcontract packages, is a commercial launch requirement. One contractual package, Variation Account and monthly certificate, with cost-code allocation flowing once from source facts; the wider design is still required (supplement, "Historical multi-cost-code discovery").
-- Wave C3 PAUSED; Slice 4 deferred; notice dispatch suspended; Master Improvement Register consolidation after the current polishing programme.
+- Wave C3 PAUSED pending a targeted assessment; Slice 4 (CERT-009) outstanding, required for a complete automated notice solution but not a controlled-pilot blocker; notice dispatch suspended. Accounting/variation overlap remains disclosed QS judgement (decision of 1 December 2026); no commercial policy is changed by these sequencing decisions.
 
 ### Historical: internal / single-operator commercial development (BL-037 to BL-038 sequence)
 
