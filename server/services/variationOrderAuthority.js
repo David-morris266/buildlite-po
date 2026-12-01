@@ -48,7 +48,7 @@ function buildContractAuthority({ originalOrderValue = 0, events = [], variation
   ).reduce((sum, event) => sum + Number(event.value || 0), 0));
   const originalOrder = money(originalOrderValue);
 
-  return {
+  const authority = {
     originalOrder,
     approvedUninstructedValue,
     issuedVariationOrderValue,
@@ -57,6 +57,13 @@ function buildContractAuthority({ originalOrderValue = 0, events = [], variation
     supersededCommercialEventIds: [...supersededEventIds],
     issuedVariationOrderCount: issued.length,
   };
+  // The exact facts behind currentContract, for source-level cost-code attribution.
+  // Non-enumerable so serialised provenance (package API responses) is unchanged.
+  Object.defineProperties(authority, {
+    qualifyingEvents: { value: approvedUninstructedEvents, enumerable: false },
+    issuedVariationOrders: { value: issued, enumerable: false },
+  });
+  return authority;
 }
 
 function buildVariationOrderCertificationReadiness({ status, value, historicCertified = 0, lineCount = 1 } = {}) {

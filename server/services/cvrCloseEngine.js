@@ -17,10 +17,13 @@ const {
   buildCostCodeLabel,
   buildCvrTotals,
   enrichCvrForecastRow,
-  getApprovedCertificateValue,
+  isApprovedCommercialCertificate,
   normaliseCostCodeKey,
+  reconstructGrossWorks,
+  reconstructRecoverySigned,
   roundMoney,
 } = require("./cvrCloseFormulas");
+const { ATTRIBUTION_MODES, attributeCommitment, attributeCertificate } = require("./costCodeAttribution");
 const { buildChangeExposureByCostCode } = require("./cvrChangeExposure");
 const {
   getPoCommittedNet,
@@ -36,7 +39,6 @@ const {
   isEligibleContractValueEvent,
   normalizeTreatment,
 } = require("./commercialEventExpectedLiability");
-const { buildContractAuthority } = require("./variationOrderAuthority");
 const {
   COMMERCIAL_EVIDENCE_KEY,
   buildCommercialEvidenceByCostCode,
@@ -139,13 +141,17 @@ function buildCommitmentsByCostCode(developmentId, pos, events, variationOrders 
   for (const order of buildSubcontractOrders(pos, developmentId)) {
     const key = normaliseCostCodeKey(order.costCode);
     if (!key) continue;
-    const authority = buildContractAuthority({
+    // PO-001: commitment is attributed through the shared engine. Every package built
+    // here is a legacy single-code package, so the whole current contract stays on the
+    // package code, exactly as before.
+    const { authority, schedule } = attributeCommitment({
+      mode: ATTRIBUTION_MODES.legacy,
+      packageCostCode: order.costCode,
       originalOrderValue: order.committedValue,
       events: eventsForOrder(events, order.orderKey),
       variationOrders: variationOrders.filter((vo) => vo.orderKey === order.orderKey),
     });
-    const amount = authority.currentContract;
-    addAmount(totals, key, Number.isFinite(amount) ? amount : 0);
+    for (const line of schedule.lines) addAmount(totals, line.costCodeKey, line.amount);
     const facts = evidence.get(key) || [];
     facts.push({
       order,
@@ -204,13 +210,14 @@ function buildCertifiedByCostCode(developmentId, pos, certificates) {
     }
 
     const packageCerts = certsByOrder.get(order.orderKey) || [];
-    let packageTotal = 0;
+    const packageTotalsPence = new Map([[key, 0]]);
     for (const certificate of packageCerts) {
       if (!certificate.status || ["draft", "submitted"].includes(certificate.status)) {
         continue;
       }
-      const value = getApprovedCertificateValue(certificate);
-      if (value == null) {
+      if (!isApprovedCommercialCertificate(certificate)) continue;
+      const grossTotal = reconstructGrossWorks(certificate);
+      if (grossTotal == null) {
         incomplete.push({
           source: "certificates",
           reason: "approved-certificate-gross-unresolved",
@@ -220,9 +227,18 @@ function buildCertifiedByCostCode(developmentId, pos, certificates) {
         });
         continue;
       }
-      packageTotal += value;
+      // PO-001 (B1): gross certification and signed recoveries are attributed as
+      // separate schedules; the CVR certified position is their combination. Legacy
+      // packages attribute both to the package code, reproducing the previous value.
+      const { combined } = attributeCertificate({
+        mode: ATTRIBUTION_MODES.legacy,
+        packageCostCode: order.costCode,
+        grossTotal,
+        recoveryTotal: reconstructRecoverySigned(certificate),
+      });
+      for (const line of combined.lines) packageTotalsPence.set(line.costCodeKey, (packageTotalsPence.get(line.costCodeKey) || 0) + line.pence);
     }
-    addAmount(totals, key, roundMoney(packageTotal) ?? 0);
+    for (const [costCodeKey, pence] of packageTotalsPence) addAmount(totals, costCodeKey, roundMoney(pence / 100) ?? 0);
   }
 
   return { totals, labels, hasPackage, incomplete };
