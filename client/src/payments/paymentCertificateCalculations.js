@@ -141,3 +141,16 @@ export function calculateCertificateCellValues({
     remainingValue,
   };
 }
+
+/**
+ * PO-001 Slice 4 (cumulative_entitlement_v1) — mirror of the server rule. previousValue and
+ * certifiedToDateValue stay the rounded cumulative entitlements; the movement value is the
+ * rounded cumulative entitlement less the actual frozen value previously certified for the
+ * identity (or the previous rounded entitlement when that cannot be proven). A zero movement
+ * certifies nothing.
+ */
+export function applyCumulativeEntitlement(values, { moved, previousCertifiedValue = null }) {
+  if (!moved) return { ...values, thisCertificateValue: 0 };
+  const consumed = previousCertifiedValue == null ? values.previousValue : roundMoney(previousCertifiedValue);
+  return { ...values, thisCertificateValue: roundMoney(values.certifiedToDateValue - consumed) };
+}

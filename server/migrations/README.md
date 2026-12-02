@@ -286,3 +286,42 @@ Release order:
 
 No hosted migration or release is authorised by the Slice 3 implementation. See PO-001
 design addendum §14.2.
+
+### 077 — Matrix valuation reconciliation and rounding version (PO-001 Slice 4)
+
+`077_matrix_valuation_reconciliation.sql` is additive. Mixed valuation methods (measured items, stable stage ids) live inside the existing `package_order_matrices` payload; there is no new valuation engine or ledger.
+
+`package_matrix_variance_acceptances` records the QS's deliberate acceptance of a per-cost-code variance between the matrix and the frozen approved order lines.
+
+- It is append-only and protected by a trigger.
+- Each row is bound to:
+  - the matrix id and version;
+  - the sha256 fingerprint of the order lines;
+  - the code;
+  - the exact variance;
+  - the actor, reason and time.
+- A trigger requires the current matrix version of a contractual package in the same tenant.
+- It changes no commitment, budget, forecast or authority.
+- Ordered certification per code stays within that code's formal order-line scope.
+
+`package_payment_certificates.valuation_rounding_version` (`TEXT NOT NULL DEFAULT 'cell_movement_v1'`, CHECK `IN ('cell_movement_v1', 'cumulative_entitlement_v1')`):
+
+- Existing rows take `cell_movement_v1`, which is how they were valued.
+- New drafts and locks record `cumulative_entitlement_v1`: the movement is the rounded cumulative entitlement less the actual frozen value previously certified for the same identity.
+- No historical certificate is recalculated. See PO-001 design addendum §15.3.
+
+Category B (routine additive).
+
+Locks are brief:
+
+- `CREATE TABLE` locks only the new table, plus SHARE ROW EXCLUSIVE locks on the referenced tables for the foreign keys.
+- The constant-default `ADD COLUMN` is metadata-only.
+- The CHECK is added `NOT VALID`, then validated under SHARE UPDATE EXCLUSIVE.
+
+Release order:
+
+- Run migration 077 before selecting the matching API commit. That API writes the column when certificates are created and locked.
+- The previous API ignores the new column and table, so rolling back to the pre-077 application stays schema-compatible.
+- Mixed valuation is dormant until contractual packages are activated (PO-001 Slice 7).
+
+No hosted migration or release is authorised by the Slice 4 implementation.

@@ -18,6 +18,7 @@ import {
   snapshotCellForIdentity,
 } from './paymentCertificateCellIdentity';
 import { roundPct } from './paymentCertificateCalculations';
+import { cellVisualState, groupItemRows, ITEM_PLOT_PREFIX, progressQuantity } from './measuredValuationClient';
 
 export {
   buildStableCellId,
@@ -47,6 +48,21 @@ export function getProgressCorrectionReasonByStableIdentity(progress, plotId, st
     }
   }
   return '';
+}
+
+function readThisCertificateQuantity(value) {
+  if (!value || typeof value !== 'object' || value.thisCertificateQuantity == null || value.thisCertificateQuantity === '') return null;
+  const quantity = Number(value.thisCertificateQuantity);
+  return Number.isFinite(quantity) ? Math.round((quantity + Number.EPSILON) * 1000) / 1000 : null;
+}
+
+function quantityEntry(plotId, stageKey, quantity, reason) {
+  return {
+    plotId,
+    stageKey,
+    thisCertificateQuantity: quantity,
+    ...(quantity < 0 && reason ? { correctionReason: reason } : {}),
+  };
 }
 
 function progressEntry(plotId, stageKey, pct, reason) {
@@ -95,6 +111,14 @@ export function applyPositionalProgressPatch(existingProgress, positionalPatch, 
 
   const next = {};
   for (const cell of indexed.cells) {
+    if (cell.basis === 'quantity') {
+      const quantity = progressQuantity(existingProgress, cell.plotKey, cell.stageKey);
+      if (quantity !== 0) {
+        next[cell.cellId] = quantityEntry(cell.plotId, cell.stageKey, quantity,
+          getProgressCorrectionReasonByStableIdentity(existingProgress, cell.plotId, cell.stageKey));
+      }
+      continue;
+    }
     const pct = getProgressPctByStableIdentity(
       existingProgress,
       cell.plotId,
@@ -110,10 +134,24 @@ export function applyPositionalProgressPatch(existingProgress, positionalPatch, 
     }
   }
 
+  const cellsById = new Map(indexed.cells.map((cell) => [cell.cellId, cell]));
   for (const [cellKey, value] of Object.entries(positionalPatch || {})) {
-    const mapped = positionalKeyToStable(cellKey, matrix);
+    // PO-001 Slice 4: measured items (and any cell) may be patched by stable cell id.
+    const stableCell = looksLikePositionalCellKey(cellKey) ? null : cellsById.get(cellKey);
+    if (!stableCell && !looksLikePositionalCellKey(cellKey)) {
+      return { ok: false, errors: [`Progress cell ${cellKey} is not in the current order matrix.`] };
+    }
+    const mapped = stableCell
+      ? { ok: true, plotId: stableCell.plotId, stageKey: stableCell.stageKey, cellId: stableCell.cellId }
+      : positionalKeyToStable(cellKey, matrix);
     if (!mapped.ok) {
       return mapped;
+    }
+    if (stableCell?.basis === 'quantity') {
+      const quantity = readThisCertificateQuantity(value);
+      if (!quantity) delete next[mapped.cellId];
+      else next[mapped.cellId] = quantityEntry(mapped.plotId, mapped.stageKey, quantity, String(value?.correctionReason || '').trim());
+      continue;
     }
     const pct = readThisCertificatePct(value);
     if (!pct) {
@@ -226,10 +264,48 @@ export function resolveStableIdentityForUiCell(cellKey, matrix, plotId = null, s
  * Historical locked grid from valuationSnapshot. Live matrix must not rewrite this.
  */
 export function buildValuationGridFromSnapshot(certificate, selectedKeys = new Set()) {
-  const cells = Array.isArray(certificate?.valuationSnapshot?.cells)
+  const allCells = Array.isArray(certificate?.valuationSnapshot?.cells)
     ? certificate.valuationSnapshot.cells
     : [];
-  if (!cells.length) return null;
+  if (!allCells.length) return null;
+  // PO-001 Slice 4: measured non-plot items are frozen alongside plot cells; they are
+  // shown beneath the plot grid rather than as artificial plots.
+  const isItemCell = (cell) => cell.rowKind === 'item' || normalizePlotKey(cell.plotId || cell.plotKey).startsWith(ITEM_PLOT_PREFIX);
+  const cells = allCells.filter((cell) => !isItemCell(cell));
+  const itemCells = allCells.filter(isItemCell).map((cell) => {
+    const quantity = cell.basis === 'quantity';
+    const cellId = cell.cellId || buildStableCellId(normalizePlotKey(cell.plotId || cell.plotKey), normalizeStageKey(cell.stageKey));
+    const plotKey = normalizePlotKey(cell.plotId || cell.plotKey);
+    return {
+      ...cell,
+      cellKey: cellId,
+      cellId,
+      plotKey,
+      itemId: cell.itemId || plotKey.slice(ITEM_PLOT_PREFIX.length),
+      plotIndex: null,
+      stageIndex: null,
+      plotLabel: String(cell.plotLabel || plotKey).trim(),
+      stageLabel: String(cell.stageLabel || cell.stageKey || '').trim(),
+      contractValue: Number(cell.contractValue) || 0,
+      previousCumulativePct: Number(cell.previousCumulativePct) || 0,
+      thisCertificatePct: Number(cell.thisCertificatePct) || 0,
+      cumulativePct: Number(cell.cumulativePct) || 0,
+      previousValue: Number(cell.previousValue) || 0,
+      thisCertificateValue: Number(cell.thisCertificateValue) || 0,
+      certifiedToDateValue: Number(cell.certifiedToDateValue) || 0,
+      remainingValue: Number(cell.remainingValue) || 0,
+      correctionReason: String(cell.correctionReason || '').trim(),
+      errors: [],
+      valid: true,
+      editable: false,
+      selected: selectedKeys.has(cellId),
+      snapshotCell: true,
+      visualState: quantity
+        ? cellVisualState({ thisCertificatePct: Number(cell.thisCertificateQuantity) || 0, previousCumulativePct: Number(cell.previousQuantity) || 0,
+            complete: (Number(cell.previousQuantity) || 0) >= (Number(cell.contractQuantity) || Infinity) })
+        : cellVisualState({ thisCertificatePct: Number(cell.thisCertificatePct) || 0, previousCumulativePct: Number(cell.previousCumulativePct) || 0 }),
+    };
+  });
 
   const stageOrder = [];
   const seenStages = new Set();
@@ -291,8 +367,7 @@ export function buildValuationGridFromSnapshot(certificate, selectedKeys = new S
         valid: true,
         editable: false,
         selected: selectedKeys.has(cellId),
-        visualState:
-          cumulativePct >= 100 ? 'complete' : cumulativePct > 0 || thisCertificatePct > 0 ? 'partial' : 'idle',
+        visualState: cellVisualState({ cumulativePct, thisCertificatePct, previousCumulativePct }),
         snapshotCell: true,
       };
     });
@@ -305,10 +380,13 @@ export function buildValuationGridFromSnapshot(certificate, selectedKeys = new S
     };
   });
 
+  const plotCells = rows.flatMap((row) => row.cells);
   return {
     stages: stageOrder,
     rows,
-    cells: rows.flatMap((row) => row.cells),
+    plotCells,
+    items: groupItemRows(itemCells),
+    cells: [...plotCells, ...itemCells],
     fromValuationSnapshot: true,
   };
 }

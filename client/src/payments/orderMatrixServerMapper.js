@@ -45,6 +45,15 @@ export function normalizeServerOrderMatrix(document) {
     matrixId: document.id || document.matrixId || null,
     packageUuid: document.packageId || document.packageUuid || document.package_id || null,
     version: document.version ?? null,
+    // PO-001 Slice 4 mixed valuation extension (contract packages only; dormant otherwise).
+    ...(Number(document.valuationModel) === 2
+      ? {
+          valuationModel: 2,
+          stageIds: Array.isArray(document.stageIds) ? document.stageIds : [],
+          stageCostCodes: Array.isArray(document.stageCostCodes) ? document.stageCostCodes : [],
+          items: Array.isArray(document.items) ? document.items : [],
+        }
+      : {}),
   };
 }
 

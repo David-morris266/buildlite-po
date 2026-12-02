@@ -29,6 +29,7 @@ Read current checkpoints first; consult detailed history only when the task need
 - Test with realistic production-shaped fixtures (for example, label-form cost-code references as hosted data stores them), not only simplified fixtures.
 - Verify actual browser interaction states, including editing, saving, reloading and error states, for user-facing changes.
 - Apply proportionate testing and independent review: focused tests for the change, broader regression where risk warrants it. Roles are assigned per task; any agent may implement or review as directed.
+- Testing isolation: never run browser harnesses, seed scripts, cleanup operations or automated database regression suites concurrently against the same database. Run database-backed suites sequentially (`--test-concurrency=1`), and only on the guarded local test database. Results from overlapping runs are not evidence.
 - Start each new assignment from the current authorised development baseline recorded in the current checkpoint, not from an older branch or worktree.
 - Maintain the shared repository documentation (this file, CURRENT_STATE, Spine, Constitution, Operations Manual, dated UAT supplement) rather than creating competing records.
 

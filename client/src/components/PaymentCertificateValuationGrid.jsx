@@ -10,11 +10,34 @@ import {
   validateProgressToDatePct,
   getCellVisualState,
 } from '../payments/paymentCertificateProgress';
+import { entitlementMovementValue } from '../payments/measuredValuationClient';
+import PriorEvidenceNotices from './PriorEvidenceNotices';
+import MeasuredItemsValuation from './MeasuredItemsValuation';
 
 function formatCompactCumulative(cumulativePct) {
   if (cumulativePct >= 100) return '100% ✓';
   if (cumulativePct <= 0) return '—';
   return formatPctLabel(cumulativePct);
+}
+
+// PO-001 Slice 4 (usability B): a changed cell shows this certificate's movement value,
+// not the full stage value.
+function formatSignedMovement(value) {
+  const n = Number(value) || 0;
+  return `${n > 0 ? '+' : '−'}${formatMoneyLabel(Math.abs(n))}`;
+}
+
+// PO-001 Slice 4 (usability A): colour is never the only signal.
+function ValuationLegend() {
+  return (
+    <ul className="po-cert-grid__legend" aria-label="Valuation cell key">
+      <li><span className="po-cert-grid__legend-swatch po-cert-grid__cell--previous" aria-hidden="true" />Previously certified</li>
+      <li><span className="po-cert-grid__legend-swatch po-cert-grid__cell--current" aria-hidden="true">+</span>This certificate</li>
+      <li><span className="po-cert-grid__legend-swatch po-cert-grid__cell--correction" aria-hidden="true">↓</span>Correction</li>
+      <li><span className="po-cert-grid__legend-swatch po-cert-grid__cell--complete" aria-hidden="true">✓</span>Complete (100%)</li>
+      <li><span className="po-cert-grid__legend-swatch po-cert-grid__cell--idle" aria-hidden="true" />Not yet certified</li>
+    </ul>
+  );
 }
 
 function buildSelectionSummary(selectedKeys, cellMap) {
@@ -62,7 +85,7 @@ function FloatingToolbar({
       aria-label="Bulk progress actions"
     >
       <button type="button" className="po-cert-grid__toolbar-btn" onClick={onMarkComplete}>
-        ✓ Complete
+        Set 100%
       </button>
       <button type="button" className="po-cert-grid__toolbar-btn" onClick={onToggleCustomPct}>
         Set %
@@ -170,20 +193,33 @@ function ValuationCell({
         onOpenPanel?.(cell.cellKey);
       }}
       aria-selected={cell.selected || undefined}
-      title={`${cell.plotLabel} · ${cell.stageLabel} · ${formatCompactCumulative(cell.cumulativePct)}`}
+      title={`${cell.plotLabel} · ${cell.stageLabel} · ${formatCompactCumulative(cell.cumulativePct)}${
+        cell.thisCertificatePct
+          ? ` · this certificate ${cell.thisCertificatePct > 0 ? '+' : ''}${formatPctLabel(cell.thisCertificatePct)} (${formatSignedMovement(cell.thisCertificateValue)})`
+          : cell.previousCumulativePct > 0 ? ` · previously certified ${formatPctLabel(cell.previousCumulativePct)}` : ''
+      } · stage value ${formatMoneyLabel(cell.contractValue)}`}
     >
       <div className="po-cert-grid__cell-compact">
         <span className="po-cert-grid__cell-pct">
           {formatCompactCumulative(cell.cumulativePct)}
         </span>
-        <span className="po-cert-grid__cell-contract">
-          {formatMoneyLabel(cell.contractValue)}
-        </span>
+        {cell.thisCertificatePct ? (
+          <span className={`po-cert-grid__cell-movement po-cert-grid__cell-movement--${cell.thisCertificatePct < 0 ? 'correction' : 'current'}`}>
+            {formatSignedMovement(cell.thisCertificateValue)}
+          </span>
+        ) : (
+          <span className="po-cert-grid__cell-contract">
+            {formatMoneyLabel(cell.contractValue)}
+          </span>
+        )}
         <span className="po-cert-grid__cell-indicators" aria-hidden="true">
           {errors.length ? (
             <span className="po-cert-grid__cell-indicator po-cert-grid__cell-indicator--warning">
               !
             </span>
+          ) : null}
+          {cell.thisCertificatePct > 0 ? (
+            <span className="po-cert-grid__cell-indicator po-cert-grid__cell-indicator--current">+</span>
           ) : null}
           {cell.thisCertificatePct < 0 ? (
             <span
@@ -204,11 +240,12 @@ function ValuationCell({
 // shows the resulting movement and credit and requires a reason before saving.
 function ProgressCorrection({ cell, revisedPct, editable, onApply, onCancel }) {
   const [reason, setReason] = useState(cell.correctionReason || '');
-  const values = calculateCertificateCellValues({
+  const raw = calculateCertificateCellValues({
     previousCumulativePct: cell.previousCumulativePct,
     thisCertificatePct: revisedPct - cell.previousCumulativePct,
     contractValue: cell.contractValue,
   });
+  const values = { ...raw, thisCertificateValue: entitlementMovementValue(cell, raw, raw.thisCertificatePct !== 0) };
   const saved =
     Math.abs(values.thisCertificatePct - cell.thisCertificatePct) < 0.005 &&
     reason.trim() === (cell.correctionReason || '');
@@ -370,13 +407,28 @@ function ValuationDetailPanel({
                 type="button"
                 className="po-cert-grid__detail-complete"
                 onClick={() => onComplete(cell.cellKey)}
+                disabled={cell.cumulativePct >= 100}
               >
-                ✓ Complete
+                Set to 100%
               </button>
             </div>
           ) : (
             <strong>{formatPctLabel(cell.cumulativePct)}</strong>
           )}
+        </div>
+        <div className="po-cert-grid__detail-row">
+          <span>Status</span>
+          <span
+            className={`po-cert-grid__detail-status po-cert-grid__detail-status--${
+              cell.cumulativePct >= 100 ? 'complete' : cell.cumulativePct > 0 ? 'progress' : 'none'
+            }`}
+          >
+            {cell.cumulativePct >= 100
+              ? '✓ Complete'
+              : cell.cumulativePct > 0
+                ? `In progress · ${formatPctLabel(cell.cumulativePct)}`
+                : 'Not started'}
+          </span>
         </div>
         {errors.length ? (
           <ul className="po-cert-grid__detail-errors">
@@ -385,6 +437,7 @@ function ValuationDetailPanel({
             ))}
           </ul>
         ) : null}
+        <PriorEvidenceNotices cell={cell} />
         {showCorrection ? (
           <ProgressCorrection
             key={`${cell.cellKey}:${revisedPct}`}
@@ -507,6 +560,7 @@ export default function PaymentCertificateValuationGrid({
   const [inputDrafts, setInputDrafts] = useState({});
   const [isDragging, setIsDragging] = useState(false);
   const [toolbarStyle, setToolbarStyle] = useState(null);
+  const [bulkNotice, setBulkNotice] = useState('');
   const panelInputRef = useRef(null);
   const tableWrapRef = useRef(null);
   const cellRefs = useRef(new Map());
@@ -599,9 +653,11 @@ export default function PaymentCertificateValuationGrid({
   useEffect(() => {
     function handleKeyDown(event) {
       if (!selectedKeys.size || !grid) return;
+      // Keys typed into a field (non-plot works, corrections) are not grid navigation.
+      if (event.target?.closest?.('.po-cert-items, textarea, select')) return;
       const currentKey = anchorKey || [...selectedKeys][0];
       const cell = grid.cells.find((item) => item.cellKey === currentKey);
-      if (!cell) return;
+      if (!cell || cell.plotIndex == null) return;
 
       let nextPlot = cell.plotIndex;
       let nextStage = cell.stageIndex;
@@ -687,7 +743,7 @@ export default function PaymentCertificateValuationGrid({
     const map = cellMap();
     const start = map.get(anchorKey);
     const end = map.get(endKey);
-    if (!start || !end) return;
+    if (!start || !end || start.plotIndex == null || end.plotIndex == null) return;
 
     const plotMin = Math.min(start.plotIndex, end.plotIndex);
     const plotMax = Math.max(start.plotIndex, end.plotIndex);
@@ -760,6 +816,7 @@ export default function PaymentCertificateValuationGrid({
     if (!editable || !selectedKeys.size) return;
     const patch = {};
     const map = cellMap();
+    let reductions = 0;
 
     selectedKeys.forEach((cellKey) => {
       const cell = map.get(cellKey);
@@ -773,8 +830,20 @@ export default function PaymentCertificateValuationGrid({
       // Bulk actions never reduce certified progress; a correction needs its own reason.
       if (validation.valid && !validation.isCorrection) {
         patch[cellKey] = { thisCertificatePct: validation.pct };
+      } else if (validation.valid && validation.isCorrection) {
+        reductions += 1;
       }
     });
+
+    // PO-001 Slice 4 (usability C): quick actions never create ungoverned negatives.
+    // Tell the QS where the governed correction is instead of skipping silently.
+    setBulkNotice(
+      reductions
+        ? `${reductions} selected cell${reductions === 1 ? ' is' : 's are'} already certified above that value and ${
+            reductions === 1 ? 'was' : 'were'
+          } not changed. To reduce certified progress, open the cell (double-click or Enter) and record a correction with a reason in Stage Details.`
+        : ''
+    );
 
     saveProgressPatch(
       patch,
@@ -857,6 +926,7 @@ export default function PaymentCertificateValuationGrid({
     const visualState = getCellVisualState({
       cumulativePct: cell.cumulativePct,
       thisCertificatePct: validation.valid ? validation.pct : displayPct,
+      previousCumulativePct: cell.previousCumulativePct,
       hasError: !validation.valid,
       selected: false,
     });
@@ -898,14 +968,27 @@ export default function PaymentCertificateValuationGrid({
         })
       : [];
 
+  const hasPlotGrid = grid.rows.length > 0;
+
   return (
     <div className="po-cert-grid">
+      {hasPlotGrid ? <ValuationLegend /> : null}
+      {bulkNotice ? (
+        <p className="po-cert-grid__bulk-notice" role="status">
+          <span aria-hidden="true">↓ </span>
+          {bulkNotice}
+          <button type="button" className="po-cert-grid__bulk-notice-close" onClick={() => setBulkNotice('')} aria-label="Dismiss notice">
+            ×
+          </button>
+        </p>
+      ) : null}
       <div
         className={`po-cert-grid__layout${
           isPanelOpen ? ' po-cert-grid__layout--panel-open' : ''
         }`}
       >
         <div className="po-cert-grid__matrix-pane">
+          {hasPlotGrid ? (
           <div className="po-cert-grid__table-wrap" ref={tableWrapRef}>
             <FloatingToolbar
               visible={editable && selectedKeys.size > 0}
@@ -984,8 +1067,14 @@ export default function PaymentCertificateValuationGrid({
               </tbody>
             </table>
           </div>
+          ) : null}
 
-          <SelectionStatusBar summary={selectionSummary} />
+          {hasPlotGrid ? <SelectionStatusBar summary={selectionSummary} /> : null}
+          <MeasuredItemsValuation
+            items={grid.items}
+            editable={editable && certificate?.status === 'draft' && !grid.fromValuationSnapshot}
+            onProgressChange={(patch) => onProgressChange?.(patch)}
+          />
         </div>
 
         {panelCell && panelPresentation ? (

@@ -6,7 +6,9 @@ import { formatMoney } from '../components/poDrawerHelpers';
 import { buildPackageCommercialDisplayFields } from '../commercialEvents/commercialEventPackageValue';
 import { getPlots } from '../developments/plotMaster';
 import { resolveOrderMatrixForPackage } from './orderMatrixStore';
+import { applyPriorEvidence, buildItemCellModel, cellVisualState, groupItemRows, isMixedMatrix, itemCellsForMatrix } from './measuredValuationClient';
 import {
+  applyCumulativeEntitlement,
   calculateCertificateCellValues,
   normalizePct,
   resolveThisCertificatePct,
@@ -233,12 +235,15 @@ function correctionReasonForCell(certificate, cellKey, matrix, plotId, stageKey)
   return String(certificate?.progress?.[cellKey]?.correctionReason || '').trim();
 }
 
-export function getCellVisualState({ cumulativePct, thisCertificatePct, hasError, selected }) {
-  if (hasError) return 'error';
-  if (selected) return 'selected';
-  if (cumulativePct >= 100) return 'complete';
-  if (cumulativePct > 0 || thisCertificatePct > 0) return 'partial';
-  return 'idle';
+// PO-001 Slice 4 (usability A/D): current-certificate movement is distinguished from
+// previously certified history by colour and symbol, and only 100% reads as complete.
+//   complete   previously certified to 100%, no movement now (green ✓)
+//   previous   previously certified below 100%, no movement now (green)
+//   current    positive movement on this certificate (blue, "+")
+//   correction negative movement on this certificate (amber, "↓")
+//   idle       never certified (neutral)
+export function getCellVisualState(state) {
+  return cellVisualState(state);
 }
 
 export function buildCertificateCellModel({
@@ -271,11 +276,17 @@ export function buildCertificateCellModel({
     thisCertificatePct
   );
   const pct = validation.pct;
-  const values = calculateCertificateCellValues({
-    previousCumulativePct,
-    thisCertificatePct: pct,
-    contractValue: contract,
-  });
+  // PO-001 Slice 4 (cumulative_entitlement_v1, Codex P1-1/P1-2): movement value reconciles to
+  // the rounded cumulative entitlement less the actual value previously certified, read only
+  // from corroborated frozen evidence; a revised basis is disclosed and uncorroborated history
+  // blocks movement (server parity).
+  const identity = resolveStableIdentityForUiCell(cellKey, matrix, plotId, stageKey);
+  const raw = calculateCertificateCellValues({ previousCumulativePct, thisCertificatePct: pct, contractValue: contract });
+  const prior = identity.ok
+    ? applyPriorEvidence(raw, { priorCertificates: listPriorApprovedCertificates(orderKey, certificate, order), plotKey: identity.plotId, stageKey: identity.stageKey, contractValue: contract, moved: pct !== 0 })
+    : { values: applyCumulativeEntitlement(raw, { moved: pct !== 0 }), previousCertifiedValue: null, valuationBasisChange: null, priorEvidenceIssue: null, evidenceErrors: [] };
+  const values = prior.values;
+  const certified = prior.previousCertifiedValue;
 
   return {
     cellKey,
@@ -289,17 +300,21 @@ export function buildCertificateCellModel({
     thisCertificatePct: values.thisCertificatePct,
     cumulativePct: values.cumulativePct,
     previousValue: values.previousValue,
+    previousCertifiedValue: certified,
+    valuationBasisChange: prior.valuationBasisChange,
+    priorEvidenceIssue: prior.priorEvidenceIssue,
     thisCertificateValue: values.thisCertificateValue,
     certifiedToDateValue: values.certifiedToDateValue,
     remainingValue: values.remainingValue,
     correctionReason: pct < 0 ? correctionReasonForCell(certificate, cellKey, matrix, plotId, stageKey) : '',
-    errors: validation.errors,
-    valid: validation.valid,
+    errors: [...validation.errors, ...prior.evidenceErrors],
+    valid: validation.valid && !prior.evidenceErrors.length,
     editable: certificate.status === 'draft',
     selected,
     visualState: getCellVisualState({
       cumulativePct: values.cumulativePct,
       thisCertificatePct: pct,
+      previousCumulativePct: values.previousCumulativePct,
       hasError: !validation.valid,
       selected: false,
     }),
@@ -321,6 +336,32 @@ export function buildCertificateValuationGrid(
   ) {
     return null;
   }
+
+  // PO-001 Slice 4: a mixed matrix keys plot stages by stable stage id and adds
+  // measured non-plot items beneath the plot grid (same certificate, same totals).
+  const mixed = isMixedMatrix(matrix);
+  const itemCells = mixed
+    ? itemCellsForMatrix(matrix).map((cell) => {
+        const model = buildItemCellModel({
+          certificate,
+          priorCertificates: listPriorApprovedCertificates(orderKey, certificate, options.order || null),
+          cell,
+        });
+        return {
+          ...model,
+          selected: selectedKeys.has(model.cellKey),
+          visualState: getCellVisualState({
+            cumulativePct: model.cumulativePct ?? 0,
+            thisCertificatePct: model.basis === 'quantity' ? model.thisCertificateQuantity : model.thisCertificatePct,
+            previousCumulativePct: model.basis === 'quantity' ? model.previousQuantity : model.previousCumulativePct,
+            hasError: !model.valid,
+            selected: false,
+            ...(model.basis === 'quantity' ? { complete: model.previousQuantity >= model.contractQuantity } : {}),
+          }),
+        };
+      })
+    : [];
+  if (!matrix.plots.length && !itemCells.length) return null;
 
   const plotMasterLookup = buildPlotMasterLookup(options.developmentId);
 
@@ -345,7 +386,7 @@ export function buildCertificateValuationGrid(
         order: options.order || null,
         matrix,
         plotId: plot.id || null,
-        stageKey: stageLabel,
+        stageKey: mixed ? matrix.stageIds?.[stageIndex] || stageLabel : stageLabel,
       });
     });
 
@@ -357,10 +398,13 @@ export function buildCertificateValuationGrid(
     };
   });
 
+  const plotCells = rows.flatMap((row) => row.cells);
   return {
-    stages: matrix.stages,
+    stages: matrix.plots.length ? matrix.stages : [],
     rows,
-    cells: rows.flatMap((row) => row.cells),
+    plotCells,
+    items: groupItemRows(itemCells),
+    cells: [...plotCells, ...itemCells],
   };
 }
 

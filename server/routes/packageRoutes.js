@@ -117,6 +117,8 @@ router.put("/:packageId/matrix", requirePermission(PERMISSIONS.APPLICATION_RECOR
 
     if (!result.ok) {
       const payload = { message: result.message };
+      if (result.reason) payload.reason = result.reason;
+      if (result.errors) payload.errors = result.errors;
       if (result.matrix) payload.matrix = result.matrix;
       return res.status(result.status).json(payload);
     }
@@ -128,8 +130,42 @@ router.put("/:packageId/matrix", requirePermission(PERMISSIONS.APPLICATION_RECOR
   }
 });
 
+// PO-001 Slice 4 (dormant): per-code matrix/order reconciliation for contractual packages.
+router.get("/:packageId/matrix/reconciliation", async (req, res) => {
+  try {
+    if (!isDbConfigured()) return res.status(500).json({ message: "Database not configured" });
+    const active = await getActiveClient();
+    if (!active) return res.status(404).json({ error: "No active client set" });
+    const result = await require("../services/matrixReconciliationRepository").getMatrixReconciliation(active.id, req.params.packageId);
+    if (!result.ok) return res.status(result.status).json({ message: result.message, ...(result.reason ? { reason: result.reason } : {}) });
+    res.json(result.reconciliation);
+  } catch (err) {
+    console.error("[Packages] matrix reconciliation error:", err);
+    res.status(500).json({ message: "Failed to load matrix reconciliation." });
+  }
+});
+
+router.post("/:packageId/matrix/variance-acceptances", requirePermission(PERMISSIONS.APPLICATION_RECORD), async (req, res) => {
+  try {
+    if (!isDbConfigured()) return res.status(500).json({ message: "Database not configured" });
+    const active = await getActiveClient();
+    if (!active) return res.status(404).json({ error: "No active client set" });
+    const result = await require("../services/matrixReconciliationRepository").acceptMatrixVariance(active.id, req.params.packageId, req.body || {}, { auth: req.buildliteAuth });
+    if (!result.ok) {
+      return res.status(result.status).json({ message: result.message, ...(result.reason ? { reason: result.reason } : {}), ...(result.reconciliation ? { reconciliation: result.reconciliation } : {}) });
+    }
+    res.status(result.status).json(result.reconciliation);
+  } catch (err) {
+    console.error("[Packages] matrix variance acceptance error:", err);
+    res.status(err.status || 500).json({ message: err.status ? err.message : "Failed to accept matrix variance." });
+  }
+});
+
 function sendCertificateError(res, result) {
   const payload = { message: result.message };
+  // PO-001 Slice 4: a reasoned refusal (for example an unaccepted per-code matrix variance)
+  // is a business rule, not a version conflict; the client shows its message.
+  if (result.reason) payload.reason = result.reason;
   if (result.errors) payload.errors = result.errors;
   if (result.certificate) payload.certificate = result.certificate;
   return res.status(result.status).json(payload);

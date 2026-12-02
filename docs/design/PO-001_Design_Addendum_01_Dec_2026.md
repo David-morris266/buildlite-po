@@ -562,3 +562,306 @@ Codex issued final GO for committing Slice 3 after verifying the P1 correction:
 - Codex independently ran 24/24 Slice 3 tests and 12/12 TEST-002 executable tests, with 18 explicit later-slice todos, zero failures and a clean diff check.
 
 The Product Owner approved committing and pushing Slice 3. Migration 076 is committed but not deployed and has not been run on any hosted database; activation remains off. Slice 4 starts from the committed Slice 3 baseline.
+
+## 15. Slice 4 implementation record: mixed valuation methods (2 December 2026; Codex P1 corrections §15.7; Codex final GO and commit §15.8)
+
+Slice 4 starts from the committed Slice 3 baseline `bf8938e`. The deployed application remains `068a935` with migration frontier 075. It is left uncommitted in the main checkout for independent review. Nothing has been committed, pushed, deployed or migrated on any hosted system. No email was sent, and activation is off.
+
+### 15.1 What Slice 4 delivers
+
+One contractual package can now value plot-by-stage work, percentage-complete items, measured quantity × agreed rate items and non-plot agreed stages in the same cumulative certificate. All four use the existing matrix and frozen-cell mechanism; there is no second valuation engine (§4).
+
+- **Matrix extension (`valuationModel: 2`).** This adds stable `stageIds`, optional `stageCostCodes`, and `items[]`. Each item has a stable id, a label, a basis (`percent`, `quantity` with unit, contract quantity and agreed rate, or `stages` with stable item-stage ids) and an optional cost code.
+- **Cell identities.** Plot cells keep `plot id × stage id`. Items are `item:<id> × whole` or `item:<id> × <item-stage id>`.
+- **Legacy matrices.** Labels, keys and frozen cell shape are unchanged.
+- **Stable identity through revisions.** Renames, reordering and revisions keep identities. Certified history is protected:
+  - a certified item cannot be removed;
+  - its quantity cannot fall below the certified quantity;
+  - its rate and unit are frozen;
+  - the identity scheme cannot change.
+- **Quantity × rate.** The QS enters the cumulative measured quantity; BuildLite records the signed movement (3 dp).
+  - Cumulative quantity is bounded by 0 and the contract quantity.
+  - Over-measure is refused, with directions to the Variation Account.
+- **Signed corrections (§10 B4).** These apply to every basis. A reduction needs a reason, which is frozen with the cell. Slice 2 restoration of ordered authority applies unchanged.
+- **Governed cost-code attribution.** It comes from the frozen approved order lines (`package_order_lines`).
+  - One financial code: every cell inherits it.
+  - Several codes: each stage column and item must declare one of the order's codes.
+  - Ambiguous, unknown or missing attribution blocks only the affected cells (S15).
+  - Cumulative certified ordered work per code stays within that code's formal order-line scope, whatever the matrix says or any accepted variance. Additional scope goes through the Variation Account.
+- **Per-code matrix reconciliation (§5).** The reconciliation runs per code and in total. A matching total never hides offsetting per-code differences.
+- **Variance acceptance.** It is append-only, per code, with actor, reason and time. It binds to:
+  - matrix id and version;
+  - the sha256 fingerprint of the frozen order lines;
+  - the exact variance.
+
+  It lapses automatically when the matrix or order lines change.
+- **Submit and lock gate.** Submission and lock are refused only for codes with movement on the certificate whose variance is unaccepted (409 `matrix-variance-unaccepted`, naming the code). Acceptance changes no commitment, budget, forecast or authority.
+- **Dormancy.** Mixed matrices are accepted only for contractual packages (`identity_basis = 'contract'`); otherwise 409 `mixed-valuation-unavailable`. Legacy packages value exactly as before, apart from the rounding rule in §15.3.
+
+### 15.2 Usability fixes A–D (hosted findings, §14.1)
+
+- **A. History versus current.** Cell states are distinguished by colour and symbol: previously certified (green), complete at 100% (green ✓), current positive movement (blue, "+"), correction (amber, "↓") and never certified (neutral). A legend is shown above the grid.
+- **B. Movement value.** Changed cells show the current-period movement value (for example "+£252.29"), not the stage value.
+- **C. Set %.** Quick actions never create ungoverned reductions. Cells already certified above the requested value are left unchanged, and a notice names how many and directs the QS to Stage Details, where a correction needs a reason.
+- **D. Complete indicator.** Stage Details shows a neutral "Set to 100%" action, disabled at 100%, and a status chip. Only 100% reads "✓ Complete"; below 100% it reads "In progress · n%".
+
+Non-plot works sit in a table below the plot grid. The QS enters the cumulative position, sees the movement and money, and is given a correction block that requires a reason. A locked certificate shows it read-only. The order matrix setup shows the item editor and the per-code reconciliation panel, with accept-with-reason, for contractual packages only. Stage code selectors appear only where the order has more than one code.
+
+### 15.3 Rounding: investigation, Product Owner decision and implementation
+
+**Finding (S0016, owner-reported §14.1; reproduced locally).** Under the existing convention, each movement is rounded independently and half toward +∞. This version is now recorded as `cell_movement_v1`.
+
+| Step | Movement | Value |
+| --- | --- | --- |
+| Certify £504.59 cell | 100% | £504.59 |
+| Correct | −50% | round(−252.295) = −£252.29 |
+| Recertify | +50% | round(252.295) = +£252.30 |
+
+Each correct/recertify cycle gains 1p: the sum of movements is £504.60 after one cycle and £504.61 after two. The frozen certified-to-date entitlement stays £504.59. Hosted S0016 Plot 10 Gates already carries this £504.60 actual history (Certificates 1, 3 and 4).
+
+**Product Owner decision (2 December 2026).** Current-period ordered-work movement reconciles to the rounded cumulative monetary entitlement, less the actual previously certified monetary value for the same stable valuation identity. Independent per-cell rounding is preserved. Locked history is never recalculated.
+
+**Implemented as `cumulative_entitlement_v1`.**
+
+- Movement value = `round(contract × cumulative %)` (or `round(cumulative quantity × rate)`) − the actual frozen value previously certified for that identity. The actual frozen value is the sum of `thisCertificateValue` from prior locked snapshot cells.
+- `previousValue` and `certifiedToDateValue` remain the rounded cumulative entitlements. Only the movement changes.
+- A zero movement certifies nothing, so matrix revisions or historic drift never self-certify.
+- Where actual prior consumption differs from the previous rounded entitlement (historic drift being recovered), it is frozen on the cell as `previousCertifiedValue`. Otherwise the cell shape is unchanged; the legacy frozen-cell key set is unchanged.
+- **Fallback: withdrawn (Codex P1-1/P1-2, §15.7).** The original implementation substituted the previous rounded entitlement where frozen history could not prove actual consumption, or where the basis had been revised. That substitution is removed. The actual previously certified value is always used once corroborated. A revised basis is disclosed, and uncorroborated evidence blocks movement for the affected identity.
+- **Versioning.**
+  - The version is frozen in the snapshot (`roundingVersion`) and in `package_payment_certificates.valuation_rounding_version`. New drafts record it, and lock stamps it.
+  - Existing rows take the migration default `cell_movement_v1`, which is how they were valued.
+  - The rule applies to every new valuation, legacy packages included: the 1p drift exists on hosted legacy packages, and the decision covers legacy histories.
+- **Client mirror.** `applyCumulativeEntitlement` and `previousCertifiedValue` mirror the server, so draft totals and correction previews equal the values frozen at lock.
+
+**Independent expected results (literals worked from the rule).**
+
+| Case | Movements | Result |
+| --- | --- | --- |
+| £504.59, three cycles | 100, −50, +50, −50, +50, −50, +50% | +504.59, −252.29, +252.29, −252.29, +252.29, −252.29, +252.29; every cycle totals £504.59 |
+| Legacy v1 history 504.59, −252.29, +252.30 (actual £504.60 at 100%) | −50%, then +50% | −£252.30 (frozen `previousCertifiedValue` 504.60), then +£252.29; total £504.59 |
+| Legacy v1 history at 50% with drift (actual £252.31) | +50% | +£252.28; total £504.59 |
+| S21: three £33,333.33 cells | 50% each | £16,666.67 each; gross £50,000.01 (unchanged) |
+| Quantity at £0.25/m | 10.5 m → 10 m → 10.5 m | +£2.63, −£0.13, +£0.13; total £2.63 (v1 would give −£0.12, total £2.64) |
+| Contract revised £1,000.01 → £1,200 after 50% certified at £500.01 | +50% | £1,200 − £500.01 = £699.99, with £99.99 disclosed as a basis adjustment (§15.7; replaces the withdrawn £600 fallback); zero movement certifies £0 |
+| Retention across a −50% / +50% cycle | — | Cumulative retention reconciles to round(5% × cumulative gross) at the same gross; no retention drift |
+
+**Compatibility review. No material conflict was found.**
+
+- Legacy and locked certificates are read, never rewritten.
+- Stable identities key the frozen lookup.
+- Changed matrix values fall back safely.
+- Percentage, quantity and staged cells share the rule.
+- Signed corrections, Slice 2 ordered-authority restoration (which uses frozen cell values), and per-code and package reconciliation work on the actual frozen values.
+- The document schedule's rounding bridge verifies each certificate under its frozen version:
+  - `cell_movement_v1` certificates are verified exactly as before;
+  - `cumulative_entitlement_v1` cells are recomputed under the new rule;
+  - a frozen `previousCertifiedValue` must equal the locked-history cash total, or the schedule is refused;
+  - the bridge row for a drift-recovering movement shows the recovered penny explicitly.
+
+Two edge cases are recorded, not adjusted:
+
+1. While historic drift is being recovered, a very small movement can carry a penny of the opposite sign. For example, +0.01% on a cell whose history is 1p over.
+2. (Superseded by §15.7.) After a matrix revision, the next movement reconciles to the actual previously certified value, and the difference is disclosed.
+
+### 15.4 Migration 077 (Category B)
+
+`077_matrix_valuation_reconciliation.sql` is additive:
+
+- **`package_matrix_variance_acceptances`.** The table is append-only, enforced by a protective trigger. Its foreign keys are RESTRICT to packages, matrices and cost codes, and CASCADE from clients. It requires a contractual package and the current matrix version, and validates its fields with CHECK constraints.
+- **`package_payment_certificates.valuation_rounding_version`.** A `TEXT NOT NULL DEFAULT 'cell_movement_v1'` column with CHECK `IN ('cell_movement_v1', 'cumulative_entitlement_v1')`.
+
+**Lock analysis:**
+
+- `CREATE TABLE` locks only the new table, plus brief SHARE ROW EXCLUSIVE locks on referenced tables for the FKs.
+- `ADD COLUMN` with a constant default is metadata-only, with no rewrite.
+- The CHECK is added `NOT VALID`, then validated under SHARE UPDATE EXCLUSIVE, which does not block reads or writes.
+
+**Release order.** Migrate before selecting the matching Render commit. The new API writes the column at create and lock, so it requires 077. The previous API ignores the column and the new table, so rollback to `068a935` remains schema-compatible. 077 has not been run on any hosted database. The CHECK was amended during Slice 4 to admit `cumulative_entitlement_v1`; it was never hosted.
+
+### 15.5 Verification
+
+Verification ran on the guarded local test database only.
+
+- **Server PO-001, TEST-002 and rounding suites:** 110 tests, 97 pass, 0 fail, 13 explicit later-slice todos. The files are:
+  - `po001RoundingRule` 10 (new);
+  - `measuredValuation` 8;
+  - `po001MixedValuation` 12 (S12, S13, S15, S19, S20, S21, fencing 120 → 110 → 150 m at £40, % and quantity to zero then recertified, stable identities, rounding cycles, dormancy, 077);
+  - `po001ContractPackageIdentity`;
+  - `po001AttributionDiagnostic`;
+  - `test002CommercialIntegrity`;
+  - payment certificate calculations and financials.
+- **Client:** `measuredValuationClient` 12, including the rounding mirror, and `paymentCertificateServerMutations` 9, including the reasoned-409 mapping. Wider payments and certificate components: 508 pass, 4 fail. All 4 failures are pre-existing on `bf8938e` (TEST-003 evidence, not repaired):
+  - `packageWorkspaceLaunch` "keeps Commercial Events…";
+  - `orderMatrixHydration` "empty/import state";
+  - `certificateHydration` × 2.
+- **Production build:** passed.
+
+**Browser verification.** This used the local API on the test database, with the local harness limitations in §15.6. Fencing package (single code 5545):
+
+- history and current visuals;
+- movement display;
+- bulk-reduction notice;
+- neutral Set to 100% and the status chip;
+- plot correction with reason and audit entry;
+- pond quantity correction (−£400);
+- acoustic % increase;
+- over-measure refusal;
+- persistence after reload;
+- the locked items view read-only;
+- single-code setup without code selectors, reconciled;
+- **rounding:** with C2 locked at −50% under `cumulative_entitlement_v1`, recertifying P1 Gates in the browser showed +£252.29 (v1: +£252.30). The client draft equalled the server values, and "following approval" equalled the original £7,554.59.
+
+Groundworks package (codes 5510, 5520, 5110, 5120):
+
+- per-code reconciliation showed 5110 and 5120 reconciled and 5510 +£5,000 / 5520 −£5,000, with the "totals agree but individual codes do not" warning;
+- the Accept button stays disabled until a reason is entered;
+- after accepting 5510 with a reason, submission of a certificate moving 5510 and 5520 was refused, naming 5520 only;
+- after accepting 5520, the certificate submitted.
+
+Legacy single-code package (dormant):
+
+- the plain plot × stage matrix with no mixed setup or reconciliation panel;
+- history visuals;
+- Plot 2 Footings 50% → 100% gave +£1,000, retention £50, net £950, persisted after reload.
+
+**Defect found and fixed during browser verification.** A reasoned 409 (unaccepted variance) was shown as "Payment certificate was changed elsewhere". The route now returns the `reason`, and the client shows the server's explanation for reasoned refusals. Version conflicts are unchanged.
+
+### 15.6 Limitations, deferred work and harness
+
+- **Local harness only, not product functionality, never committed:**
+  - a Clerk stub alias;
+  - a local-only shim that lets the client open a contractual package by its PO numbers.
+
+  The second exists because the client package-grouping gap is the documented Slice 7 client-parity requirement, and it remains a **mandatory pre-activation requirement**.
+- **Excel matrix import covers plots only.** Items, stage ids and stage codes are preserved across re-import and edited in the setup panel.
+- **Not started:**
+  - Slice 5: per-code certificate attribution schedules (S9);
+  - Slice 6: variation grouping (migration 078);
+  - Slice 7: activation, client CVR parity and package grouping;
+  - CE-003 recovery discovery;
+  - contractual notice Slice 4.
+- **Unchanged:** both notice dispatch suspensions remain enabled, and Wave C3 remains paused.
+- Pre-existing TEST-003 baseline failures are recorded, not repaired.
+
+### 15.7 Codex P1 corrections: commercial integrity (2 December 2026; uncommitted; awaiting Codex review)
+
+Codex returned STOP on the original Slice 4 implementation with three P1 findings. The corrections are bounded to those three findings, their tests and this record. Areas Codex accepted are not reopened: 077 as a Category B migration preceding the API, mixed valuation on frozen cells, variance acceptance separate from authority, ordinary cumulative rounding and the Slice 2 scenarios, and no new Payment Authority workflow. **Migration implications: none.** There is no schema change, and 077 is unchanged.
+
+**P1-1: changed valuation basis.**
+
+- **Root cause.** Where a nonzero value had been certified at a different contract value (or rate), `previousCertifiedValue` returned null. The movement then fell back to the previous entitlement *at the revised basis*, so the actual certified money was silently replaced by a theoretical figure.
+- **Codex reproduction.** £1,000.01 was certified at 50% (£500.01). The basis was revised to £1,200 and assessed at 100%. The movement was £600, the actual cumulative £1,100.01 against a displayed £1,200, an undisclosed £99.99, and the result was accepted.
+- **Product Owner decision.** The actual previously certified value is an immutable financial fact and is never replaced.
+- **Correction.**
+  - Movement = round(current cumulative entitlement) − the corroborated actual previously certified value, whatever the basis history.
+  - Where the basis changed after money was certified, the cell carries a `valuationBasisChange` disclosure: `basis`, `previousBasisValue`, `previousBasisCertificateNumber`, `currentBasisValue`, `actualPreviousCertifiedValue`, `previousEntitlementAtCurrentBasis`, `basisAdjustment` and `includedThisCertificate`.
+  - The disclosure is frozen with the cell and shown in the grid and the items table. It is verified by the document schedule, which refuses a missing or inconsistent disclosure. The PDF presents previous = actual certified, movement and basis wording.
+  - A basis increase confers no authority. Cumulative certified ordered work per code (using actual values) stays within the code's formal order-line scope (contract packages). On legacy packages, any excess over Slice 2 PO source authority is an exception.
+  - Nothing is automatically adjusted, varied or authorised, and locked history is not rewritten.
+- **Corrected outcome.** £1,200.00 − £500.01 = **£699.99**, with £99.99 disclosed. An unmoved revised identity certifies £0 and shows the pending £99.99.
+- **Redistribution versus additional liability.** A basis change on one identity is not netted against others. Additional liability beyond the order scope still goes through the Variation Account.
+
+**P1-2: prior monetary evidence corroborated before use.**
+
+- **Root cause.** Frozen cell values were summed without corroboration. A frozen gross of £500 with a £900 cell (50% of £1,000) moving to 60% gave an accepted −£300.
+- **Correction.** `priorCertifiedEvidence` (server; mirrored on the client) reuses the Slice 2 corroboration helpers (`cellIdentity`, `evidenceFingerprint`, `lockedMatrixGross`, `reconciledCells`). It checks each locked certificate in certificate-number order:
+  - **Duplicates.** Identical duplicates count once. Conflicting duplicates and unnumbered records are contradictory.
+  - **Record agreement.** Frozen totals must agree with the locked record (`matrixGross`, `grossValue`).
+  - **Reconciliation.** Unique frozen cell identities must reconcile exactly to the frozen *ordered-work* gross, not a total gross including variations or recoveries.
+  - **Cell checks.** The cell must use the same valuation method, a well-formed value and a recorded basis.
+  - **Engine replay.** Each frozen value must be reproduced to the penny by the engine under that certificate's own rounding version, from its frozen progress and basis and the earlier certified values. `cell_movement_v1` history replays per movement, so legitimate legacy rounding (504.59, −252.29, +252.30) is trusted and recovered, not called contradictory.
+- **Outcomes.**
+  - *Trusted* evidence gives the actual value.
+  - *Unavailable* evidence (progress without a frozen value, or a missing basis) and *contradictory* evidence block movement for that identity only. The QS sees an explanation naming the certificate and the reason.
+  - Unmoved untrusted identities carry a `priorEvidenceIssue` notice and certify nothing.
+  - On a certificate whose evidence does not reconcile, only identities that moved or hold value there are contained. Idle identities remain usable.
+  - Nothing is repaired and no new adjustment is created.
+  - Submission and approval re-value through the same path, so neither can bypass the block. The PDF verifier is an additional check, not a substitute.
+
+**P1-3: certified identities cannot be reassigned to another cost code.**
+
+- **Root cause.** `protectCertifiedHistory` protected removal, quantity, rate and unit, but not cost-code attribution.
+- **Correction.**
+  - `certifiedIdentityPositions` records each certified identity's frozen code, including identities corrected to zero. Matrix save compares the canonical attributed code (cost-code id where both sides have one, otherwise the normalised key) of every certified identity, explicit or inherited, against its certified code.
+  - This covers every save path, since all of them pass through the repository's `upsertMatrixForPackage`: matrix editing, direct API, Excel re-import, measured items, stage and item replacement, and inherited stage-code changes.
+  - At valuation time, an identity whose current attribution differs keeps its certified code and is disclosed. If it moves, it is blocked: "this work was certified against cost code X and cannot be attributed to Y. Certified work cannot be reallocated between cost codes".
+  - Renaming, reordering and label-form references are allowed. Uncertified identities can be reassigned freely.
+  - There is no governed reallocation mechanism in this slice.
+
+**Independent expected versus actual (all pass).**
+
+| Case | Expected (worked) | Actual |
+| --- | --- | --- |
+| Codex P1-1 reproduction | £1,200.00 − £500.01 = £699.99; adjustment 600.00 − 500.01 = £99.99 | £699.99; disclosure £99.99; DB: retention 5% £35.00, net £664.99; authority prior £500.01, positive £699.99, excess £0 |
+| Reduced basis £1,000.01 → £800, +10% | 60% × £800 = £480 − £500.01 = −£20.01; adjustment −£100.01 | −£20.01; −£100.01 |
+| Rate £40 → £45, 10 m certified, +20 m | 30 × £45 − £400 = £950; adjustment 10 × 45 − 400 = £50 | £950; £50 (client) |
+| Per-code bound | Actual cumulative £2,200 > £2,000.01 scope | Blocked |
+| Route test 21 (legacy, £10,000 → £15,000 after 40%) | £15,000 − £4,000 = £11,000; adjustment £2,000 | £11,000; £2,000. The former expectation of £9,000 encoded the rejected £2,000 non-disclosure and was corrected |
+| Codex P1-2 £500 / £900 reproduction | No −£300; contradictory | Blocked: "do not reconcile to its frozen ordered-work gross of £500.00" |
+| Consistent £900 forgery | 50% × £1,000 = £500.00 expected | Blocked "(£500.00 expected)" |
+| Mixed valid and invalid history | P1 60% × £1,000 − £500 = £100; P2 contained | P1 £100; P2 blocked when moved, notice when not; in the DB, save and submit are blocked for P2 while P2-free work certifies £100 |
+| Approval bypass | Refused; status stays submitted | Refused; submitted |
+| Legacy v1 rounding 504.59, −252.29, +252.30, then −50% | Trusted £504.60; £252.30 − £504.60 = −£252.30 | −£252.30 |
+| Codex P1-3 reproduction 5510 → 5520 | Rejected | Rejected (matrix save, direct API and re-import) |
+| Inherited fencing stage code 5545 → other | Rejected | Rejected |
+| Retained acceptance | £504.59 cycles; S21 £50,000.01; fencing −£400 / +£1,600; Slice 2 restoration and unsupported-credit safeguards; per-code variance acceptance | All unchanged and passing |
+
+**Targeted tests (guarded local test database, run sequentially, no concurrent database use).**
+
+- **Server, 18 targeted files:** 240 tests, 232 pass, 8 fail. The eight failures are the 7 valuation-schedule mock failures ("Unexpected query: SELECT id,name FROM clients") and route test 27 (timetable reason). Both sets were failing before these corrections. They have not all been independently established as `bf8938e` baseline failures.
+  - New `po001CommercialIntegrity` (14 pure tests).
+  - Seven database-backed "Codex P1-…" tests in `po001MixedValuation`.
+  - Route test 21 expectation corrected as above.
+  - The full server suite was not rerun.
+- **Client:** new `priorValuationEvidence.test.js` (8 parity tests), and `measuredValuationClient` histories made production-shaped (frozen totals, record gross, rounding version). These four valuation files give 35/35 pass.
+  - Wider `src/payments` and `src/components`: 1,155 pass, 7 fail.
+  - The 7 failures are in `PaymentApprovalRun` (2), `certificateHydration` (2), `orderMatrixHydration`, `workflowNavigationSmoke` and `packageWorkspaceLaunch`. They are live-API mock gaps and text or source assertions unrelated to the corrected modules. Four of them were recorded in §15.5 as failing on `bf8938e`. The other three have **not** been independently established as baseline failures, and were not repaired (TEST-003).
+- **Production build:** passed.
+- **Browser verification** of the new notices was not repeated in this correction pass.
+
+**Material limitations.**
+
+- Movement is blocked for any identity whose locked history is uncorroborated or contradictory, including hosted legacy history with progress but no frozen values. A guarded read-only hosted certificate-history inventory is **MANDATORY** before deployment of the new rounding methodology (§15.8).
+- Where a locked certificate's frozen cells do not reconcile to its ordered-work gross, every identity that moved or holds value on it is contained. There is no partial trust.
+- Basis increases confer no authority. They rely on the existing per-code order scope (contract packages) or Slice 2 PO source authority (legacy). Neither creates new Payment Authority.
+- There is no governed cost-code reallocation. Correcting a mis-coded certified identity requires a future governed mechanism.
+- The client mirror reproduces the server rules for previews. The server remains authoritative.
+
+**Mandatory pre-activation safeguards (retained, unchanged).**
+
+1. Client package identity and financial parity (Slice 7).
+2. Complete multi-code certificate attribution (Slice 5).
+3. Governed recovery attribution on multi-code contract packages (§14.3; cross-referenced to CE-003).
+4. Capability-aware rollback (§9 final decision 2).
+
+**Unchanged.** Activation is off. Both notice dispatch suspensions remain enabled. Wave C3 remains paused. Slices 5–7, migration 078, CE-003 recovery discovery and contractual notice Slice 4 are not started. Nothing has been committed, pushed, deployed or migrated, and no email was sent.
+
+### 15.8 Slice 4 independent acceptance (Codex final GO, 2 December 2026)
+
+Codex issued final GO for committing Slice 4. All three P1 findings are independently resolved:
+
+- A changed valuation basis uses the actual previous certification, with explicit basis-change disclosure.
+- Contradictory prior monetary evidence is rejected before financial adoption.
+- Certified canonical cost-code attribution is protected, including inherited attribution and work later corrected to zero.
+
+**Independent acceptance evidence.**
+
+- Server: 63/63 tests passed.
+- Focused client: 32/32 tests passed.
+- Five wider client suites: 57 passed and 5 failed, identically on the working tree and on clean `bf8938e`. The two `PaymentApprovalRun` failures reported in §15.7 did not reproduce on either version; their original cause remains unverified.
+- Diff check passed.
+- Migration 077 remains Category B. No additional schema requirement arose from the P1 corrections.
+- Revised legacy route test 21 is independently accepted: £15,000 entitlement less £4,000 actually certified = £11,000 current movement, including the disclosed £2,000 basis adjustment.
+
+**Release requirements added by this acceptance (both outstanding).**
+
+1. **Mandatory hosted certificate-history inventory.** Before deployment of the new rounding methodology (`cumulative_entitlement_v1`), a guarded read-only inventory of hosted locked certificate history must identify:
+   - potentially affected legacy histories;
+   - missing or contradictory monetary evidence;
+   - the affected package and certificate identities.
+
+   It has not been run. It requires separate approval for guarded read-only hosted access.
+2. **Browser acceptance of the valuation-basis disclosure notices.** Actual browser acceptance of the new disclosure and prior-evidence notices remains an outstanding release requirement.
+
+**Commit.** The Product Owner authorised commit and push of the complete Slice 4 implementation, migration 077, tests and documentation. This was done from the `buildlite-V1-1` main checkout on 2 December 2026. It is not deployed, and 076 and 077 have not been run on any hosted database. Activation remains off.

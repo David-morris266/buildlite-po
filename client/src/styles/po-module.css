@@ -4851,12 +4851,173 @@
   background: rgba(148, 163, 184, 0.06);
 }
 
-.po-cert-grid__cell--partial {
-  background: rgba(245, 158, 11, 0.14);
+/* PO-001 Slice 4 (usability A): history versus this certificate, with symbols too. */
+.po-cert-grid__cell--previous {
+  background: rgba(34, 197, 94, 0.1);
 }
 
 .po-cert-grid__cell--complete {
-  background: rgba(34, 197, 94, 0.14);
+  background: rgba(34, 197, 94, 0.2);
+}
+
+.po-cert-grid__cell--current {
+  background: rgba(59, 130, 246, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.55);
+}
+
+.po-cert-grid__cell--correction {
+  background: rgba(245, 158, 11, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.6);
+}
+
+.po-cert-grid__cell-movement {
+  margin-top: 2px;
+  font-size: 0.5625rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.po-cert-grid__cell-movement--current {
+  color: #93c5fd;
+}
+
+.po-cert-grid__cell-movement--correction {
+  color: #fbbf24;
+}
+
+.po-cert-grid__cell-indicator--current {
+  background: rgba(59, 130, 246, 0.9);
+  color: #fff;
+}
+
+.po-cert-grid__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 0.6875rem;
+  color: var(--muted);
+}
+
+.po-cert-grid__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.po-cert-grid__legend-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 12px;
+  border-radius: 3px;
+  font-size: 0.5625rem;
+  font-weight: 800;
+  color: var(--text);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.po-cert-grid__bulk-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.08);
+  color: var(--text);
+  font-size: 0.75rem;
+}
+
+.po-cert-grid__bulk-notice-close {
+  margin-left: auto;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.po-cert-grid__detail-status {
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.po-cert-grid__detail-status--complete {
+  color: #86efac;
+}
+
+.po-cert-grid__detail-status--progress {
+  color: var(--text);
+}
+
+.po-cert-grid__detail-status--none {
+  color: var(--muted);
+}
+
+/* PO-001 Slice 4: non-plot works in the same certificate. */
+.po-cert-items {
+  margin-top: 12px;
+}
+
+.po-cert-items__header h4 {
+  margin: 0 0 2px;
+  font-size: 0.875rem;
+}
+
+.po-cert-items__table th,
+.po-cert-items__table td {
+  vertical-align: top;
+  font-size: 0.75rem;
+}
+
+.po-cert-items__num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.po-cert-items__sub,
+.po-cert-items__stage {
+  display: block;
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 500;
+}
+
+.po-cert-items__entry-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.po-cert-items__input {
+  width: 92px;
+  padding: 3px 6px;
+  text-align: right;
+}
+
+.po-cert-items__suffix {
+  color: var(--muted);
+}
+
+.po-cert-items__movement {
+  text-align: right;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.po-cert-items__movement--current {
+  color: #93c5fd;
+}
+
+.po-cert-items__movement--correction {
+  color: #fbbf24;
 }
 
 .po-cert-grid__cell--selected {
@@ -5089,20 +5250,26 @@
   font-size: 0.75rem;
 }
 
+/* PO-001 Slice 4 (usability D): an action, not a status — neutral until 100%. */
 .po-cert-grid__detail-complete {
   padding: 4px 8px;
-  border: 1px solid rgba(34, 197, 94, 0.35);
+  border: 1px solid rgba(148, 163, 184, 0.35);
   border-radius: var(--radius-sm);
-  background: rgba(34, 197, 94, 0.12);
-  color: #86efac;
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--text);
   font-size: 0.6875rem;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.po-cert-grid__detail-complete:hover {
-  background: rgba(34, 197, 94, 0.2);
+.po-cert-grid__detail-complete:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.po-cert-grid__detail-complete:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .po-cert-grid__detail-errors {
@@ -13537,3 +13704,146 @@
 
 .po-commercial-form .input,.po-commercial-editor input,.po-commercial-editor textarea {box-sizing:border-box;min-width:0;width:100%;}
 .po-commercial-form .dev-prelims-setup__cost-code-picker,.po-commercial-form .dev-prelims-setup__cost-code-combobox {min-width:0;max-width:100%;}
+
+/* PO-001 Slice 4: non-plot works setup and per-code matrix reconciliation. */
+.po-mixed {
+  margin-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.po-mixed__table th,
+.po-mixed__table td {
+  font-size: 0.8125rem;
+  vertical-align: top;
+}
+
+.po-mixed__num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.po-mixed__editor {
+  display: grid;
+  gap: 8px;
+}
+
+.po-mixed__fieldset {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+}
+
+.po-mixed__fieldset legend {
+  padding: 0 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.po-mixed__row,
+.po-mixed__add,
+.po-mixed__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.po-mixed__row > .input:first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.po-mixed__num-input {
+  width: 110px;
+  text-align: right;
+}
+
+.po-mixed__unit {
+  width: 64px;
+}
+
+.po-mixed__code {
+  max-width: 220px;
+}
+
+.po-mixed__derived {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.po-mixed__stages {
+  display: grid;
+  gap: 6px;
+  padding-left: 12px;
+}
+
+.po-mixed__stage-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+}
+
+.po-mixed__stage-code {
+  display: grid;
+  gap: 2px;
+  font-size: 0.75rem;
+}
+
+.po-mixed__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.po-mixed__warning {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.08);
+  font-size: 0.75rem;
+}
+
+.po-mixed__warning ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.po-mixed__accept {
+  display: grid;
+  gap: 4px;
+}
+
+.po-mixed__status {
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.po-mixed__status--ok {
+  color: #86efac;
+}
+
+.po-mixed__status--accepted {
+  color: #93c5fd;
+}
+
+.po-mixed__status--variance {
+  color: #fbbf24;
+}
+
+/* PO-001 Slice 4 (Codex P1-1/P1-2): certification history notices */
+.po-cert-grid__detail-notices {
+  margin: 4px 0 0;
+  padding-left: 14px;
+  color: #fcd34d;
+  font-size: 0.75rem;
+}
+
+.po-cert-grid__detail-notice--blocking {
+  color: #fca5a5;
+}

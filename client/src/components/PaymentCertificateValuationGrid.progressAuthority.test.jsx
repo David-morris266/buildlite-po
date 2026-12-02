@@ -274,7 +274,7 @@ describe('PaymentCertificateValuationGrid Stage Details progress (BL-030C UAT)',
     expect(summaryValue('Assessment')).toMatch(/£375\.00/);
 
     const complete = [...document.querySelector('[aria-label="Stage details"]').querySelectorAll('button')].find(
-      (button) => button.textContent.includes('Complete')
+      (button) => button.textContent.includes('Set to 100%')
     );
     expect(complete).toBeTruthy();
     await act(async () => {

@@ -75,6 +75,42 @@ function normalizeProgressEntries(rawProgress, errors) {
       continue;
     }
 
+    // PO-001 Slice 4: a measured item records a signed quantity movement instead of a
+    // percentage. Cumulative 0..contract-quantity bounds are enforced by the valuation engine.
+    if (item.thisCertificateQuantity != null && item.thisCertificateQuantity !== '') {
+      const quantity = toNumber(item.thisCertificateQuantity);
+      if (!Number.isFinite(quantity) || Math.abs(quantity) > 1e9) {
+        errors.push(`progress for ${plotKey} / ${stageKey} must be a finite quantity`);
+        continue;
+      }
+      const quantityReason = String(item.correctionReason ?? '').trim();
+      if (quantity < 0 && !quantityReason) {
+        errors.push(`progress for ${plotKey} / ${stageKey}: a correction reason is required to reduce previously certified quantity`);
+        continue;
+      }
+      if (quantityReason.length > MAX_CORRECTION_REASON_LENGTH) {
+        errors.push(`progress for ${plotKey} / ${stageKey}: correction reason cannot exceed ${MAX_CORRECTION_REASON_LENGTH} characters`);
+        continue;
+      }
+      const quantityCellId = buildCellId(plotKey, stageKey);
+      if (seen.has(quantityCellId)) {
+        errors.push(`duplicate progress cell ${plotKey} / ${stageKey}`);
+        continue;
+      }
+      seen.add(quantityCellId);
+      const rounded = Math.round((quantity + Number.EPSILON) * 1000) / 1000;
+      if (rounded === 0) continue;
+      entries.push({
+        cellId: quantityCellId,
+        plotId: plotKey,
+        plotKey,
+        stageKey,
+        thisCertificateQuantity: rounded,
+        ...(rounded < 0 ? { correctionReason: quantityReason } : {}),
+      });
+      continue;
+    }
+
     const pct = toNumber(item.thisCertificatePct);
     if (!Number.isFinite(pct)) {
       errors.push(`progress for ${plotKey} / ${stageKey} must be a finite percentage`);
@@ -123,7 +159,12 @@ function normalizeProgressEntries(rawProgress, errors) {
 function progressEntriesToPayload(entries) {
   const progress = {};
   for (const entry of entries) {
-    progress[entry.cellId] = {
+    progress[entry.cellId] = entry.thisCertificateQuantity != null ? {
+      plotId: entry.plotId,
+      stageKey: entry.stageKey,
+      thisCertificateQuantity: entry.thisCertificateQuantity,
+      ...(entry.correctionReason ? { correctionReason: entry.correctionReason } : {}),
+    } : {
       plotId: entry.plotId,
       stageKey: entry.stageKey,
       thisCertificatePct: entry.thisCertificatePct,

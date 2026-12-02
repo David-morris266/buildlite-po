@@ -5,6 +5,8 @@ import { hasOrderMatrix, loadOrderMatrix, resolveOrderMatrixForPackage } from '.
 import { isOrderMatrixServerAuthorityEnabled } from '../payments/orderMatrixAuthority';
 import { persistOrderMatrix } from '../payments/orderMatrixServerMutations';
 import { recordMatrixSaved } from '../payments/subcontractPackageStore';
+import { carryMixedExtension } from '../payments/measuredValuationClient';
+import MixedValuationSetup from './MixedValuationSetup';
 
 function ImportedMatrixTable({ matrix }) {
   if (
@@ -78,6 +80,9 @@ export default function OrderMatrixPlaceholderPreview({
       ? matrixResolution.matrix
       : loadOrderMatrix(order.orderKey)
     : null;
+  // PO-001 Slice 4 (dormant for legacy packages): mixed valuation is offered only for
+  // contractual packages under server authority.
+  const mixedValuationAvailable = authorityEnabled && order?.identityBasis === 'contract';
 
   async function handleImportComplete(payload) {
     if (payload?.layout !== 'plot-stage') return;
@@ -101,6 +106,9 @@ export default function OrderMatrixPlaceholderPreview({
       layout: 'plot-stage',
       stages: payload.stages,
       plots: payload.plots,
+      // PO-001 Slice 4: re-importing the plot grid keeps stage ids (by label), stage
+      // cost codes and non-plot works of a mixed matrix. Legacy matrices are unchanged.
+      ...carryMixedExtension(matrix, payload.stages),
     });
 
     if (!result.ok) {
@@ -244,6 +252,10 @@ export default function OrderMatrixPlaceholderPreview({
           <ImportedMatrixTable matrix={matrix} />
         </section>
       )}
+
+      {mixedValuationAvailable ? (
+        <MixedValuationSetup order={order} matrix={matrix} onSaved={() => onMatrixImported?.()} />
+      ) : null}
 
       {embedded ? (
         <footer className="po-matrix-footer">

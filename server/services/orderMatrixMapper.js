@@ -34,6 +34,13 @@ function rowToDocument(row) {
     supplierId: payload.supplierId || "",
     projectLabel: payload.projectLabel || "",
     supplierLabel: payload.supplierLabel || "",
+    // PO-001 Slice 4: mixed valuation extension, present only on mixed matrices.
+    ...(Number(payload.valuationModel) === 2 ? {
+      valuationModel: 2,
+      stageIds: Array.isArray(payload.stageIds) ? payload.stageIds : [],
+      stageCostCodes: Array.isArray(payload.stageCostCodes) ? payload.stageCostCodes : [],
+      items: Array.isArray(payload.items) ? payload.items : [],
+    } : {}),
     version: row.version,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),

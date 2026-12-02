@@ -10,6 +10,7 @@ const {
   MAX_LABEL_LENGTH,
   MAX_MONEY_ABS,
 } = require("./orderMatrixConstants");
+const { normalizeMixedExtension } = require("./measuredValuation");
 
 const FORBIDDEN_KEYS = new Set([
   "progress",
@@ -156,8 +157,11 @@ function validatePlotStageMatrix(body = {}) {
   const stages = Array.isArray(body.stages)
     ? body.stages.map((stage, index) => normalizeStageLabel(stage, index, errors))
     : [];
+  // PO-001 Slice 4: a mixed matrix (valuationModel 2) may hold measured non-plot items
+  // and need not have plots. Legacy bodies are validated exactly as before.
+  const mixed = body.valuationModel != null && body.valuationModel !== "";
 
-  if (Array.isArray(body.stages) && body.stages.length === 0) {
+  if (Array.isArray(body.stages) && body.stages.length === 0 && !(mixed && Array.isArray(body.plots) && body.plots.length === 0)) {
     errors.push("stages must contain at least one payment stage");
   }
   if (stages.length > MAX_STAGES) {
@@ -170,12 +174,13 @@ function validatePlotStageMatrix(body = {}) {
         .filter(Boolean)
     : [];
 
-  if (Array.isArray(body.plots) && body.plots.length === 0) {
+  if (Array.isArray(body.plots) && body.plots.length === 0 && !mixed) {
     errors.push("plots must contain at least one plot");
   }
   if (plots.length > MAX_PLOTS) {
     errors.push(`plots cannot exceed ${MAX_PLOTS}`);
   }
+  const extension = normalizeMixedExtension(body, { stages, plots, maxLabelLength: MAX_LABEL_LENGTH, maxMoneyAbs: MAX_MONEY_ABS }, errors);
 
   const payload = {
     stages,
@@ -184,6 +189,7 @@ function validatePlotStageMatrix(body = {}) {
     supplierId: optionalMetadataString(body.supplierId, "supplierId", errors),
     projectLabel: optionalMetadataString(body.projectLabel, "projectLabel", errors),
     supplierLabel: optionalMetadataString(body.supplierLabel, "supplierLabel", errors),
+    ...(extension || {}),
   };
 
   const payloadBytes = utf8ByteLength(JSON.stringify(payload));
@@ -201,6 +207,7 @@ function validatePlotStageMatrix(body = {}) {
   return {
     ok: errors.length === 0,
     errors,
+    mixed: Boolean(extension),
     normalized: {
       layout: ORDER_MATRIX_LAYOUT,
       committedValue,

@@ -81,6 +81,27 @@ export async function getMatrixByOrderKey(orderKey) {
   return handleJson(res);
 }
 
+/** PO-001 Slice 4: per-code matrix/order reconciliation (contractual packages only). */
+export async function getMatrixReconciliation(packageId) {
+  const res = await fetch(
+    buildUrl(`/api/packages/${encodeURIComponent(packageId)}/matrix/reconciliation`)
+  );
+  return handleJson(res);
+}
+
+/** PO-001 Slice 4: deliberately accept a per-code matrix/order variance with a reason. */
+export async function acceptMatrixVariance(packageId, payload = {}) {
+  const res = await fetch(
+    buildUrl(`/api/packages/${encodeURIComponent(packageId)}/matrix/variance-acceptances`),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(withActor(payload)),
+    }
+  );
+  return handleJson(res);
+}
+
 /** PUT canonical plot-stage matrix for a package UUID (BL-029D). */
 export async function putMatrixForPackage(packageId, payload = {}) {
   const res = await fetch(

@@ -1,6 +1,7 @@
 // Document presentation only: all valuation facts come from locked certificates.
 const { verifyJsonIntegrity } = require('./canonicalJsonIntegrity');
-const { calculateCertificateCellValues } = require('./paymentCertificateCalculations');
+const { applyCumulativeEntitlement, calculateCertificateCellValues, ROUNDING_VERSIONS } = require('./paymentCertificateCalculations');
+const { calculateQuantityCellValues } = require('./measuredValuation');
 const UNAVAILABLE = 'Detailed valuation schedule unavailable: incomplete historical frozen evidence.';
 const fail = (message, incomplete=false) => { const error=new Error(`Frozen valuation detail unavailable: ${message}`); error.incomplete=incomplete; throw error; };
 const missing = message => fail(message,true);
@@ -24,6 +25,7 @@ function frozenRows(certificate) {
     key: `ordered:${text(cell.plotKey || cell.plotLabel, 'plot')}:${text(cell.stageKey || cell.stageLabel, 'stage')}`,
     reference: cell.plotLabel || cell.plotKey, description: cell.stageLabel || cell.stageKey,
     kind: 'Ordered works', authority: 'Ordered works', contractValue: cell.contractValue == null ? null : pence(cell.contractValue,'contract value')/100, frozenCell: cell,
+    roundingVersion: valuation.roundingVersion || ROUNDING_VERSIONS.cellMovement,
     previous: pence(cell.previousValue, 'ordered works previous'),
     current: pence(cell.thisCertificateValue, 'ordered works current'),
     cumulative: pence(cell.certifiedToDateValue, 'ordered works cumulative'),
@@ -59,18 +61,60 @@ function frozenRows(certificate) {
 }
 
 // Verify a rounding difference from frozen inputs using the existing engine, never a tolerance.
-function matrixRounding(row) {
+// PO-001 Slice 4: a certificate frozen under cumulative_entitlement_v1 is verified under that
+// rule; its bridge is the actual previous certified value less the previous rounded
+// entitlement (historic movement-rounding drift recovered by this movement).
+function matrixRounding(row, history = null) {
   const delta=row.cumulative-row.previous-row.current;
   const cell=row.frozenCell;
+  const entitlement = row.roundingVersion === ROUNDING_VERSIONS.cumulativeEntitlement;
+  const rule = (values, movement) => {
+    if (!entitlement) return values;
+    if (cell.previousCertifiedValue != null && history && history.cashTotal !== pence(cell.previousCertifiedValue, 'previous certified value')) {
+      fail('frozen previous certified value does not reconcile to locked history.');
+    }
+    return applyCumulativeEntitlement(values, { moved: Number(movement) !== 0, previousCertifiedValue: cell.previousCertifiedValue ?? null });
+  };
+  // PO-001 Slice 4: measured quantity × frozen rate cells are verified from their own
+  // frozen quantity inputs with the same independent movement rounding.
+  if (cell.basis === 'quantity') {
+    for(const name of ['contractValue','previousQuantity','thisCertificateQuantity','rate']) if(cell[name]==null) missing('measured rounding inputs are incomplete.');
+    const expected=rule(calculateQuantityCellValues(cell), cell.thisCertificateQuantity);
+    for(const [field,actual] of [['previousValue',row.previous],['thisCertificateValue',row.current],['certifiedToDateValue',row.cumulative]]) {
+      if(pence(expected[field],field)!==actual) fail('measured figures differ from the frozen engine rounding convention.');
+    }
+    return delta;
+  }
   // Additive historic cells need no rounding bridge. When all frozen inputs
   // exist, verify even additive values so a tampered penny cannot evade checks.
   if (!delta && ['contractValue','previousCumulativePct','thisCertificatePct'].some(name=>cell[name]==null)) return 0;
   for(const name of ['contractValue','previousCumulativePct','thisCertificatePct']) if(cell[name]==null) missing('matrix rounding inputs are incomplete.');
-  const expected=calculateCertificateCellValues(cell);
+  const expected=rule(calculateCertificateCellValues(cell), cell.thisCertificatePct);
   for(const [field,actual] of [['previousValue',row.previous],['thisCertificateValue',row.current],['certifiedToDateValue',row.cumulative]]) {
     if(pence(expected[field],field)!==actual) fail('matrix figures differ from the frozen engine rounding convention.');
   }
   return delta;
+}
+// PO-001 Slice 4 (P1-1): a valuation basis revised after certification is frozen as an explicit
+// disclosure on the cell. It is accepted only when it reconciles exactly: its previous
+// entitlement at the current basis is the cell's previous column, its adjustment is the
+// difference, and its actual previous certified value is the locked cash history. The
+// schedule then presents the actual history, never the revised previous entitlement.
+const movedCell = cell => Number(cell?.thisCertificatePct || 0) !== 0 || Number(cell?.thisCertificateQuantity || 0) !== 0;
+function basisDisclosure(row, entry) {
+  const basis = row.kind === 'Ordered works' ? row.frozenCell?.valuationBasisChange : null;
+  if (!basis) return null;
+  const actual = pence(basis.actualPreviousCertifiedValue, 'actual previous certified');
+  if (pence(basis.previousEntitlementAtCurrentBasis, 'basis-change previous entitlement') !== row.previous
+    || pence(basis.basisAdjustment, 'basis adjustment') !== row.previous - actual
+    || Boolean(basis.includedThisCertificate) !== movedCell(row.frozenCell)) fail('valuation basis disclosure is inconsistent.');
+  if (entry && (entry.cashTotal || 0) !== actual) fail('valuation basis disclosure does not reconcile to locked history.');
+  return { actual };
+}
+function basisAuthority(basis, actual) {
+  const prefix = basis.basis === 'rate' ? 'rate ' : '';
+  const included = basis.includedThisCertificate ? `; this certificate includes ${Number(basis.basisAdjustment).toFixed(2)} for previously certified progress` : '';
+  return `Ordered works; valuation basis revised from ${prefix}${basis.previousBasisValue} to ${prefix}${basis.currentBasisValue} after ${(actual / 100).toFixed(2)} was certified${included}`;
 }
 function buildValuationSchedule(certificate, priorCertificates = [], decisions = []) {
   // Summary authority is independent of availability of historic line detail.
@@ -90,14 +134,17 @@ function buildValuationSchedule(certificate, priorCertificates = [], decisions =
         if(row.kind==='Ordered works') matrixRounding(row);
         // Only a continuous, proven history may contribute a rounding bridge.
         // An unexplained historical opening balance is missing detail, not rounding.
-        if(historyComplete && row.previous!=null && row.previous!==(history.get(row.key)?.total||0)) missing('historical opening certification is not supported by earlier frozen detail.');
+        if(historyComplete && row.previous!=null && row.previous!==(history.get(row.key)?.total||0)
+          && !basisDisclosure(row, history.get(row.key) || {cashTotal:0})) missing('historical opening certification is not supported by earlier frozen detail.');
       }
     }
     catch(error) { if(!error.incomplete) throw error; historyComplete=false; continue; }
     for (const row of priorRows) {
       const entry=history.get(row.key);
       const total=entry?.total||0, cashTotal=(entry?.cashTotal||0)+row.current;
-      history.set(row.key, {...row,total:row.kind==='Ordered works'?row.cumulative:total+row.current,cashTotal});
+      // An unmoved basis-change row certified nothing: its history stays the actual position.
+      const unmovedBasis=row.kind==='Ordered works'&&row.frozenCell?.valuationBasisChange&&!movedCell(row.frozenCell);
+      history.set(row.key, {...row,total:row.kind==='Ordered works'?(unmovedBasis?total:row.cumulative):total+row.current,cashTotal});
     }
   }
   const currentKeys = new Set(rows.map(row => row.key));
@@ -120,8 +167,19 @@ function buildValuationSchedule(certificate, priorCertificates = [], decisions =
     const historical=history.get(row.key)?.total || 0;
     const previous = historyComplete ? historical : row.previous;
     if(previous==null) { row.previousCertified=null; row.thisCertificate=row.current/100; row.certifiedToDate=null; continue; }
+    const basis = !row.carriedForward ? basisDisclosure(row, historyComplete ? (history.get(row.key) || {cashTotal:0}) : null) : null;
+    if (basis) {
+      try { matrixRounding(row, historyComplete ? (history.get(row.key) || {cashTotal:0}) : null); }
+      catch(error) { if(error.incomplete) return {available:false,message:UNAVAILABLE,rows:[],totals}; throw error; }
+      const shownPrevious = historyComplete ? historical : basis.actual;
+      const shownCumulative = movedCell(row.frozenCell) ? row.cumulative : shownPrevious;
+      currentRounding += shownCumulative - shownPrevious - row.current;
+      row.authority = basisAuthority(row.frozenCell.valuationBasisChange, basis.actual);
+      row.previousCertified = shownPrevious / 100; row.thisCertificate = row.current / 100; row.certifiedToDate = shownCumulative / 100;
+      continue;
+    }
     if (historyComplete && row.previous != null && row.previous !== previous) fail(`${row.reference} previous certification does not reconcile to locked history.`);
-    if (row.kind==='Ordered works' && !row.carriedForward) { try { currentRounding+=matrixRounding(row); } catch(error) { if(error.incomplete) return {available:false,message:UNAVAILABLE,rows:[],totals}; throw error; } }
+    if (row.kind==='Ordered works' && !row.carriedForward) { try { currentRounding+=matrixRounding(row, historyComplete ? (history.get(row.key) || {cashTotal:0}) : null); } catch(error) { if(error.incomplete) return {available:false,message:UNAVAILABLE,rows:[],totals}; throw error; } }
     else if (row.cumulative != null && row.cumulative !== previous + row.current) fail(`${row.reference} cumulative certification does not reconcile.`);
     row.previousCertified = previous / 100;
     row.thisCertificate = row.current / 100;

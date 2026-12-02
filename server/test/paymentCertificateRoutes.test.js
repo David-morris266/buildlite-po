@@ -1124,7 +1124,11 @@ if (!isDbConfigured()) {
       progress: progressEntry("plot-1", "First Fix", 60),
     });
     assert.equal(changedValue.status, 200, changedValue.body?.message);
-    assert.equal(changedValue.body.totals.matrixGrossThisCertificate, 9000);
+    // PO-001 Slice 4 (Codex P1-1, PO decision): the £4,000.00 actually certified (40% of
+    // £10,000) is an immutable fact. Revised to £15,000 and taken to 100%:
+    // £15,000.00 − £4,000.00 = £11,000.00, including the disclosed £2,000.00 basis adjustment
+    // (40% × £15,000 − £4,000). The former £9,000 left £2,000 undisclosed.
+    assert.equal(changedValue.body.totals.matrixGrossThisCertificate, 11000);
 
     const submitted2 = await submitCert(pkg.id, second.body.id, {
       version: changedValue.body.version,
@@ -1139,7 +1143,10 @@ if (!isDbConfigured()) {
     assert.equal(cell.previousCumulativePct, 40);
     assert.equal(cell.thisCertificatePct, 60);
     assert.equal(cell.contractValue, 15000);
-    assert.equal(cell.thisCertificateValue, 9000);
+    assert.equal(cell.thisCertificateValue, 11000);
+    assert.equal(cell.previousCertifiedValue, 4000);
+    assert.equal(cell.certifiedToDateValue, 15000);
+    assert.equal(cell.valuationBasisChange.basisAdjustment, 2000);
 
     const historic = await getCert(pkg.id, approved1.body.id);
     const historicCell = historic.body.valuationSnapshot.cells.find(

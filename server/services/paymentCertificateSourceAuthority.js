@@ -32,8 +32,10 @@ function cellIdentity(cell) {
   return plot && stage ? buildCellId(plot, stage) : null;
 }
 
+// A governed correction is a negative percentage movement or (PO-001 Slice 4) a negative
+// measured-quantity movement, with a stable identity, a credit value and a reason.
 function isGovernedCorrection(cell) {
-  return Number(cell?.thisCertificatePct) < 0 && pence(cell?.thisCertificateValue) < 0
+  return (Number(cell?.thisCertificatePct) < 0 || Number(cell?.thisCertificateQuantity) < 0) && pence(cell?.thisCertificateValue) < 0
     && Boolean(cellIdentity(cell)) && Boolean(String(cell?.correctionReason || '').trim());
 }
 
@@ -87,7 +89,8 @@ function orderedAuthorityComponents(cells, grossPence, balance = null) {
 }
 
 const evidenceFingerprint = (certificate) => JSON.stringify([String(certificate?.status || ''), pence(lockedMatrixGross(certificate)),
-  frozenCells(certificate).map((cell) => [cellIdentity(cell), pence(cell?.thisCertificateValue), Number(cell?.thisCertificatePct), String(cell?.correctionReason || '')])]);
+  frozenCells(certificate).map((cell) => [cellIdentity(cell), pence(cell?.thisCertificateValue), Number(cell?.thisCertificatePct), String(cell?.correctionReason || ''),
+    ...(cell?.thisCertificateQuantity != null ? [Number(cell.thisCertificateQuantity)] : [])])]);
 
 const conservativeConsumption = (certificate) => orderedAuthorityComponents(frozenCells(certificate), pence(lockedMatrixGross(certificate))).positivePence;
 
@@ -265,4 +268,12 @@ function legacySourceAuthority() {
   return { schemaVersion: null, state: 'not_captured', message: 'Source authority was not captured when this historic certificate was locked.' };
 }
 
-module.exports = { buildPaymentCertificateSourceAuthority, legacySourceAuthority };
+module.exports = {
+  buildPaymentCertificateSourceAuthority,
+  legacySourceAuthority,
+  // PO-001 Slice 4 (P1-2): the same corroboration rules validate prior monetary evidence.
+  cellIdentity,
+  evidenceFingerprint,
+  lockedMatrixGross,
+  reconciledCells,
+};

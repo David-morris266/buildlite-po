@@ -8,6 +8,8 @@
  * Array index is never an authoritative key.
  */
 
+import { itemCellsForMatrix } from './measuredValuationClient';
+
 export function normalizePlotKey(value) {
   return String(value || '').trim();
 }
@@ -69,14 +71,19 @@ export function indexMatrixForCertificates(matrix) {
   if (!matrix || matrix.layout !== 'plot-stage') {
     return { ok: false, errors: ['A plot-stage order matrix is required.'], cells: [] };
   }
-  if (!stages.length || !plots.length) {
+  // PO-001 Slice 4: a mixed matrix (valuationModel 2) keys plot stages by stable stage id
+  // and may hold measured items only (no plots).
+  const mixed = Number(matrix.valuationModel) === 2;
+  const stageIds = mixed && Array.isArray(matrix.stageIds) ? matrix.stageIds : [];
+  const hasItems = mixed && Array.isArray(matrix.items) && matrix.items.length > 0;
+  if ((!stages.length || !plots.length) && !hasItems) {
     return { ok: false, errors: ['Order matrix must contain plots and stages.'], cells: [] };
   }
 
   const stageKeys = [];
   const seenStages = new Set();
   stages.forEach((label, index) => {
-    const stageKey = normalizeStageKey(label);
+    const stageKey = normalizeStageKey(mixed ? stageIds[index] : label);
     if (!stageKey) {
       errors.push(`stages[${index}] must not be blank`);
       return;
@@ -123,11 +130,21 @@ export function indexMatrixForCertificates(matrix) {
     }
   });
 
+  if (mixed) {
+    for (const cell of itemCellsForMatrix(matrix)) {
+      if (seenPlots.has(cell.plotKey)) {
+        errors.push(`Duplicate item identity "${cell.itemId}" is not allowed for certificates.`);
+        continue;
+      }
+      cells.push(cell);
+    }
+  }
+
   if (errors.length) {
     return { ok: false, errors, cells: [] };
   }
 
-  return { ok: true, errors: [], cells, stageKeys, plotKeys: [...seenPlots] };
+  return { ok: true, errors: [], cells, stageKeys, plotKeys: [...seenPlots], mixed };
 }
 
 export function positionalKeyToStable(cellKey, matrix) {

@@ -206,7 +206,21 @@ async function loadMatrixDocument(clientId, packageId, dbClient = null) {
     version: row.version,
     stages: Array.isArray(payload.stages) ? payload.stages : [],
     plots: Array.isArray(payload.plots) ? payload.plots : [],
+    // PO-001 Slice 4: mixed valuation extension (contractual packages only).
+    ...(Number(payload.valuationModel) === 2 ? {
+      valuationModel: 2,
+      stageIds: Array.isArray(payload.stageIds) ? payload.stageIds : [],
+      stageCostCodes: Array.isArray(payload.stageCostCodes) ? payload.stageCostCodes : [],
+      items: Array.isArray(payload.items) ? payload.items : [],
+    } : {}),
   };
+}
+
+// PO-001 Slice 4: frozen order lines and acceptances for contractual packages; null for
+// legacy packages, whose valuation is unchanged.
+async function loadValuationContextForPackage(clientId, packageId, dbClient = null, pkgRow = null) {
+  const pkg = pkgRow || await findPackageRow(clientId, packageId, dbClient);
+  return require("./matrixReconciliationRepository").loadValuationContext(dbClient || { query }, clientId, pkg);
 }
 
 async function loadEventsByIds(clientId, packageId, ids, dbClient = null) {
@@ -244,12 +258,24 @@ async function loadVariationOrdersByIds(clientId, ids, dbClient = null) {
 // PO-001 Slice 2: negative movements recorded or changed by this save, with the
 // previous, movement and revised cumulative positions and the resulting credit.
 function changedProgressCorrections(cells, previousProgress) {
-  const { progressPctForCell, progressCorrectionReasonForCell } = require("./paymentCertificateFinancials");
+  const { progressPctForCell, progressQuantityForCell, progressCorrectionReasonForCell } = require("./paymentCertificateFinancials");
   return (cells || [])
-    .filter((cell) => cell.thisCertificatePct < 0)
-    .filter((cell) => progressPctForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.thisCertificatePct
+    .filter((cell) => cell.thisCertificatePct < 0 || cell.thisCertificateQuantity < 0)
+    .filter((cell) => (cell.thisCertificateQuantity != null
+      ? progressQuantityForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.thisCertificateQuantity
+      : progressPctForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.thisCertificatePct)
       || progressCorrectionReasonForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.correctionReason)
-    .map((cell) => ({
+    .map((cell) => cell.thisCertificateQuantity != null ? ({
+      plotId: cell.plotKey,
+      stageKey: cell.stageKey,
+      basis: cell.basis,
+      unit: cell.unit,
+      previousCumulativeQuantity: cell.previousQuantity,
+      correctionQuantity: cell.thisCertificateQuantity,
+      revisedCumulativeQuantity: cell.cumulativeQuantity,
+      creditValue: cell.thisCertificateValue,
+      reason: cell.correctionReason,
+    }) : ({
       plotId: cell.plotKey,
       stageKey: cell.stageKey,
       previousCumulativePct: cell.previousCumulativePct,
@@ -327,6 +353,7 @@ async function computeLiveTotals(clientId, packageId, row, allRows, dbClient = n
     commercialLines: [...payload.commercialLines,...discoveredLines,...variationLines],
     lockedCertificates: locked,
     pos,
+    valuationContext: await loadValuationContextForPackage(clientId, packageId, dbClient),
   });
   if (!live.ok) return { totals: null, errors: live.errors };
   const sourceAuthority=buildPaymentCertificateSourceAuthority({certificateId:row.id,matrixGross:live.totals.matrixGrossThisCertificate,matrixCells:live.cells,approvedPos:pos,priorLockedCertificates:locked,commercialLines:payload.commercialLines,paymentDiscoveredItems,variationAssessments,variationAuthorityClassifications});
@@ -417,9 +444,10 @@ async function createCertificateForPackage(clientId, packageId, body = {}, { act
       `
         INSERT INTO package_payment_certificates (
           client_id, package_id, development_id, order_key, certificate_number,
-          status, certificate_date, payload, version, created_by, updated_by
+          status, certificate_date, payload, version, created_by, updated_by,
+          valuation_rounding_version
         )
-        VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7::jsonb, 1, $8, $8)
+        VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7::jsonb, 1, $8, $8, $9)
         RETURNING *
       `,
       [
@@ -431,6 +459,9 @@ async function createCertificateForPackage(clientId, packageId, body = {}, { act
         certificateDate,
         JSON.stringify({ progress: {}, commercialLines: [] }),
         actor || null,
+        // PO-001 Slice 4: a new draft is valued under the current rounding version (the
+        // column default labels only certificates that existed before migration 077).
+        require("./measuredValuation").VALUATION_ROUNDING_VERSION,
       ]
     );
 
@@ -549,6 +580,7 @@ async function patchCertificateForPackage(clientId, packageId, certificateId, bo
           await listCertificateRows(clientId, packageId, dbClient)
         ).filter((item) => item.certificateNumber < row.certificate_number),
         pos: await loadPackagePos(clientId, packageId, dbClient),
+        valuationContext: await loadValuationContextForPackage(clientId, packageId, dbClient),
       });
       if (!live.ok) {
         await dbClient.query("ROLLBACK");
@@ -818,8 +850,10 @@ async function prepareApprovalInputsUnchecked(dbClient, {
     if(error)return {ok:false,status:409,message:error};
   }
 
+  const valuationContext = await loadValuationContextForPackage(clientId, packageId, dbClient, pkg);
   const snapshot = buildValuationSnapshot({
     matrix,
+    valuationContext,
     variationOnlyConfirmation:payload.variationOnlyConfirmation,
     progress: payload.progress,
     commercialLines: [...payload.commercialLines,...paymentDiscoveredItems.map(item=>({id:`payment-discovered:${item.id}`,lineType:'valueInclusion',sourceType:'paymentDiscovered',amountThisCertificate:item.signedAmount,description:item.description})),...variationAssessments.map(item=>({id:`variation-assessment:${item.id}`,lineType:'valueInclusion',sourceType:'variationAccountAssessment',amountThisCertificate:item.currentAssessment,description:'Variation Account assessment'}))],
@@ -828,6 +862,17 @@ async function prepareApprovalInputsUnchecked(dbClient, {
   });
   if (!snapshot.ok) {
     return { ok: false, status: 400, message: snapshot.errors[0], errors: snapshot.errors };
+  }
+  // PO-001 Slice 4: a contractual package's progress on a cost code is submitted or locked
+  // only while that code's matrix reconciles to the approved order or carries a current,
+  // deliberate variance acceptance. Codes without movement do not block.
+  if (valuationContext && matrix) {
+    const reconciliationRepository = require("./matrixReconciliationRepository");
+    const reconciled = reconciliationRepository.reconcileForContext(matrix, valuationContext);
+    const blockers = reconciled?.ok ? reconciliationRepository.reconciliationBlockers(reconciled.reconciliation, snapshot.cells) : (reconciled?.errors || []);
+    if (blockers.length) {
+      return { ok: false, status: 409, reason: "matrix-variance-unaccepted", message: blockers[0], errors: blockers };
+    }
   }
 
   const authorityLines=payload.commercialLines.map(line=>{const authority=line.sourceType==='variationOrder'?variationOrdersById.get(line.variationOrderId):eventsById.get(line.commercialEventId);return {...line,authorityStatus:authority?.status||null,authorityVersion:authority?.version??null};});
@@ -927,6 +972,7 @@ async function lockCertificateInTransaction(dbClient, clientId, packageId, certi
             vat = $8,
             retention_rate = $9,
             vat_rate = $10,
+            valuation_rounding_version = $15,
             approved_at = NOW(),
             approved_by = $11,
             version = version + 1,
@@ -950,6 +996,7 @@ async function lockCertificateInTransaction(dbClient, clientId, packageId, certi
         clientId,
         packageId,
         certificateId,
+        prepared.snapshot.snapshot.roundingVersion || require("./measuredValuation").VALUATION_ROUNDING_VERSION,
       ]
     );
 

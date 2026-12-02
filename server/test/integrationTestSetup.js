@@ -200,6 +200,8 @@ async function prepareIntegrationTestDatabase(pool) {
   if(!hasCumulative){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','075_cumulative_variation_assessment.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
   const hasContractIdentity=(await pool.query("SELECT 1 FROM pg_proc WHERE proname='protect_contract_package_records' AND prosrc LIKE '%PO-001-S3 contract records v3%'")).rowCount;
   if(!hasContractIdentity){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','076_contract_package_identity.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
+  const hasValuationReconciliation=(await pool.query("SELECT 1 FROM pg_proc WHERE proname='protect_matrix_variance_acceptances' AND prosrc LIKE '%PO-001-S4 valuation reconciliation v1%'")).rowCount;
+  if(!hasValuationReconciliation){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','077_matrix_valuation_reconciliation.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
   const activeClientId = await ensureActiveTestClient(pool);
   await ensureDefaultTestPrincipal(pool, activeClientId);
 }

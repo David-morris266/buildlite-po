@@ -1565,3 +1565,14 @@ Codex independent closeout: **GO for commit and Category A deployment**; both pr
 Nonblocking observation retained: a separately requested manual Refresh clears the previous failure banner. No further correction required.
 
 Commit/push of the 20 intended files authorised from the buildlite-V1-1 main checkout (baseline `c47348f`). Deployment not authorised by this record. Category A application-only; no migration or configuration change; frontier 075; hosted application remains `f823be8`. Both notice dispatch suspensions remain enabled. Hosted Product Owner acceptance remains outstanding. Master Improvement Register unchanged; Wave C3 paused; PO-001 outstanding; Slice 4 deferred.
+
+## 2 December 2026: PO-001 Slice 4 mixed valuation methods, independent acceptance
+
+Register item PO-001 (commercial launch requirement), with S0016 rounding evidence under existing Register IDs. Detailed evidence is in [PO-001 Design Addendum §15](../design/PO-001_Design_Addendum_01_Dec_2026.md), §15.7 (Codex P1 corrections) and §15.8 (acceptance).
+
+- Codex final GO: 63/63 server and 32/32 focused client tests. Five wider client suites gave 57 passed and 5 failed, identical on the working tree and clean `bf8938e`. Two earlier-reported `PaymentApprovalRun` failures did not reproduce; cause unverified. Diff check passed.
+- Migration 077 is Category B. Committed and pushed from `buildlite-V1-1`. Not deployed, and not migrated on hosted.
+- **Release requirements (outstanding):**
+  - a MANDATORY guarded read-only hosted certificate-history inventory before deploying the new rounding methodology;
+  - browser acceptance of the valuation-basis disclosure notices.
+- Master Improvement Register v1.1 is unchanged.

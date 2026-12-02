@@ -5,7 +5,7 @@
 // imported from, production code. Tests compare production results to these literals.
 //
 // status:
-//   executable  - fully exercised by the capabilities available to date (Slices 0–3)
+//   executable  - fully exercised by the capabilities available to date (Slices 0–4)
 //   partial     - the parts available now are exercised; named parts await a later slice
 //   awaiting    - needs functionality from the named later slice; not run, never reported as passing
 
@@ -46,20 +46,35 @@ const SCENARIOS = Object.freeze([
     expected: { certified5571: 4000, commitment5571: 10000 } },
   { id: 'S11', title: 'Multi-code contractor variation 27', status: 'awaiting', slice: 6,
     expected: { total: 18500, efc: { 5510: 456500, 5530: 162000 }, assessment: { 5510: 6500, 5530: 9000 }, commitmentAfterVo: { 5510: 456500, 5530: 162000 } } },
-  { id: 'S12', title: 'Mixed valuation in one certificate', status: 'awaiting', slice: 4, expected: { gross: 210000, retention: 10500, byCode: { 5510: 90000, 5520: 70000, 5110: 50000 } } },
-  { id: 'S13', title: 'Offsetting matrix discrepancy', status: 'awaiting', slice: 4, expected: { variance: { 5510: 5000, 5520: -5000 }, totalVariance: 0, commitmentAfterAcceptance: { 5510: 450000, 5520: 350000 } } },
+  // S12: Roads base course 5,000 m² × £50 = £250,000, 1,800 m² measured = £90,000 (5510);
+  // Sewers foul 35% of £200,000 = £70,000 (5520); Foundations plots 1–10 × £5,000 = £50,000
+  // (5110). Gross £210,000; retention 5% £10,500; VAT 0%; net £199,500.
+  { id: 'S12', title: 'Mixed valuation in one certificate', status: 'executable', slice: 4, suite: 'po001MixedValuation.test.js',
+    note: 'Per-code gross is read from the frozen attributed cells; the per-code certificate schedule at lock, panel and PDF appendix is Slice 5.',
+    expected: { gross: 210000, retention: 10500, net: 199500, byCode: { 5510: 90000, 5520: 70000, 5110: 50000 } } },
+  // S13: matrix Roads £455,000 vs order £450,000 (+£5,000); Sewers £345,000 vs £350,000
+  // (−£5,000); totals equal. Both blocking until accepted; acceptance changes no
+  // commitment; Roads ordered certification stays capped at the £450,000 formal scope.
+  { id: 'S13', title: 'Offsetting matrix discrepancy', status: 'executable', slice: 4, suite: 'po001MixedValuation.test.js',
+    expected: { variance: { 5510: 5000, 5520: -5000 }, totalVariance: 0, matrixByCode: { 5510: 455000, 5520: 345000 }, orderByCode: { 5510: 450000, 5520: 350000 },
+      commitmentAfterAcceptance: { 5510: 450000, 5520: 350000 }, roadsFormalScope: 450000, roadsFullMatrixValue: 455000 } },
   { id: 'S14', title: 'Deliberately joined subsequent order', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js',
     expected: { originalSystemForecast: 2030000, joinedOrder: 75000, commitment: 2075000, commitment5580: 110000, commitment5571: 115000, topsoilHeadroomAbsorbed: 10000, systemForecast: 2095000 } },
-  { id: 'S15', title: 'Missing attribution', status: 'partial', slice: 1, awaiting: 'Slice 4 progress-entry and certification blocking; engine-level detection executable now', expected: { reconciled: false } },
+  { id: 'S15', title: 'Missing attribution', status: 'executable', slice: 4, suite: 'po001MixedValuation.test.js',
+    note: 'Slice 1 engine-level detection plus Slice 4 progress-entry and certification blocking of only the affected items.', expected: { reconciled: false, attributedGross: 70000 } },
   { id: 'S16', title: 'New single-code contract package', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { commitment: 10000, certified: 10000 } },
   { id: 'S17', title: 'Separate gross and recovery reconciliation', status: 'executable', slice: 1,
     expected: { gross: 100000, recovery: -3000, retention: 5000, netBeforeVat: 92000, grossByCode: { 5510: 60000, 5520: 40000 }, recoveryByCode: { 5520: -3000 }, combinedByCode: { 5510: 60000, 5520: 37000 }, combinedTotal: 97000 } },
   { id: 'S18', title: 'Signed percentage correction', status: 'executable', slice: 2,
     expected: { certificates: [25000, -1000, 6000], cumulativePct: [25, 24, 30], finalGross: 30000, retention: [1250, -50, 300], net: [23750, -950, 5700], originalCommitment: 100000 } },
-  { id: 'S19', title: 'Signed quantity and plot-stage corrections', status: 'partial', slice: 2, awaiting: 'Slice 4 measured-quantity valuation (1,800 m² → 1,750 m²); plot-stage correction and carry-forward executable now',
-    expected: { quantityMovement: -2500, quantityCumulative: 87500, plotMovement: -5000, plotCumulative: 120000 } },
-  { id: 'S20', title: 'Cumulative bounds', status: 'partial', slice: 2, awaiting: 'Slice 4 zero-quantity and contract-quantity bounds; percentage bounds (below 0%, above 100%) executable now',
-    expected: { belowZeroRejected: true, aboveContractRejected: true } },
+  // S19: 1,800 m² → 1,750 m² at £50 = −£2,500 (cumulative £87,500); Foundations 25 → 24
+  // plots at £5,000 = −£5,000 (cumulative £120,000); next certificate 1,750 → 1,900 m²
+  // = +£7,500 (cumulative £95,000) carries the corrected position forward.
+  { id: 'S19', title: 'Signed quantity and plot-stage corrections', status: 'executable', slice: 4, suite: 'po001MixedValuation.test.js',
+    expected: { quantityMovement: -2500, quantityCumulative: 87500, plotMovement: -5000, plotCumulative: 120000, carryForwardMovement: 7500, carryForwardCumulative: 95000 } },
+  // S20: contract quantity 5,000 m²: cumulative 5,000.5 m² and −0.5 m² are rejected.
+  { id: 'S20', title: 'Cumulative bounds', status: 'executable', slice: 4, suite: 'po001MixedValuation.test.js',
+    expected: { belowZeroRejected: true, aboveContractRejected: true, contractQuantity: 5000 } },
   { id: 'S21', title: 'Independent cell rounding (existing convention)', status: 'executable', slice: 1,
     note: 'Slice 1 verifies summation of supplied rounded cells; Slice 2 adds executable percentage-to-rounded-cell coverage through the locked certificate workflow.', expected: { cellValues: [16666.67, 16666.67, 16666.67], gross: 50000.01, byCode: { 5510: 50000.01 } } },
   { id: 'S22', title: 'Concurrent and replayed joining', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { memberships: 1 } },
@@ -72,4 +87,46 @@ const SCENARIOS = Object.freeze([
   { id: 'S29', title: 'Mixed formal and exceptional authority across lines', status: 'awaiting', slice: 6, expected: { effectivePa0032: 7000 } },
 ]);
 
-module.exports = { CODES, ORDER_BY_CODE, BUDGET_BY_CODE, SCENARIOS, TEST002_CLIENT_ID, TEST002_COST_CODE_MASTER, costCodeUuid };
+// PO-001 Slice 4 mandatory fencing fixture (single code 5545 Plot fencing; VAT 0%;
+// retention 5%). Plot fencing and gates via the matrix; pond fencing measured
+// (200 m × £40 = £8,000); acoustic fencing by % (£6,000); temporary fencing by agreed
+// stages (erect £1,000, dismantle £500). Plots P1–P4 × (posts £500 + gates £504.59).
+// Order = matrix = 4 × £1,004.59 + £8,000 + £6,000 + £1,500 = £19,518.36.
+//   C1: pond 120 m = £4,800; P1 gates 100% = £504.59; acoustic 25% = £1,500.
+//       gross £6,804.59; retention round(6,804.59 × 5%) = £340.23; net £6,464.36.
+//   C2: pond 120 → 110 m: −10 m × £40 = −£400 (reason). Cumulative gross £6,404.59;
+//       retention held round(6,404.59 × 5%) = £320.23, movement −£20.00; net −£380.00.
+//   C3: pond 110 → 150 m: +40 m × £40 = +£1,600. Cumulative gross £8,004.59; retention
+//       held £400.23, movement +£80.00; net £1,520.00.
+// Commitment stays £19,518.36; no variation and no Payment Authority are created.
+const FENCING = Object.freeze({
+  code: '5545', orderValue: 19518.36, rate: 40, pondContractQuantity: 200, pondValue: 8000,
+  certificates: Object.freeze([
+    { pondCumulative: 120, pondMovement: 4800, gross: 6804.59, retention: 340.23, net: 6464.36 },
+    { pondCumulative: 110, pondMovement: -400, gross: -400, retention: -20, net: -380 },
+    { pondCumulative: 150, pondMovement: 1600, gross: 1600, retention: 80, net: 1520 },
+  ]),
+  commitment: 19518.36,
+  // % and quantity to zero then recertified: acoustic 25% (£1,500) → 0% (−£1,500) → 40%
+  // (+£2,400); pond 120 m (£4,800) → 0 m (−£4,800) → 30 m (+£1,200).
+  toZero: Object.freeze({ acoustic: [1500, -1500, 2400], pond: [4800, -4800, 1200] }),
+});
+
+// Rounding investigation (Boundary Fencing, owner-reported, Welford S0016): stage £504.59.
+// Existing convention 'cell_movement_v1' rounds each movement half away toward +∞:
+//   100% = £504.59; −50% = round(−252.295) = −£252.29; +50% = round(252.295) = £252.30.
+// Sum of certified movements after one correct/recertify cycle = £504.60 (1p above the
+// stage value); after two cycles £504.61. The frozen cell's certified-to-date figure
+// (round(£504.59 × 100%)) stays £504.59.
+// Product-owner decision (2 Dec 2026), implemented as 'cumulative_entitlement_v1': movement =
+// rounded cumulative entitlement less the actual frozen value previously certified:
+//   100% = £504.59; 50% = 252.30 − 504.59 = −£252.29; 100% = 504.59 − 252.30 = +£252.29.
+// Every complete cycle totals exactly £504.59.
+const ROUNDING_CYCLE = Object.freeze({
+  stageValue: 504.59,
+  investigationV1: Object.freeze({ movements: Object.freeze([504.59, -252.29, 252.30, -252.29, 252.30]), sumAfterOneCycle: 504.60, sumAfterTwoCycles: 504.61 }),
+  movements: Object.freeze([504.59, -252.29, 252.29, -252.29, 252.29]),
+  sumAfterOneCycle: 504.59, sumAfterTwoCycles: 504.59, certifiedToDate: 504.59,
+});
+
+module.exports = { CODES, ORDER_BY_CODE, BUDGET_BY_CODE, SCENARIOS, TEST002_CLIENT_ID, TEST002_COST_CODE_MASTER, costCodeUuid, FENCING, ROUNDING_CYCLE };

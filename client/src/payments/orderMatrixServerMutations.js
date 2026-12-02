@@ -38,6 +38,14 @@ export function isValidPackageUuid(value) {
 
 function mapApiError(error) {
   if (error instanceof OrderMatrixApiError) {
+    // PO-001 Slice 4: governed refusals (certified history, dormant mixed valuation) are
+    // not version conflicts; show the server's reasons.
+    if (error.status === 409 && error.body?.reason) {
+      const errors = Array.isArray(error.body.errors) && error.body.errors.length
+        ? error.body.errors
+        : [error.body.message || error.message];
+      return { ok: false, errors, status: 409, reason: error.body.reason };
+    }
     if (error.status === 409) {
       return {
         ok: false,
@@ -120,6 +128,13 @@ function buildPutPayload(order, matrixInput, existing) {
     orderKey: order.orderKey,
     developmentId: resolveMatrixDevelopmentId(order),
   };
+
+  if (Number(matrixInput.valuationModel) === 2) {
+    payload.valuationModel = 2;
+    payload.stageIds = Array.isArray(matrixInput.stageIds) ? matrixInput.stageIds : [];
+    payload.stageCostCodes = Array.isArray(matrixInput.stageCostCodes) ? matrixInput.stageCostCodes : [];
+    payload.items = Array.isArray(matrixInput.items) ? matrixInput.items : [];
+  }
 
   if (existing?.version != null) {
     payload.version = existing.version;

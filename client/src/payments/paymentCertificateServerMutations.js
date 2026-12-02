@@ -98,6 +98,14 @@ function enqueueCertificateMutation(certificateId, work) {
 
 async function mapApiError(error, packageUuid) {
   if (error instanceof PaymentCertificateApiError) {
+    // PO-001 Slice 4: a 409 that names a business reason (for example an unaccepted per-code
+    // matrix variance) is not a version conflict; show the server's explanation.
+    if (error.status === 409 && error.body?.reason) {
+      const errors = Array.isArray(error.body.errors) && error.body.errors.length
+        ? error.body.errors
+        : [error.body.message || 'Payment certificate request was refused.'];
+      return { ok: false, errors, status: 409, reason: error.body.reason };
+    }
     if (error.status === 409) {
       const returned = error.body?.certificate || null;
       if (packageUuid && returned) {

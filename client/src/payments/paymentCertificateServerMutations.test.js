@@ -152,6 +152,21 @@ describe('payment certificate server mutations (BL-030C)', () => {
     expect(listCertificates(ORDER_KEY, baseOrder)).toEqual([]);
   });
 
+  it('a reasoned 409 (unaccepted per-code variance) shows the server message, not a version conflict', async () => {
+    authorityEnabled.value = true;
+    const created = await createCertificate(ORDER_KEY, baseOrder);
+    const message = 'Cost code 5520: the matrix (345000.00) differs from the approved order (350000.00) by -5000.00. Reconcile the matrix or accept the variance with a reason before submitting progress on this code.';
+    const { PaymentCertificateApiError } = await import('../test/mockPaymentCertificateApi');
+    setPaymentCertificateMutationReject(new PaymentCertificateApiError(message, {
+      status: 409,
+      body: { reason: 'matrix-variance-unaccepted', message, errors: [message] },
+    }));
+    const refused = await submitCertificate(ORDER_KEY, created.certificate.id, baseOrder);
+    expect(refused.ok).toBe(false);
+    expect(refused.errors).toEqual([message]);
+    expect(refused.errors[0]).not.toMatch(/changed elsewhere/i);
+  });
+
   it('authority ON progress PATCH converts positional cells to stable identity', async () => {
     authorityEnabled.value = true;
     const created = await createCertificate(ORDER_KEY, baseOrder);

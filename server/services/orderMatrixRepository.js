@@ -8,6 +8,17 @@ const { findDevelopmentById } = require("./developmentRepository");
 const { rowToDocument } = require("./orderMatrixMapper");
 const { validatePlotStageMatrix } = require("./orderMatrixValidation");
 const { isValidPackageUuid } = require("./orderMatrixConstants");
+const { protectCertifiedHistory } = require("./measuredValuation");
+
+async function loadLockedValuationHistory(clientId, packageId) {
+  const { rows } = await query(
+    `SELECT certificate_number, payload FROM package_payment_certificates
+      WHERE client_id = $1 AND package_id = $2 AND status = 'locked'
+      ORDER BY certificate_number`,
+    [clientId, packageId]
+  );
+  return rows.map((row) => ({ certificateNumber: row.certificate_number, valuationSnapshot: row.payload?.valuationSnapshot || null }));
+}
 
 function invalidPackageUuidResult() {
   return {
@@ -195,8 +206,31 @@ async function upsertMatrixForPackage(clientId, packageId, body, expectedVersion
   if (!validation.ok) {
     return { ok: false, status: 400, message: validation.errors.join(" ") };
   }
+  // PO-001 Slice 4 (dormant): mixed valuation methods exist only for contractual packages,
+  // which can be created only while contract-package activation is on. Legacy packages
+  // keep the plot-stage matrix exactly as before.
+  if (validation.mixed && pkg.identityBasis !== "contract") {
+    return { ok: false, status: 409, reason: "mixed-valuation-unavailable", message: "Mixed valuation methods are not available for this package." };
+  }
 
   const existing = await findMatrixByPackageId(clientId, pkg.id);
+  if (existing) {
+    // PO-001 Slice 4 (P1-3): contractual packages also protect the canonical cost code of
+    // certified identities, explicit or inherited from the frozen order lines. Every matrix
+    // write (editor, measured items, Excel re-import, direct API) arrives through here.
+    const contractLines = pkg.identityBasis === "contract"
+      ? await require("./matrixReconciliationRepository").loadPackageContractLines({ query }, clientId, pkg.id)
+      : null;
+    const historyErrors = protectCertifiedHistory({
+      existing,
+      next: { ...validation.normalized.payload, layout: validation.normalized.layout },
+      lockedCertificates: await loadLockedValuationHistory(clientId, pkg.id),
+      contractLines,
+    });
+    if (historyErrors.length) {
+      return { ok: false, status: 409, reason: "certified-history-protected", message: historyErrors.join(" "), errors: historyErrors };
+    }
+  }
   if (!existing) {
     const matrix = await insertMatrix(clientId, pkg, validation.normalized, actor);
     return { ok: true, status: 201, matrix };

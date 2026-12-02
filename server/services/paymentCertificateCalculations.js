@@ -108,7 +108,42 @@ function calculateCertificateCellValues({
   };
 }
 
+// PO-001 Slice 4 rounding versions, frozen per certificate at lock.
+//   cell_movement_v1          movement value = round(contract × movement). A correction and
+//                             recertification of a half-penny cell drifts by 1p per cycle.
+//   cumulative_entitlement_v1 movement value = rounded cumulative entitlement less the actual
+//                             frozen value previously certified for the same stable identity.
+const ROUNDING_VERSIONS = Object.freeze({
+  cellMovement: "cell_movement_v1",
+  cumulativeEntitlement: "cumulative_entitlement_v1",
+});
+const CURRENT_ROUNDING_VERSION = ROUNDING_VERSIONS.cumulativeEntitlement;
+
+/**
+ * Apply the cumulative-entitlement rule to values from calculateCertificateCellValues or
+ * calculateQuantityCellValues. previousValue and certifiedToDateValue stay the rounded
+ * cumulative entitlements; only the movement value changes. A zero movement certifies
+ * nothing. previousCertifiedValue is the actual frozen value previously certified for the
+ * identity, or null when that cannot be proven (no frozen value, or a revised contract
+ * value or rate), in which case the previous rounded entitlement is used instead.
+ */
+function applyCumulativeEntitlement(values, { moved, previousCertifiedValue = null }) {
+  if (!moved) return { ...values, thisCertificateValue: 0 };
+  const consumed = previousCertifiedValue == null ? values.previousValue : roundMoney(previousCertifiedValue);
+  // The actual previous consumption is frozen on the cell only where it differs from the
+  // previous rounded entitlement (historic drift being recovered): that is the evidence the
+  // document schedule needs to verify the movement. Otherwise the cell shape is unchanged.
+  return {
+    ...values,
+    thisCertificateValue: roundMoney(values.certifiedToDateValue - consumed),
+    ...(consumed === values.previousValue ? {} : { previousCertifiedValue: consumed }),
+  };
+}
+
 module.exports = {
+  ROUNDING_VERSIONS,
+  CURRENT_ROUNDING_VERSION,
+  applyCumulativeEntitlement,
   roundMoney,
   roundPct,
   normalizePct,
