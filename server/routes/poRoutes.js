@@ -13,6 +13,7 @@ const {
 const { isProduction } = require("../utils/env");
 const { mapPOToContext, renderPOToPDF } = require("../services/pdf");
 const { bindOnApproval, resolveForPo } = require("../services/subcontractTermsRepository");
+const contractPackageIdentity = require("../services/contractPackageIdentity");
 const { requirePermission, requireAnyPermission, actorFromAuth } = require('../auth/authorization');
 const { PERMISSIONS } = require('../auth/permissions');
 const { asyncRoute } = require('../middleware/asyncRoute');
@@ -881,6 +882,12 @@ router.post("/po/:poNumber/request-approval", requirePermission(PERMISSIONS.PO_S
     const supplier = await resolveAuthoritativeSupplier(active.id, {}, po, dbClient, { lock: true });
     po.supplierId = supplier.supplierId;
     po.supplierSnapshot = supplier.supplierSnapshot;
+    // PO-001 Slice 3: the server records the package mode approval must honour.
+    await contractPackageIdentity.recordSubmissionIntent(dbClient, active.id, po, {
+      actor: actorFromAuth(req.buildliteAuth, PERMISSIONS.PO_SUBMIT).actor,
+      body: req.body || {},
+      resolvedTerms: isSubcontractPoType(po) ? await resolveForPo(active.id, po.poNumber, dbClient) : null,
+    });
     po.status = "Issued";
     po.approval = {
       ...(po.approval || {}),
@@ -896,7 +903,10 @@ router.post("/po/:poNumber/request-approval", requirePermission(PERMISSIONS.PO_S
     res.json(po);
   } catch (error) {
     await rollbackQuietly(dbClient);
-    res.status(error.status || 500).json({ message: error.status ? error.message : "Failed to submit Purchase Order." });
+    res.status(error.status || 500).json({
+      message: error.status ? error.message : "Failed to submit Purchase Order.",
+      ...(error.reason ? { reason: error.reason } : {}),
+    });
   } finally {
     dbClient.release();
   }
@@ -962,11 +972,27 @@ router.post("/po/:poNumber/approve", requirePermission(PERMISSIONS.PO_APPROVE), 
       });
     }
 
-    const materialiseResult = requiresPackageMaterialisation ? await materialisePackageFromPoNumber(active.id, po.poNumber, {
-      dbClient,
-      actor: authenticatedActor,
-      requirePackage: true,
-    }) : { ok: true };
+    // PO-001 Slice 3: an order submitted for contractual identity is approved only into its
+    // contractual package, and only while activation is on; it never falls back to legacy.
+    // Orders with no recorded intent (submitted before 076) keep the legacy route.
+    const intent = requiresPackageMaterialisation
+      ? await contractPackageIdentity.loadIntent(dbClient, active.id, po.poNumber)
+      : null;
+    let materialiseResult = { ok: true };
+    if (intent?.intended_mode === contractPackageIdentity.PACKAGE_MODES.contract) {
+      po.contractPackage = await contractPackageIdentity.approveContractPackage(dbClient, active.id, po, {
+        actor: authenticatedActor,
+        intent,
+      });
+      const { governingTerms: _resolvedTerms, ...persistedPo } = po;
+      await dbSavePOWithClient(dbClient, active.id, persistedPo);
+    } else if (requiresPackageMaterialisation) {
+      materialiseResult = await materialisePackageFromPoNumber(active.id, po.poNumber, {
+        dbClient,
+        actor: authenticatedActor,
+        requirePackage: true,
+      });
+    }
 
     if (!materialiseResult.ok) {
       await dbClient.query("ROLLBACK");
@@ -981,7 +1007,11 @@ router.post("/po/:poNumber/approve", requirePermission(PERMISSIONS.PO_APPROVE), 
   } catch (err) {
     await rollbackQuietly(dbClient);
     if (!err.status) console.error("[PO] approve + package materialisation error:", err);
-    res.status(err.status || 500).json({ message: err.status ? err.message : "Failed to approve PO and materialise package." });
+    res.status(err.status || 500).json({
+      message: err.status ? err.message : "Failed to approve PO and materialise package.",
+      ...(err.reason ? { reason: err.reason } : {}),
+      ...(err.detail !== undefined ? { detail: err.detail } : {}),
+    });
   } finally {
     dbClient.release();
   }

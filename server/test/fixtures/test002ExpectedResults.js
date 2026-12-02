@@ -5,7 +5,7 @@
 // imported from, production code. Tests compare production results to these literals.
 //
 // status:
-//   executable  - fully exercised by the capabilities available in Slices 0–1
+//   executable  - fully exercised by the capabilities available to date (Slices 0–3)
 //   partial     - the parts available now are exercised; named parts await a later slice
 //   awaiting    - needs functionality from the named later slice; not run, never reported as passing
 
@@ -48,10 +48,10 @@ const SCENARIOS = Object.freeze([
     expected: { total: 18500, efc: { 5510: 456500, 5530: 162000 }, assessment: { 5510: 6500, 5530: 9000 }, commitmentAfterVo: { 5510: 456500, 5530: 162000 } } },
   { id: 'S12', title: 'Mixed valuation in one certificate', status: 'awaiting', slice: 4, expected: { gross: 210000, retention: 10500, byCode: { 5510: 90000, 5520: 70000, 5110: 50000 } } },
   { id: 'S13', title: 'Offsetting matrix discrepancy', status: 'awaiting', slice: 4, expected: { variance: { 5510: 5000, 5520: -5000 }, totalVariance: 0, commitmentAfterAcceptance: { 5510: 450000, 5520: 350000 } } },
-  { id: 'S14', title: 'Deliberately joined subsequent order', status: 'awaiting', slice: 3,
+  { id: 'S14', title: 'Deliberately joined subsequent order', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js',
     expected: { originalSystemForecast: 2030000, joinedOrder: 75000, commitment: 2075000, commitment5580: 110000, commitment5571: 115000, topsoilHeadroomAbsorbed: 10000, systemForecast: 2095000 } },
   { id: 'S15', title: 'Missing attribution', status: 'partial', slice: 1, awaiting: 'Slice 4 progress-entry and certification blocking; engine-level detection executable now', expected: { reconciled: false } },
-  { id: 'S16', title: 'New single-code contract package', status: 'partial', slice: 1, awaiting: 'Slice 3 contract package creation; attribution parity executable now', expected: { commitment: 10000, certified: 10000 } },
+  { id: 'S16', title: 'New single-code contract package', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { commitment: 10000, certified: 10000 } },
   { id: 'S17', title: 'Separate gross and recovery reconciliation', status: 'executable', slice: 1,
     expected: { gross: 100000, recovery: -3000, retention: 5000, netBeforeVat: 92000, grossByCode: { 5510: 60000, 5520: 40000 }, recoveryByCode: { 5520: -3000 }, combinedByCode: { 5510: 60000, 5520: 37000 }, combinedTotal: 97000 } },
   { id: 'S18', title: 'Signed percentage correction', status: 'executable', slice: 2,
@@ -62,9 +62,9 @@ const SCENARIOS = Object.freeze([
     expected: { belowZeroRejected: true, aboveContractRejected: true } },
   { id: 'S21', title: 'Independent cell rounding (existing convention)', status: 'executable', slice: 1,
     note: 'Slice 1 verifies summation of supplied rounded cells; Slice 2 adds executable percentage-to-rounded-cell coverage through the locked certificate workflow.', expected: { cellValues: [16666.67, 16666.67, 16666.67], gross: 50000.01, byCode: { 5510: 50000.01 } } },
-  { id: 'S22', title: 'Concurrent and replayed joining', status: 'awaiting', slice: 3, expected: { memberships: 1 } },
-  { id: 'S23', title: 'Terms change between submission and approval', status: 'awaiting', slice: 3, expected: { joinRejected: true } },
-  { id: 'S24', title: 'Activation off and API bypass', status: 'awaiting', slice: 3, expected: { rejected: true } },
+  { id: 'S22', title: 'Concurrent and replayed joining', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { memberships: 1 } },
+  { id: 'S23', title: 'Terms change between submission and approval', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { joinRejected: true } },
+  { id: 'S24', title: 'Activation off and API bypass', status: 'partial', slice: 3, suite: 'po001ContractPackageIdentity.test.js', awaiting: 'Slice 7 activation route and import UI; Slices 4–6 certificates, notices and variations on multi-code contract packages while off. Server activation gate, submission/approval, materialisation and direct-write rejection executable now', expected: { rejected: true } },
   { id: 'S25', title: 'Compatible rollback', status: 'awaiting', slice: 7, expected: { contractRecordsReadable: true } },
   { id: 'S26', title: 'Group save rollback and uncertain replay', status: 'awaiting', slice: 6, expected: { partialWrites: 0 } },
   { id: 'S27', title: 'Pro-rata pennies and forecast edge cases', status: 'awaiting', slice: 6, expected: { proposal: [3333.34, 3333.33, 3333.33] } },

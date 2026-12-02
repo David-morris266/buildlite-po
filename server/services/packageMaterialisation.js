@@ -40,6 +40,23 @@ async function listPurchaseOrdersForClient(clientId, dbClient = null) {
   return rows.map((row) => row.payload);
 }
 
+// PO-001 Slice 3: orders that hold, or were submitted for, contractual package identity
+// are never regrouped by legacy cost-code materialisation. Their identity, membership and
+// frozen lines are written once at approval and never recomputed (addendum §10 B2).
+async function loadContractPackagePoNumbers(clientId, dbClient = null) {
+  const { rows } = await runQuery(
+    dbClient,
+    `
+      SELECT po_number FROM package_contract_memberships WHERE client_id = $1
+      UNION
+      SELECT po_number FROM purchase_order_package_intents
+       WHERE client_id = $1 AND intended_mode = 'contract'
+    `,
+    [clientId]
+  );
+  return new Set(rows.map((row) => row.po_number));
+}
+
 async function resolveDevelopmentForPo(clientId, po, caches = null, dbClient = null) {
   const store = caches || { developments: new Map(), jobNumbers: new Map() };
 
@@ -188,6 +205,7 @@ async function upsertGroupedPackages(clientId, groups, { actor = null, dbClient 
 
 async function collectEligiblePackageRecords(clientId, filterDevelopmentId, dbClient) {
   const pos = await listPurchaseOrdersForClient(clientId, dbClient);
+  const contractPoNumbers = await loadContractPackagePoNumbers(clientId, dbClient);
   const caches = {
     developments: new Map(),
     jobNumbers: new Map(),
@@ -197,6 +215,10 @@ async function collectEligiblePackageRecords(clientId, filterDevelopmentId, dbCl
   const eligible = [];
 
   for (const po of pos) {
+    if (contractPoNumbers.has(po?.poNumber)) {
+      skipped.push({ poNumber: po.poNumber, reason: "contract-package-member" });
+      continue;
+    }
     const record = await buildEligiblePoRecord(clientId, po, caches, dbClient);
     if (!record.ok) {
       skipped.push({ poNumber: record.poNumber, reason: record.reason });
@@ -316,6 +338,16 @@ async function materialisePackageFromPoNumberInTransaction(clientId, poNumber, o
     };
   }
 
+  const contractPoNumbers = await loadContractPackagePoNumbers(clientId, dbClient);
+  if (contractPoNumbers.has(poNumber)) {
+    return {
+      ok: false,
+      status: 409,
+      message: "This order has a contractual package identity, which is written only at approval and is never rematerialised.",
+      reason: "contract-package-member",
+    };
+  }
+
   const caches = {
     developments: new Map(),
     jobNumbers: new Map(),
@@ -354,6 +386,7 @@ async function materialisePackageFromPoNumberInTransaction(clientId, poNumber, o
   const eligible = [];
 
   for (const candidate of pos) {
+    if (contractPoNumbers.has(candidate?.poNumber)) continue;
     const record = await buildEligiblePoRecord(clientId, candidate, caches, dbClient);
     if (!record.ok) continue;
     if (record.orderKey !== seed.orderKey) continue;
@@ -420,4 +453,5 @@ module.exports = {
   buildEligiblePoRecord,
   groupEligiblePos,
   packageMaterialisationLockKey,
+  loadContractPackagePoNumbers,
 };

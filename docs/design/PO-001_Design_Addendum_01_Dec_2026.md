@@ -329,3 +329,236 @@ The current certificate's signed ordered gross remains its financial position. I
 | `PaymentCertificates.certificateHydration` | 2 |
 | `PaymentCertificates.orderMatrixHydration` | 1 |
 | `packageWorkspaceLaunch` | 1 |
+
+## 14. Slices 0–2 hosted acceptance and Slice 3 implementation record (2 December 2026)
+
+### 14.1 Slices 0–2 hosted acceptance (owner-reported)
+
+The Product Owner deployed `068a935` (Category A; frontier 075) and reports hosted acceptance on Valhalla Homes Ltd, Welford Road, Boundary Fencing Contractors Ltd, subcontract S0016. This is owner-reported evidence, not an independent hosted database audit; no hosted access was used to record it.
+
+| Evidence | Reported value |
+|---|---|
+| Certificate 3 draft positive ordered work | £504.58 |
+| Correction | Plot 10 Gates/completion 100% → 50% (stage value £504.59), reason "Overpaid previously" |
+| Correction credit | £252.29 |
+| Certificate 3 revised gross / retention / net | £252.29 / £12.62 / £239.67 |
+| Approved cumulative gross after Certificate 3 | £13,281.72 |
+| Certificate 4 | 50% carried forward, recertified to 100%: gross £252.30, retention £12.61, net £239.69; unapproved certified gross £0.00 |
+| Cumulative gross after Certificate 4 approval | £13,534.02 |
+| CVR 5545 Plot Fencing | Site Start Budget £127,166.20; original order £125,894.54; formal VO £1,000.00; commitment £126,894.54; actuals/accruals £5,781.34; Uncommitted £271.66; CTC £121,384.86; EFC £127,166.20; EFC movement £0.00; development certified total £23,734.02 |
+
+The Product Owner accepts the correction and recertification workflow. PO-001 as a whole remains open.
+
+**Hosted usability findings**, recorded under existing Register IDs (no new IDs) and addressed alongside Slice 4 without interrupting Slice 3:
+
+- **PO-001:**
+  - Current-certificate positive progress looks the same as previously approved progress; it needs visual and symbolic differentiation.
+  - Changed matrix cells should show current-period movement, not the full stage value.
+  - Reducing progress through the Set % quick-action toolbar should direct the QS to the governed correction workflow.
+  - Stage Details shows a misleading green Complete indicator when cumulative progress is below 100%.
+- **PO-001, related to MAT-003:** a one-penny cumulative certification difference arose from the correction/recertification cycle. Rounding is reviewed within the valuation workstream; the rounding policy is not changed silently.
+- **CVR-007, as scoped:** the Storyboard heading reads "Commitment changed; EFC unchanged" while its text says Commitment did not change.
+
+**CE-003:** the Product Owner accepts CE-003 as a commercial launch requirement (Register Decisions Required #11 resolved). The next action remains the focused read-only discovery review, which has not started.
+
+### 14.2 Slice 3: dormant contractual package identity (implemented locally; awaiting Codex review)
+
+The slice is uncommitted, not deployed and has no hosted effect. Activation is off by default for every tenant, and there is no activation route; activation is Slice 7. Mixed valuation methods, multi-code certificate schedules and variation grouping are not started.
+
+**Identity and membership:**
+
+- A contractual package is keyed by its governing order: `<development>::<supplier>::po:<governing PO>`.
+  - It is recorded with `identity_basis = 'contract'`, its governing PO number and an open account state.
+  - Single-code and multi-code orders use the same path. The package's recorded `cost_code` is the canonical code of the largest priced line (the first such line on a tie). Legacy readers use it, and for a single-code package it is that code.
+- Membership is exclusive per tenant: one row per client + PO, with roles `governing` and `joined`.
+- Approved order lines are frozen with:
+  - their line class (`financial` or `descriptive`; §14.3);
+  - the canonical `cost_code_id` (financial lines only);
+  - the code snapshot and key;
+  - the description;
+  - the net value.
+- Every financial (commercial) line must resolve, through the existing `resolveCanonicalCostCode`, to exactly one active tenant code. Label-form references such as "5580 — Topsoil" resolve as hosted data stores them. The lines must reconcile to the order's committed net in pence; otherwise approval is refused with line-level detail.
+- Subsequent orders join only on a deliberate request at submission (`contractPackage: { joinPackageId, reason }`), which is decided at approval. There is no automatic merging by supplier, development or cost code.
+
+**Approval-time integrity.** All of the following happens inside the existing approval transaction:
+
+- The PO row is locked `FOR UPDATE`.
+- The terms are bound by the existing `bindOnApproval`.
+- Activation is re-read under a shared advisory lock; activation changes take the exclusive lock.
+- Supplier and development are revalidated through the existing eligibility builder.
+- The package row is locked `FOR UPDATE` for a join.
+- The account must be open.
+- The joining order's bound `terms_version_id` must be non-null and identical to the governing order's binding.
+- Package, membership, frozen lines and the `package_purchase_orders` mirror are written atomically.
+
+Any failure rolls back the approval and its terms binding, and the order stays Issued/Pending. A replayed approval returns the original outcome through the existing approved-PO replay path. Concurrent approvals of one order produce one membership, backed by the unique constraint. Concurrent joins of different orders are serialised on the package row.
+
+**Continuity:**
+
+- A governing order's membership can be cancelled through a service-level, audited transition (active → cancelled, with actor and reason). The package keeps its key.
+- Frozen lines remain history. Commitment changes only through the existing governed VO/omission route.
+- A replacement order joins as a new membership.
+- There is no PO cancellation route in this slice.
+
+**Activation contract (§9 final decision 2, §10 B2):**
+
+| Path | Behaviour |
+|---|---|
+| Submission, activation off | A join request is rejected (409 `contract-activation-off`) and the order stays Draft. Any other subcontract order is recorded with intent `legacy_cost_code`; legacy behaviour, including multi-line orders, is unchanged. |
+| Submission, activation on | Subcontract orders are recorded with intent `contract`, plus any join request and the submitted terms revision. |
+| Approval with no intent (submitted before 076) or intent `legacy_cost_code` | Legacy materialisation, unchanged. |
+| Approval with intent `contract`, activation now off | 409 with an actionable message. The order stays pending and there is no legacy fallback. |
+| Bulk materialisation and `materialise-from-po` | Contract orders, by membership or by contract intent, are skipped (`contract-package-member`). Single-order materialisation is refused. `upsertPackageWithMembership` refuses contract packages. |
+| Direct SQL writes | Contract packages, memberships and lines can only be inserted under the transaction-local approval marker, and memberships and lines can never be deleted. |
+| Established records | They keep their contract interpretation regardless of activation state, and remain readable through the package API (`identityBasis`, `governingPoNumber`, `contractAccountState`) and the CVR. |
+
+**CVR (contract mode, server close engine):**
+
+- `loadPurchaseOrders` attaches memberships and frozen lines from Postgres as non-enumerable in-memory facts, together with the tenant Cost Code Master. Nothing is written to payloads or snapshots.
+- `buildSubcontractOrders` groups contract orders by contract key. Memberships are authoritative, including cancelled ones.
+- Commitment uses the Slice 1 engine in contract mode, and values are adopted only after `requireReconciledSchedule`. An unreconciled schedule, or a payload claiming membership without database facts, blocks the close (notReady); it is never regrouped or guessed.
+- Single-code contract packages certify to their code. An approved certificate on a multi-code contract package blocks the close until Slice 5.
+- There is no parallel commitment ledger. The Site Start Budget, Uncommitted, System/Final Forecast and Projected Adjustment formulas are unchanged.
+
+`parseSubcontractOrderKey` returns no cost code for a contract key, so the contra-charge recovery path uses the package's recorded code rather than `po:<number>`.
+
+**Migration `076_contract_package_identity.sql`** (local implementation and testing only; not run on any hosted database):
+
+- **`packages`:**
+  - New columns: `identity_basis` (NOT NULL DEFAULT `legacy_cost_code`), `governing_po_number` and `contract_account_state` (DEFAULT `open`).
+  - New CHECK constraints, added NOT VALID then validated.
+  - A partial unique index ensures one contract package per governing PO.
+  - Identity trigger: contract packages are created only by approval; the basis is permanent (no legacy → contract conversion); key, tenant, development, supplier and code are immutable for contract packages; label refreshes are still allowed.
+- **New tables:**
+  - `package_contract_activation_events`: append-only; the latest event is the state, and no row means off.
+  - `purchase_order_package_intents`: permanent once the order is approved.
+  - `package_contract_memberships`: unique per client + PO; one governing membership per package; immutable except active → cancelled.
+  - `package_order_lines`: immutable; persisted `line_kind`; a financial line must carry a canonical code and a descriptive note can carry neither code nor value (§14.3).
+  - All are tenant-scoped, with composite FKs to `purchase_orders`.
+- **Guard on `package_purchase_orders`:**
+  - A legacy regrouping insert of a contract order into another package is skipped, not failed, so legacy rebuilds (including by older code) keep working for the other orders.
+  - A contract membership mirror cannot be deleted.
+  - A contract package cannot gain members except by approval.
+
+**Classification: Category B (routine additive).**
+
+Verified locally on PostgreSQL 18.6:
+
+- Fresh application to a pre-076 schema.
+- Repeat application, which is idempotent.
+- All 162 existing local packages backfilled as `legacy_cost_code`, with no rewrite of existing rows.
+
+Locks:
+
+- `ALTER TABLE packages ADD COLUMN ... DEFAULT` is metadata-only; constraint validation scans `packages` briefly under SHARE UPDATE EXCLUSIVE.
+- Trigger and FK creation take SHARE ROW EXCLUSIVE on `packages`, `package_purchase_orders`, `purchase_orders`, `cost_codes` and `clients`, inside the runner's single transaction.
+
+Compatibility:
+
+- Old API on the new schema is compatible while no contract record exists.
+- With activation off, none can be created.
+
+Rollback (§9 final decision 2):
+
+- Before any contract record exists, rollback to `068a935` is supported.
+- After contract records exist, rollback is only to a compatible post-076 version.
+- This must be stated in the Operations Manual release note for the release that carries 076.
+- Migrations 077 and 078 are not implemented.
+
+**Tests:** database-backed, real routes, production-shaped label-form fixtures; `server/test/po001ContractPackageIdentity.test.js`.
+
+| Scenario | Independent expected | Actual |
+|---|---|---|
+| S14 original System Forecast | £2,030,000 | £2,030,000 |
+| S14 Topsoil Uncommitted headroom before join | £10,000 | £10,000 |
+| S14 joined order | £75,000 (Topsoil 5580 £60,000; External works 5571 £15,000; identical revision) | £75,000; frozen lines 5580 £60,000, 5571 £15,000; both memberships on revision 3 |
+| S14 revised commitment | £2,075,000 | £2,075,000 |
+| S14 5580 commitment / Uncommitted / System | £110,000 / £0 / £110,000 | £110,000 / £0 / £110,000 |
+| S14 5571 commitment / System | £115,000 / £115,000 | £115,000 / £115,000 |
+| S14 revised System Forecast | £2,095,000 | £2,095,000 |
+| S14 unjoined order / different revision | separate package / cannot join | separate package keyed by its own PO / 409 `join-terms-mismatch` |
+| S16 single-code contract package | commitment £10,000; certified £10,000 | £10,000; £10,000 |
+| S22 concurrent and replayed approval | 1 membership | 1 membership, 2 lines, 1 mirror; replay returns the original outcome; duplicate insert rejected by the database |
+| S23 terms change (revision 3 → 4) | join rejected transactionally | 409; order Issued/Pending; 0 membership, lines, mirror or binding |
+| S24 activation off | rejected | join at submission 409; approval of contract intent 409 with no legacy fallback; materialisation refused or skipped; direct inserts rejected; existing contract package readable and in CVR |
+
+The suite also covers:
+
+- closed account, other supplier and other development joins rejected;
+- unresolvable priced line refused with line detail;
+- pre-activation submissions keep the legacy route;
+- every immutability trigger;
+- cancellation keeping the key, followed by a replacement join;
+- legacy regroup skip;
+- CVR blockers for unreconciled attribution, missing facts and multi-code certificates;
+- key parsing.
+
+TEST-002 statuses: S14, S16, S22 and S23 are executable. S24 is partial: the activation route and later-slice behaviour while off await Slices 4–7. S25 remains with Slice 7.
+
+**Remaining limitations:**
+
+- **Client parity:** the browser CVR (`client/src/cvr/cvrEngine.js`) and the client package grouping and key parsing (`subcontractOrders.js`, `packageKeyMigration.js`) still group by legacy key. Contract-aware client parity is required before activation (Slice 7). Until then a contract package would show differently in the browser CVR, which activation off prevents.
+- **QS user interface:** there is no join request control and no activation control. The server contract exists; the user interface is Slices 4–7.
+- **Membership cancellation** is service-level only, with no route.
+- **Contract-mode commitment** needs every qualifying CE and VO on the package to carry an attributable code; otherwise the close is blocked, by design (Slice 6 adds multi-code variation grouping).
+- **Multi-code contract packages** with approved certificates block the server CVR close until Slice 5.
+- **Recovery attribution** on multi-code contract packages is a mandatory pre-activation safeguard (§14.3).
+
+### 14.3 Slice 3 targeted closeout: Codex P1 and later-slice recovery safeguard (2 December 2026)
+
+Codex independent review accepted the following: contractual identity, exclusive membership, joining, transactional approval, concurrency and replay; the dormant activation controls; legacy compatibility; and the Category B classification of 076, which must precede the matching API. Its S14 reconciliation shows £2,075,000 commitment, £20,000 Uncommitted and £2,095,000 System Forecast. Codex returned STOP pending one bounded correction.
+
+**P1: legitimate unpriced note lines blocked authoritative CVR adoption.** `freezeOrderLines()` accepted an unpriced descriptive note without a cost code. Commitment attribution then treated that frozen row as missing financial attribution.
+
+Reproduction (Codex, confirmed): an order with code 5510 £100 and a note with no code and £0 approved successfully. Its commitment schedule then reported `reconciled = false`, with a `missing` issue on the £0 note, and `addContractCommitment()` rejected it.
+
+**Correction.** Each line is classified once, at approval, and the class is persisted in `package_order_lines.line_kind`. Every consumer reads the persisted class; none re-derives it.
+
+| Class | Rule | Treatment |
+|---|---|---|
+| `descriptive` | No cost-code reference, no value and no rate | Frozen as immutable approved evidence: line number, description, no code, £0. Carried with the CVR order as `descriptiveLines`. Never enters financial attribution. |
+| `financial` | Every other line, including priced, signed (credit) and zero-value commercial lines. A line that names a cost code or carries a rate is commercial even at £0. | Must resolve to exactly one active canonical tenant code, or approval is refused with line-level detail. It is attributed through the Slice 1 engine. |
+
+Safeguards:
+
+- The `chk_package_order_line_attribution` CHECK enforces the classes. A financial line always carries a canonical code, snapshot and key. A descriptive line can never carry a code, snapshot, key or value.
+- `requireReconciledSchedule()` and the canonical cost-code safeguards are unchanged.
+- The engine still reports any financial line without attribution as an issue.
+- A zero-value line that names an unknown code, a priced line with no code, and a rated line with no code all remain blocked.
+
+Migration 076 was edited in place, since it has not been released: `line_kind` is added to `package_order_lines`.
+
+**Corrected result** (database-backed: approval → persistence → authoritative CVR; expected values independently calculated):
+
+| Case | Expected | Actual |
+|---|---|---|
+| 5510 £100 + descriptive note | Both lines frozen; 5510 £100; no attribution issue; close candidate ready | Lines 1 `financial` 5510 £100 and 2 `descriptive` (description kept); commitment {5510: £100}; no blockers; production `buildCvrCloseCandidate` ready |
+| Mixed order: 5510 £300, 5520 £200, three notes | 5510 £300; 5520 £200; total £500 | Same; classes descriptive, financial, descriptive, financial, descriptive |
+| Missing attribution on commercial lines | Blocked | 409 with detail on line 2 (priced, no code: `blank`), line 3 (£0 naming unknown code 9999: `missing`) and line 4 (rate £12.50, no code: `blank`). The order stays pending and nothing is frozen. The genuine note is not reported. |
+| Zero-value commercial line on 5530 beside 5510 £100 | 5510 £100; 5530 £0 (financial, not a note) | Same |
+| Signed: 5510 £1,000, 5520 −£250, plus a note | 5510 £1,000; 5520 −£250; total £750 | Same |
+| Database CHECK constraint | A note with a code or a value, and a financial line without a code, are rejected | All three rejected |
+
+Single-code (S16), legacy (S24 multi-line legacy route, pre-activation submissions) and S14/S22/S23 coverage is unchanged and passing.
+
+**Later-slice recovery attribution safeguard (mandatory before activation; cross-reference CE-003).**
+
+- For a contractual package key, `parseSubcontractOrderKey()` returns no cost code. `commercialEventRepository` contra-charge recovery creation therefore falls back to the package's recorded `cost_code`. For a multi-code contractual package, that is only its primary display code (the largest priced line).
+- This fallback must not become authoritative multi-code recovery attribution. Recovery deductions and recovery forecasts must ultimately use governed source-level cost-code attribution, as the Slice 1 engine already does for certificate recovery lines, not an arbitrary package display code.
+- Until that is delivered, contract-package activation (Slice 7) must not proceed. This joins the existing pre-activation gates:
+  - contract-aware client CVR, package grouping and key parsing;
+  - capability-aware rollback.
+- The wider recovery workflow is not implemented here, and the CE-003 discovery review has not started. That review should take this safeguard into account.
+
+### 14.4 Slice 3 independent acceptance (Codex final GO, 2 December 2026)
+
+Codex issued final GO for committing Slice 3 after verifying the P1 correction:
+
+- The descriptive-line attribution defect is resolved. £100 of priced work on 5510 plus an unpriced note produces a reconciled £100 commitment and a ready authoritative CVR candidate.
+- Financial and descriptive lines both remain frozen evidence, and the persisted `line_kind` controls downstream attribution.
+- Priced, rated, zero-value commercial and signed financial lines retain their attribution requirements.
+- Migration 076 remains Category B.
+- The mandatory pre-activation recovery attribution safeguard is recorded (§14.3) and cross-referenced to CE-003.
+- Codex independently ran 24/24 Slice 3 tests and 12/12 TEST-002 executable tests, with 18 explicit later-slice todos, zero failures and a clean diff check.
+
+The Product Owner approved committing and pushing Slice 3. Migration 076 is committed but not deployed and has not been run on any hosted database; activation remains off. Slice 4 starts from the committed Slice 3 baseline.

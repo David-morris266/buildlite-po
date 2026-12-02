@@ -236,3 +236,53 @@ matching application; do not roll back to code that treats every assessment as a
 nonzero draw without reviewing affected evidence. Submitted CVRs frozen under the
 older variation exposure calculation require governed reassessment before release;
 pending final forecasts remain a close blocker despite an evidenced minimum.
+
+### 076 — Contractual package identity (PO-001 Slice 3, dormant)
+
+`076_contract_package_identity.sql` adds contractual package identity keyed by the
+governing subcontract order (`<development>::<supplier>::po:<governing PO>`).
+
+Existing packages:
+
+- They default to `identity_basis = 'legacy_cost_code'` and keep their keys,
+  membership and behaviour.
+- Nothing is backfilled or converted.
+- A legacy package can never become a contract package.
+
+New tables:
+
+- `package_contract_activation_events`: append-only, per tenant; no row means off.
+- `purchase_order_package_intents`: the package mode recorded at submission;
+  permanent once the order is approved.
+- `package_contract_memberships`: exclusive per client and PO, with one governing
+  member per package. Immutable, except a reasoned active → cancelled transition.
+- `package_order_lines`: frozen order lines, immutable, each classified once at
+  approval as `financial` (canonical code required) or `descriptive` (an unpriced
+  note with no code or value, kept as evidence and excluded from attribution).
+
+Contract records are inserted only inside the PO approval transaction, which sets a
+transaction-local marker.
+
+A guard trigger on `package_purchase_orders` skips (does not fail) a legacy
+regrouping insert of a contract order into another package, and it blocks deleting
+a contract mirror row.
+
+Category B (routine additive). This was verified locally:
+
+- fresh application to a pre-076 schema;
+- repeat application;
+- legacy backfill without rewriting existing rows.
+
+Locks are brief: metadata-only column defaults, a short validation scan of
+`packages`, and trigger and FK creation in the runner's single transaction.
+
+Release order:
+
+- Run migration 076 before the matching API.
+- Activation stays off; there is no activation route until PO-001 Slice 7.
+- Old API/schema compatibility holds while no contract record exists.
+- After contract records exist, roll back only to a compatible post-076 version. The
+  release note for the release that carries 076 must say so.
+
+No hosted migration or release is authorised by the Slice 3 implementation. See PO-001
+design addendum §14.2.

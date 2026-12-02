@@ -196,7 +196,7 @@ async function upsertPackageWithMembership(client, group, { actor = null, dbClie
 
     const existingLookup = await db.query(
       `
-        SELECT id
+        SELECT id, identity_basis
         FROM packages
         WHERE client_id = $1 AND order_key = $2
         LIMIT 1
@@ -204,6 +204,13 @@ async function upsertPackageWithMembership(client, group, { actor = null, dbClie
       [clientId, group.orderKey]
     );
     const existed = existingLookup.rows.length > 0;
+    // PO-001 Slice 3: contractual packages are written only by PO approval and their
+    // membership is permanent. Legacy rematerialisation never touches them.
+    if (existingLookup.rows[0]?.identity_basis === "contract") {
+      const error = new Error("Contractual packages are never rematerialised from cost-code grouping.");
+      error.status = 409;
+      throw error;
+    }
 
     const upsert = await db.query(
       `

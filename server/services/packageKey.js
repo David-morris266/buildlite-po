@@ -16,10 +16,23 @@ function buildSubcontractOrderKey(developmentId, supplierId, costCode) {
 function parseSubcontractOrderKey(orderKey) {
   const parts = String(orderKey || "").split("::");
   if (parts.length >= 3) {
+    const tail = parts.slice(2).join("::");
+    // PO-001 Slice 3: a contractual package key ends in po:<governing PO number> and
+    // carries no cost code; callers use the package row's recorded code instead.
+    if (tail.startsWith("po:")) {
+      return {
+        developmentId: parts[0],
+        supplierId: parts[1],
+        costCode: null,
+        governingPoNumber: tail.slice(3),
+        identityBasis: "contract",
+        legacy: false,
+      };
+    }
     return {
       developmentId: parts[0],
       supplierId: parts[1],
-      costCode: parts.slice(2).join("::"),
+      costCode: tail,
       legacy: false,
     };
   }

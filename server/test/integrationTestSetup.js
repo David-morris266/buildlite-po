@@ -198,6 +198,8 @@ async function prepareIntegrationTestDatabase(pool) {
   if(!hasCreditRetirement.rowCount){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','074_payment_authority_credit_retirement.sql'),'utf8'));await db.query('COMMIT');}catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}}
   const hasCumulative=(await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name='package_variation_account_certificate_assessments' AND column_name='assessment_decision' AND EXISTS(SELECT 1 FROM pg_constraint WHERE conname='chk_va_assessment_zero_meaning' AND conrelid='package_variation_account_certificate_assessments'::regclass AND pg_get_constraintdef(oid) LIKE '%previous_certified_at_lock%')")).rowCount;
   if(!hasCumulative){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','075_cumulative_variation_assessment.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
+  const hasContractIdentity=(await pool.query("SELECT 1 FROM pg_proc WHERE proname='protect_contract_package_records' AND prosrc LIKE '%PO-001-S3 contract records v3%'")).rowCount;
+  if(!hasContractIdentity){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','076_contract_package_identity.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
   const activeClientId = await ensureActiveTestClient(pool);
   await ensureDefaultTestPrincipal(pool, activeClientId);
 }

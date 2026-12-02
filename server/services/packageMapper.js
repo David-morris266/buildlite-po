@@ -18,6 +18,9 @@ const PROMOTED_DOCUMENT_KEYS = new Set([
   "createdBy",
   "updatedBy",
   "poNumbers",
+  "identityBasis",
+  "governingPoNumber",
+  "contractAccountState",
 ]);
 
 function extractPayloadFromDocument(document = {}) {
@@ -51,6 +54,10 @@ function rowToDocument(row, poNumbers = []) {
     updatedBy: row.updated_by ?? null,
     poNumbers: [...poNumbers],
     ...payload,
+    // PO-001 Slice 3: identity is a column fact, never a payload value.
+    identityBasis: row.identity_basis || "legacy_cost_code",
+    governingPoNumber: row.governing_po_number ?? null,
+    contractAccountState: row.contract_account_state || "open",
   };
 }
 

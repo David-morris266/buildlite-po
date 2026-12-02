@@ -4,9 +4,9 @@
 
 Read this section first. Entries below it are dated history. The current prioritised backlog is the [Master Improvement Register v1.1](docs/Improvement%20Register/BuildLite_Master_Improvement_Register_v1_1.xlsx) (consolidated 1 December 2026). Detailed implementation and acceptance evidence remains in the dated UAT supplement [`BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md`](docs/Improvement%20Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md); this section summarises and references it rather than duplicating it.
 
-**Baseline.** Branch `buildlite-V1-1` at `bf96766130571cea06258203feb8eea9625aacc0` (Phase 3) is the current authorised development and deployed baseline. Product Owner reports it deployed on Render (manual commit selection) and Netlify (manual publication); `buildlite_pilot` migration frontier **075**. Hosting controls are unchanged (see below and Operations Manual section 8).
+**Previous baseline.** Branch `buildlite-V1-1` at `bf96766130571cea06258203feb8eea9625aacc0` (Phase 3) was the authorised baseline until `068a935` was deployed on 2 December 2026. Product Owner reports it deployed on Render (manual commit selection) and Netlify (manual publication); `buildlite_pilot` migration frontier **075**. Hosting controls are unchanged (see below and Operations Manual section 8).
 
-**Development head (2 December 2026).** `buildlite-V1-1` now carries PO-001 Slices 0–2, committed and pushed with Codex final GO. This is the pending combined application-only **Category A** release: no migration (frontier stays **075**) and no configuration change. The Product Owner deploys it manually (Render commit selection, then manual Netlify publication), followed by independent hosted UAT. Until then, the deployed baseline remains `bf96766`.
+**Deployed baseline (2 December 2026).** The Product Owner deployed `buildlite-V1-1` at `068a9354053d89ddb9a24b29c93cd2245db5f02d` (PO-001 Slices 0–2, Category A, no migration). It is now the current authorised development and deployed baseline; migration frontier remains **075**. PO-001 Slice 3 (migration 076) was accepted by Codex final GO and committed and pushed on 2 December 2026. It is not deployed, and no hosted migration is authorised.
 
 **Hosted infrastructure (1 December 2026 housekeeping, Product Owner-reported).** Main is the only hosted environment: Render project BuildLite - Production (`buildlite-pilot-api` and `buildlite-pilot-db`, Frankfurt, database `buildlite_pilot`), Netlify `app.buildlite.co.uk` (manual publication), the main Clerk application, and the existing Resend notice configuration. The JB Homes demo environment, the Oregon `buildlite-po` services and database, the original Netlify PO application, the demo Clerk application and the demo DNS records are permanently retired; ten Cloudflare DNS records remain. API health, sign-in and Welford Road operation were confirmed afterwards. No GitHub branches were deleted. Inventory: Operations Manual §3.
 
@@ -35,7 +35,29 @@ Read this section first. Entries below it are dated history. The current priorit
 
   Claude's verification: 205 executable targeted tests passed, 0 failed, 22 explicit later-slice TEST-002 todos.
 
-  PO-001 is not complete, and Slice 3 does not start until it is authorised. Alternative-code direct VO creation remains withheld pending its design (supplement, "Finding C").
+  **Slices 0–2 hosted acceptance (owner-reported, 2 December 2026, at `068a935`).** On Welford Road, Boundary Fencing Contractors Ltd S0016, the Product Owner reports the following. This is not an independent hosted database audit.
+  - **Certificate 3:** Plot 10 Gates/completion corrected from 100% to 50% (stage £504.59), reason "Overpaid previously". Correction credit £252.29 against draft positive ordered work £504.58. Gross £252.29, retention £12.62, net £239.67. Approved cumulative gross £13,281.72.
+  - **Certificate 4:** recertified to 100%. Gross £252.30, retention £12.61, net £239.69, unapproved certified gross £0.00. Cumulative gross £13,534.02.
+  - **CVR 5545 Plot Fencing:** Site Start Budget £127,166.20; commitment £126,894.54 (order £125,894.54 + formal VO £1,000); actuals/accruals £5,781.34; Uncommitted £271.66; CTC £121,384.86; EFC £127,166.20, movement £0.00; development certified £23,734.02.
+
+  The correction and recertification workflow is accepted. PO-001 remains open.
+
+  Hosted usability findings are recorded under existing Register IDs, with no new IDs, and are addressed alongside Slice 4 (addendum §14.1):
+  - Current-certificate progress needs visual and symbolic differentiation from previously approved progress.
+  - Changed cells should show the current-period movement.
+  - The Set % quick action should direct reductions to the governed correction.
+  - Stage Details shows a misleading Complete indicator below 100%.
+  - A one-penny cumulative difference needs a rounding review, with no silent policy change (also MAT-003).
+  - The Storyboard heading contradiction stays within CVR-007.
+
+  **Slice 3 (contractual package identity, dormant foundation) was accepted by Codex final GO on 2 December 2026, after the descriptive-line P1 correction, and committed and pushed** (addendum §14.2–§14.4). Migration 076 is committed, undeployed and has not been run on hosted; activation is off. Slice 4 (mixed valuation methods, migration 077) is in progress locally.
+  - It delivers durable contract identity keyed by the governing order, exclusive tenant-scoped membership, and frozen canonical order lines.
+  - Joins are decided at approval, with transactional revalidation of activation, supplier, development, identical terms revision and an open account.
+  - The server activation contract defaults to off: intent is recorded at submission, approval never falls back to legacy, and materialisation and direct writes are guarded.
+  - CVR commitment uses contract mode through reconciled schedules only.
+  - Migration 076 is classified Category B and is not run on any hosted database.
+
+  TEST-002 S14, S16, S22 and S23 are executable and passing; S24 is partial. Client CVR parity and the QS join and activation user interface are outstanding before activation (Slice 7). Mixed valuation, multi-code certificate schedules and variation grouping have not started. Alternative-code direct VO creation remains withheld pending its design (supplement, "Finding C").
 - **Wave C3** remains PAUSED pending a targeted assessment of its outstanding scope. **Slice 4** (Pay Less and exceptional pre-approval notice authority, CERT-009) remains outstanding and is required before BuildLite offers a complete automated contractual notice solution; it need not prevent a controlled pilot using appropriate existing manual contractual workflows. **Notice dispatch** remains suspended (platform and company).
 - **Proactive contra charging and commercial recovery (CE-003, recorded 2 December 2026): a significant core commercial requirement.** The Product Owner is concerned that a fundamental part of BuildLite's original Commercial Events philosophy may have been lost or weakened. That philosophy is to prompt the QS, whenever additional expenditure or a variation arises, to ask "Whose fault is it, and can we recover the cost?" and so actively protect development margin, rather than merely record deductions.
 
@@ -53,7 +75,7 @@ Read this section first. Entries below it are dated history. The current priorit
 
   Commercial Events remain optional: there is no mandatory CE creation and no added routine QS administration. Next, a focused read-only review will compare the original CE and contra-charge intentions with current functionality (retained, lost, weakened or bypassed) before any implementation is specified. That review must not interrupt PO-001, and it was not undertaken in the Slices 0–2 closeout.
 
-  CE-003 is a new ID: no existing item covered this, CE-001 covers expected-liability controls, and certificate recovery deductions are only an entry mechanism. Status: Outstanding. Proposed classification: 1 Commercial launch blocker, Commercial launch milestone, workstream B. The Product Owner is to confirm this (Register Decisions Required #11).
+  CE-003 is a new ID: no existing item covered this, CE-001 covers expected-liability controls, and certificate recovery deductions are only an entry mechanism. Status: Outstanding. **Decided 2 December 2026:** the Product Owner accepts CE-003 as a commercial launch requirement (1 Commercial launch blocker, Commercial launch milestone, workstream B; Register Decisions Required #11 resolved). The next action remains the focused read-only discovery review, which has not started.
 - **Master Improvement Register v1.1** (`docs/Improvement Register/BuildLite_Master_Improvement_Register_v1_1.xlsx`) was consolidated and **accepted by the Product Owner on 1 December 2026**. 97 items: 94 preserved IDs plus TEST-002, TEST-003 and CERT-009; v1.0 is preserved. On 2 December 2026 CE-003 was added, giving 98 items (12 launch blockers; Commercial launch milestone 14), and PO-001 Slice 2 evidence was recorded. The milestone counts below are those of the 1 December consolidation. Open items are assigned to three milestones: controlled customer pilot (34), commercial launch (13) and future product development (42); not every open item is a launch prerequisite. Decisions: **PO-001 is the next major development workstream**, starting on its separate development brief; TEST-002 (Commercial Integrity Acceptance Programme) is a commercial launch requirement, with its independent numerical scenarios developed alongside PO-001; CVR-008 locked CVR Summary PDF is elevated to essential pilot readiness and must use frozen reporting-period evidence; the disclosed QS judgement approach to accounting/variation overlap is retained (no mandatory attribution workflow); optional light/dark theme stays desirable; AI, tendering, supplier portal and expanded cash flow are not launch prerequisites; outstanding operational verification (controlled email delivery, recovery evidence, hosted authority checks) is retained and scheduled proportionately without delaying PO-001.
 - **User handbook:** location remains unconfirmed; it must be located and updated before wider customer onboarding (DOC-001, commercial launch milestone). No replacement handbook has been created.
 

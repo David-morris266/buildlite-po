@@ -21,6 +21,8 @@ const { rowToDocument: certificateRowToDocument } = require("./paymentCertificat
 const { CLOSE_SOURCE_KEYS } = require("./cvrCloseConstants");
 const { listVariationOrderAuthorityFacts } = require("./variationOrderAuthority");
 const { isApprovedPo, getPoCommittedNet, getPoNumber } = require("./purchaseOrderAuthority");
+const { CONTRACT_FACTS, CONTRACT_CONTEXT } = require("./contractPackageFacts");
+const { loadTenantCostCodeMaster } = require("./costCodeAttribution");
 
 async function runQuery(dbClient, text, params) {
   if (dbClient) return dbClient.query(text, params);
@@ -85,6 +87,20 @@ async function loadPurchaseOrders(clientId, developmentId, dbClient = null) {
     const resolvedId = await resolvePoDevelopmentId(clientId, payload, caches, dbClient);
     if (resolvedId !== String(developmentId)) continue;
     matched.push(payload);
+  }
+  // PO-001 Slice 3: contractual membership and frozen order lines are authoritative
+  // database facts. They are attached in memory only (never serialised).
+  const { loadContractFacts } = require("./contractPackageIdentity");
+  const facts = await loadContractFacts(dbClient || { query }, clientId);
+  if (facts.size) {
+    for (const po of matched) {
+      const fact = facts.get(po.poNumber);
+      if (fact) Object.defineProperty(po, CONTRACT_FACTS, { value: fact, enumerable: false });
+    }
+    Object.defineProperty(matched, CONTRACT_CONTEXT, {
+      value: { clientId, costCodeMaster: await loadTenantCostCodeMaster(dbClient || { query }, clientId) },
+      enumerable: false,
+    });
   }
   return matched;
 }
@@ -266,6 +282,7 @@ module.exports = {
   getPoNumber,
   getPoCostCode,
   loadCvrCloseSources,
+  loadPurchaseOrders,
   sourceFailure,
   sourceOk,
   sourceReadinessDocument,

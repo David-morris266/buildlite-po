@@ -23,7 +23,8 @@ const {
   reconstructRecoverySigned,
   roundMoney,
 } = require("./cvrCloseFormulas");
-const { ATTRIBUTION_MODES, attributeCommitment, attributeCertificate } = require("./costCodeAttribution");
+const { ATTRIBUTION_MODES, attributeCommitment, attributeCertificate, requireReconciledSchedule } = require("./costCodeAttribution");
+const { contractFactsOf, contractContextOf, claimsContractPackage } = require("./contractPackageFacts");
 const { buildChangeExposureByCostCode } = require("./cvrChangeExposure");
 const {
   getPoCommittedNet,
@@ -97,11 +98,50 @@ function collectSourceBlockers(sources) {
   return blockers;
 }
 
+// PO-001 Slice 3: an order with contractual membership is grouped by its contract
+// package key (memberships are authoritative, including cancelled ones whose frozen lines
+// remain history). Its original order value and lines are the frozen approval facts.
+function addContractOrder(groups, po, facts) {
+  const existing = groups.get(facts.orderKey) || {
+    orderKey: facts.orderKey,
+    developmentId: null,
+    supplierId: po.supplierId ? String(po.supplierId) : "",
+    costCode: facts.packageCostCode,
+    identityBasis: ATTRIBUTION_MODES.contract,
+    committedValue: 0,
+    orderLines: [],
+    descriptiveLines: [],
+    poNumbers: [],
+    purchaseOrders: [],
+  };
+  existing.committedValue = roundMoney(existing.committedValue + facts.orderNetValue);
+  // Financial lines only, by the classification persisted at approval; descriptive notes
+  // stay with the order as evidence and never enter attribution.
+  existing.orderLines.push(...facts.lines);
+  existing.descriptiveLines.push(...(facts.descriptiveLines || []));
+  existing.purchaseOrders.push(po);
+  const poNumber = getPoNumber(po);
+  if (poNumber && !existing.poNumbers.includes(poNumber)) existing.poNumbers.push(poNumber);
+  groups.set(facts.orderKey, existing);
+}
+
+function contractOrderCodeKeys(order) {
+  return [...new Set((order.orderLines || []).map((line) => normaliseCostCodeKey(line.costCodeKey || line.costCode)).filter(Boolean))];
+}
+
 function buildSubcontractOrders(pos, developmentId) {
   const groups = new Map();
 
   for (const po of pos || []) {
     if (!isApprovedSubcontractPo(po)) continue;
+    const contractFacts = contractFactsOf(po);
+    if (contractFacts) {
+      addContractOrder(groups, po, contractFacts);
+      continue;
+    }
+    // A payload claiming contractual membership without its database facts is never
+    // regrouped by cost code; consumers report it as a blocker.
+    if (claimsContractPackage(po)) continue;
     const supplierId = po.supplierId ? String(po.supplierId) : "";
     if (!supplierId) continue;
 
@@ -138,7 +178,14 @@ function buildCommitmentsByCostCode(developmentId, pos, events, variationOrders 
   const labels = new Map();
   const evidence = new Map();
 
+  const blockers = contractFactBlockers(pos);
+  const context = contractContextOf(pos);
+
   for (const order of buildSubcontractOrders(pos, developmentId)) {
+    if (order.identityBasis === ATTRIBUTION_MODES.contract) {
+      addContractCommitment({ order, events, variationOrders, context, totals, labels, evidence, blockers });
+      continue;
+    }
     const key = normaliseCostCodeKey(order.costCode);
     if (!key) continue;
     // PO-001: commitment is attributed through the shared engine. Every package built
@@ -183,7 +230,58 @@ function buildCommitmentsByCostCode(developmentId, pos, events, variationOrders 
     }
   }
 
-  return { totals, labels, evidence };
+  return { totals, labels, evidence, blockers };
+}
+
+function contractFactBlockers(pos) {
+  return (pos || [])
+    .filter((po) => isApprovedSubcontractPo(po) && claimsContractPackage(po) && !contractFactsOf(po))
+    .map((po) => ({ source: "purchaseOrders", reason: "contract-package-facts-missing", poNumber: getPoNumber(po) }));
+}
+
+// Contract mode: the current contract is attributed from frozen order lines plus CE/VO
+// facts against the tenant Cost Code Master. Values are adopted only from a complete,
+// reconciled schedule; otherwise the close is blocked (no guessing, no redistribution).
+function addContractCommitment({ order, events, variationOrders, context, totals, labels, evidence, blockers }) {
+  const orderEvents = eventsForOrder(events, order.orderKey);
+  const orderVos = variationOrders.filter((vo) => vo.orderKey === order.orderKey);
+  if (!context?.clientId || !Array.isArray(context.costCodeMaster)) {
+    blockers.push({ source: "purchaseOrders", reason: "contract-cost-code-master-unavailable", orderKey: order.orderKey });
+    return;
+  }
+  let result;
+  try {
+    result = attributeCommitment({
+      mode: ATTRIBUTION_MODES.contract,
+      originalOrderValue: order.committedValue,
+      orderLines: order.orderLines,
+      events: orderEvents,
+      variationOrders: orderVos,
+      clientId: context.clientId,
+      costCodeMaster: context.costCodeMaster,
+    });
+    requireReconciledSchedule(result.schedule);
+  } catch (error) {
+    blockers.push({
+      source: "purchaseOrders",
+      reason: "contract-commitment-attribution-not-reconciled",
+      orderKey: order.orderKey,
+      message: error.message,
+      issues: error.issues || result?.schedule?.issues || [],
+    });
+    return;
+  }
+  for (const line of result.schedule.lines) {
+    addAmount(totals, line.costCodeKey, line.amount);
+    evidence.set(line.costCodeKey, [...(evidence.get(line.costCodeKey) || []), {
+      order,
+      authority: result.authority,
+      attributedAmount: line.amount,
+      events: orderEvents,
+      variationOrders: orderVos,
+    }]);
+    if (!labels.has(line.costCodeKey)) labels.set(line.costCodeKey, buildCostCodeLabel(line.costCodeKey, line.costCode));
+  }
 }
 
 function buildCertifiedByCostCode(developmentId, pos, certificates) {
@@ -202,6 +300,20 @@ function buildCertifiedByCostCode(developmentId, pos, certificates) {
   }
 
   for (const order of buildSubcontractOrders(pos, developmentId)) {
+    if (order.identityBasis === ATTRIBUTION_MODES.contract) {
+      const codeKeys = contractOrderCodeKeys(order);
+      const approved = (certsByOrder.get(order.orderKey) || []).filter((certificate) =>
+        certificate.status && !["draft", "submitted"].includes(certificate.status) && isApprovedCommercialCertificate(certificate));
+      if (codeKeys.length > 1) {
+        // Multi-code certificate schedules are Slice 5. Until then an approved certificate
+        // on a multi-code contract package cannot be attributed, so the close is blocked.
+        for (const codeKey of codeKeys) hasPackage.add(codeKey);
+        if (approved.length) {
+          incomplete.push({ source: "certificates", reason: "contract-multi-code-certificate-attribution-unavailable", orderKey: order.orderKey });
+        }
+        continue;
+      }
+    }
     const key = normaliseCostCodeKey(order.costCode);
     if (!key) continue;
     hasPackage.add(key);
@@ -395,6 +507,9 @@ async function buildCvrCloseCandidate({
   const transactions = sources.ledger.value || [];
 
   const commitments = buildCommitmentsByCostCode(developmentId, pos, events, variationOrders);
+  if (commitments.blockers.length) {
+    return notReadyResult({ clientId, developmentId, periodId, sources, blockers: commitments.blockers });
+  }
   const certified = buildCertifiedByCostCode(developmentId, pos, certificates);
   if (certified.incomplete.length) {
     return notReadyResult({
