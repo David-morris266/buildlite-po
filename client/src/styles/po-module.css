@@ -4927,6 +4927,48 @@
   color: #fff;
 }
 
+/* PO-001 Slice 2: progress correction (negative movement) */
+.po-cert-grid__cell-indicator--correction {
+  background: rgba(245, 158, 11, 0.9);
+  color: #111827;
+}
+
+.po-cert-grid__correction {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0;
+  padding: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.po-cert-grid__correction-title {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #fbbf24;
+}
+
+.po-cert-grid__correction-label {
+  font-size: 0.75rem;
+}
+
+.po-cert-grid__correction-reason {
+  width: 100%;
+  resize: vertical;
+}
+
+.po-cert-grid__correction-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.po-cert-grid__correction-recorded {
+  margin: 0;
+  font-size: 0.75rem;
+}
+
 .po-cert-grid__detail-panel {
   position: sticky;
   top: 132px;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildCellKey,
   buildCertificateValuationGrid,
+  calculateCertificateCellValues,
   formatMoneyLabel,
   formatPctLabel,
   getPreviousCertificationDetails,
@@ -184,9 +185,85 @@ function ValuationCell({
               !
             </span>
           ) : null}
+          {cell.thisCertificatePct < 0 ? (
+            <span
+              className="po-cert-grid__cell-indicator po-cert-grid__cell-indicator--correction"
+              title={`Correction ${formatPctLabel(cell.thisCertificatePct)}`}
+            >
+              ↓
+            </span>
+          ) : null}
         </span>
       </div>
     </td>
+  );
+}
+
+// PO-001 Slice 2: correcting previously overstated progress within the ordinary
+// progress-to-date entry. The QS states the revised cumulative position; BuildLite
+// shows the resulting movement and credit and requires a reason before saving.
+function ProgressCorrection({ cell, revisedPct, editable, onApply, onCancel }) {
+  const [reason, setReason] = useState(cell.correctionReason || '');
+  const values = calculateCertificateCellValues({
+    previousCumulativePct: cell.previousCumulativePct,
+    thisCertificatePct: revisedPct - cell.previousCumulativePct,
+    contractValue: cell.contractValue,
+  });
+  const saved =
+    Math.abs(values.thisCertificatePct - cell.thisCertificatePct) < 0.005 &&
+    reason.trim() === (cell.correctionReason || '');
+  return (
+    <section className="po-cert-grid__correction" aria-label="Progress correction">
+      <p className="po-cert-grid__correction-title">Progress correction</p>
+      <div className="po-cert-grid__detail-row">
+        <span>Previous cumulative</span>
+        <strong>{formatPctLabel(cell.previousCumulativePct)}</strong>
+      </div>
+      <div className="po-cert-grid__detail-row">
+        <span>Current correction</span>
+        <strong>{formatPctLabel(values.thisCertificatePct)}</strong>
+      </div>
+      <div className="po-cert-grid__detail-row">
+        <span>Revised cumulative</span>
+        <strong>{formatPctLabel(values.cumulativePct)}</strong>
+      </div>
+      <div className="po-cert-grid__detail-row">
+        <span>Resulting credit</span>
+        <strong>{formatMoneyLabel(values.thisCertificateValue)}</strong>
+      </div>
+      {editable ? (
+        <>
+          <label className="po-cert-grid__correction-label" htmlFor={`po-cert-correction-${cell.cellKey}`}>
+            Reason for correction (required)
+          </label>
+          <textarea
+            id={`po-cert-correction-${cell.cellKey}`}
+            className="input po-cert-grid__correction-reason"
+            rows={2}
+            maxLength={500}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+          <div className="po-cert-grid__correction-actions">
+            <button
+              type="button"
+              className="po-list-btn-primary"
+              disabled={!reason.trim() || saved}
+              onClick={() => onApply(cell.cellKey, revisedPct, reason.trim())}
+            >
+              {saved ? 'Correction saved' : 'Apply correction'}
+            </button>
+            {!saved ? (
+              <button type="button" className="po-list-btn-secondary" onClick={() => onCancel(cell.cellKey)}>
+                Cancel
+              </button>
+            ) : null}
+          </div>
+        </>
+      ) : cell.correctionReason ? (
+        <p className="po-cert-grid__correction-recorded">Reason: {cell.correctionReason}</p>
+      ) : null}
+    </section>
   );
 }
 
@@ -203,9 +280,15 @@ function ValuationDetailPanel({
   onPctChange,
   onPctCommit,
   onPctCancel,
+  onCorrectionApply,
   panelInputRef,
 }) {
   if (!cell) return null;
+  const revisedPct = Number(displayPct);
+  const showCorrection =
+    !errors.length &&
+    Number.isFinite(revisedPct) &&
+    revisedPct < cell.previousCumulativePct - 0.005;
 
   const previousLabel = cell.previousCertificateNumber
     ? `Cert ${cell.previousCertificateNumber}`
@@ -301,6 +384,16 @@ function ValuationDetailPanel({
               <li key={message}>{message}</li>
             ))}
           </ul>
+        ) : null}
+        {showCorrection ? (
+          <ProgressCorrection
+            key={`${cell.cellKey}:${revisedPct}`}
+            cell={cell}
+            revisedPct={revisedPct}
+            editable={editable}
+            onApply={onCorrectionApply}
+            onCancel={onPctCancel}
+          />
         ) : null}
         <div className="po-cert-grid__detail-row">
           <span>This certificate</span>
@@ -677,7 +770,8 @@ export default function PaymentCertificateValuationGrid({
         rawEntry,
         options
       );
-      if (validation.valid) {
+      // Bulk actions never reduce certified progress; a correction needs its own reason.
+      if (validation.valid && !validation.isCorrection) {
         patch[cellKey] = { thisCertificatePct: validation.pct };
       }
     });
@@ -725,12 +819,29 @@ export default function PaymentCertificateValuationGrid({
       rawValue
     );
 
+    // A reduction below the previously certified position is held as a draft until
+    // the QS gives a reason in the correction panel; ordinary progress saves at once.
+    if (validation.valid && validation.isCorrection) {
+      if (validation.pct === cell.thisCertificatePct) clearPctDraft(cellKey);
+      return;
+    }
     if (validation.valid) {
       saveProgressPatch(
         { [cellKey]: { thisCertificatePct: validation.pct } },
         { [cellKey]: { progressToDatePct: validation.cumulativePct } }
       );
     }
+  }
+
+  function applyCorrection(cellKey, revisedCumulativePct, correctionReason) {
+    const cell = cellMap().get(cellKey);
+    if (!cell || !correctionReason) return;
+    const validation = validateProgressToDatePct(cell.previousCumulativePct, revisedCumulativePct);
+    if (!validation.valid || !validation.isCorrection) return;
+    saveProgressPatch(
+      { [cellKey]: { thisCertificatePct: validation.pct, correctionReason } },
+      { [cellKey]: { progressToDatePct: validation.cumulativePct } }
+    );
   }
 
   function getCellPresentation(cell) {
@@ -904,6 +1015,7 @@ export default function PaymentCertificateValuationGrid({
             onPctChange={handlePctChange}
             onPctCommit={commitPctDraft}
             onPctCancel={clearPctDraft}
+            onCorrectionApply={applyCorrection}
             panelInputRef={panelInputRef}
           />
         ) : null}

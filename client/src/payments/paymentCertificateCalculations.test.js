@@ -40,7 +40,10 @@ describe('validateProgressToDatePct', () => {
     [0, 100, true, 100],
     [25, 75, true, 50],
     [25, 25, true, 0],
-    [25, 20, false, -5],
+    [25, 20, true, -5],
+    [25, 0, true, -25],
+    [25, -1, false, -26],
+    [25, 100.01, false, 75.01],
     [25, 100, true, 75],
   ])('previous %s%% and cumulative %s%% returns valid=%s and movement %s%%',
     (previous, cumulative, valid, movement) => {
@@ -49,10 +52,11 @@ describe('validateProgressToDatePct', () => {
       expect(result.pct).toBe(movement);
     });
 
-  it('rejects a reduction with the approved percentage in the message', () => {
-    expect(validateProgressToDatePct(25, 20).errors).toEqual([
-      'Progress cannot be reduced below the previously certified 25%.',
-    ]);
+  // PO-001 Slice 2: a revised cumulative below the previous position is a correction.
+  it('treats a reduction as a correction and rejects cumulative below 0%', () => {
+    expect(validateProgressToDatePct(25, 20)).toMatchObject({ valid: true, isCorrection: true, pct: -5, errors: [] });
+    expect(validateProgressToDatePct(25, 30).isCorrection).toBe(false);
+    expect(validateProgressToDatePct(25, -1).errors).toEqual(['Progress cannot be reduced below 0%.']);
   });
 
   it('reloads a cumulative draft without compounding it', () => {
@@ -98,6 +102,12 @@ describe('calculateCertificateCellValues', () => {
 });
 
 describe('sumPreviousApprovedProgress', () => {
+  it('accumulates signed history (PO-001 S18: +25, -1, +6 = 30)', () => {
+    expect(sumPreviousApprovedProgress([25, -1])).toBe(24);
+    expect(sumPreviousApprovedProgress([25, -1, 6])).toBe(30);
+    expect(sumPreviousApprovedProgress([40, -40])).toBe(0);
+  });
+
   it('sums only prior approved incremental certificates', () => {
     expect(sumPreviousApprovedProgress([40])).toBe(40);
     expect(sumPreviousApprovedProgress([40, 60])).toBe(100);

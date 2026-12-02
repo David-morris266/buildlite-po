@@ -82,22 +82,29 @@ function listProgressEntries(progress) {
   });
 }
 
-function progressPctForCell(progress, plotKey, stageKey) {
+function progressEntryForCell(progress, plotKey, stageKey) {
   const wantedId = buildCellId(plotKey, stageKey);
   for (const entry of listProgressEntries(progress)) {
     const entryPlot = normalizePlotKey(entry.plotId || entry.plotKey);
     const entryStage = normalizeStageKey(entry.stageKey || entry.stageId);
     if (entryPlot && entryStage) {
-      if (entryPlot === plotKey && entryStage === stageKey) {
-        return normalizePct(entry.thisCertificatePct);
-      }
+      if (entryPlot === plotKey && entryStage === stageKey) return entry;
       continue;
     }
-    if (entry.cellId === wantedId) {
-      return normalizePct(entry.thisCertificatePct);
-    }
+    if (entry.cellId === wantedId) return entry;
   }
-  return 0;
+  return null;
+}
+
+function progressPctForCell(progress, plotKey, stageKey) {
+  const entry = progressEntryForCell(progress, plotKey, stageKey);
+  return entry ? normalizePct(entry.thisCertificatePct) : 0;
+}
+
+// PO-001 Slice 2: the QS reason recorded with a negative (correction) movement.
+function progressCorrectionReasonForCell(progress, plotKey, stageKey) {
+  const entry = progressEntryForCell(progress, plotKey, stageKey);
+  return String(entry?.correctionReason ?? '').trim();
 }
 
 function collectLockedThisCertificatePcts(lockedCertificates, plotKey, stageKey) {
@@ -283,6 +290,13 @@ function buildLiveValuation({
       previousCumulativePct,
       thisCertificatePct
     );
+    const correctionReason = validation.pct < 0
+      ? progressCorrectionReasonForCell(progress, indexedCell.plotKey, indexedCell.stageKey)
+      : '';
+    if (validation.pct < 0 && !correctionReason) {
+      validation.errors.push("A correction reason is required to reduce previously certified progress.");
+      validation.valid = false;
+    }
     if (!validation.valid) {
       progressErrors.push(
         `${indexedCell.plotLabel} / ${indexedCell.stageLabel}: ${validation.errors.join(" ")}`
@@ -303,6 +317,8 @@ function buildLiveValuation({
       stageLabel: indexedCell.stageLabel,
       contractValue: roundMoney(indexedCell.contractValue),
       ...values,
+      // Frozen with the certificate snapshot as correction evidence.
+      ...(correctionReason ? { correctionReason } : {}),
     });
   }
 
@@ -389,6 +405,7 @@ module.exports = {
   getPackageVatAndRetentionRates,
   listProgressEntries,
   progressPctForCell,
+  progressCorrectionReasonForCell,
   previousCumulativeForCell,
   sumValueInclusionLines,
   sumRecoverySignedLines,

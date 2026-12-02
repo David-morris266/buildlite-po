@@ -1,4 +1,5 @@
 const { isApprovedPo, getPoCommittedNet, getPoNumber } = require('./purchaseOrderAuthority');
+const { buildCellId, normalizePlotKey, normalizeStageKey } = require('./paymentCertificateCellIdentity');
 
 const money = (value) => Math.round((Number(value) || 0) * 100) / 100;
 const positive = (value) => Math.max(0, money(value));
@@ -8,9 +9,126 @@ function lockedMatrixGross(certificate) {
   return money(certificate?.valuationSnapshot?.totals?.matrixGrossThisCertificate ?? certificate?.matrixGross ?? 0);
 }
 
+// PO-001 Slice 2 (Product Owner decision, 1 December 2026): a governed ordered-work
+// progress correction restores the ordered authority it previously consumed. It is a
+// correction of existing contractual scope, not a credit, omission or variation.
+//
+// Restoration is corroborated, never claimed: Locked certificates are replayed in
+// certificate-number order and a per-valuation-identity (plot/stage) balance of
+// genuinely consumed, not-yet-restored ordered authority is built from their frozen
+// cell values. A governed correction (stable identity, negative movement and value,
+// recorded reason) restores at most that identity's balance at that point in history.
+// A claimed previousValue is not evidence. Unattributed historic credits, recoveries,
+// variation and Payment Authority credits, omissions and other signed adjustments keep
+// the conservative rule: historic credits do not restore consumed ordered authority.
+// Contradictory, conflicting or unreconciled evidence corroborates nothing.
+// Prior certificates are supplied by the repository already scoped to tenant and package.
+const pence = (value) => Math.round((Number(value) || 0) * 100);
+const fromPence = (value) => money(value / 100);
+
+function cellIdentity(cell) {
+  const plot = normalizePlotKey(cell?.plotId || cell?.plotKey);
+  const stage = normalizeStageKey(cell?.stageKey);
+  return plot && stage ? buildCellId(plot, stage) : null;
+}
+
+function isGovernedCorrection(cell) {
+  return Number(cell?.thisCertificatePct) < 0 && pence(cell?.thisCertificateValue) < 0
+    && Boolean(cellIdentity(cell)) && Boolean(String(cell?.correctionReason || '').trim());
+}
+
+const frozenCells = (certificate) => (Array.isArray(certificate?.valuationSnapshot?.cells) ? certificate.valuationSnapshot.cells : []);
+
+// Cells are usable evidence only if identities are unique and they reconcile exactly
+// (in pence) to the certificate's matrix gross.
+function reconciledCells(cells, grossPence) {
+  if (!Array.isArray(cells) || !cells.length) return null;
+  const ids = cells.map(cellIdentity);
+  if (ids.some((id) => !id) || new Set(ids).size !== ids.length) return null;
+  const total = cells.reduce((sum, cell) => sum + pence(cell?.thisCertificateValue), 0);
+  return total === grossPence ? cells : null;
+}
+
+// Ordered-authority components of one certificate (Codex Slice 2 finding P1, aggregation
+// corrected 2 December 2026). Consumption is never derived from net matrix gross, because
+// that gross also carries credits which do not restore authority. Three components are
+// kept distinct:
+//   positivePence   - positive ordered-work consumption (sum of positive cell movements);
+//   restoredPence   - governed corrections corroborated by the same identity's balance;
+//   unsupportedPence - every other credit (residual, never releases authority).
+// Net ordered-authority consumption is positivePence - restoredPence. When `balance` is
+// supplied and the cells are usable evidence, positive movements add to it and
+// corroborated restoration draws it down. Unusable (malformed, unreconciled, conflicting
+// or unnumbered) evidence corroborates nothing and consumes the larger of its positive
+// gross and its positive cell movements.
+function orderedAuthorityComponents(cells, grossPence, balance = null) {
+  const usable = balance ? reconciledCells(cells, grossPence) : null;
+  if (!usable) {
+    const cellPositive = (Array.isArray(cells) ? cells : []).reduce((sum, cell) => sum + Math.max(0, pence(cell?.thisCertificateValue)), 0);
+    const positivePence = Math.max(0, grossPence, cellPositive);
+    return { positivePence, restoredPence: 0, unsupportedPence: positivePence - grossPence };
+  }
+  let positivePence = 0; let restoredPence = 0; let creditPence = 0;
+  for (const cell of usable) {
+    const id = cellIdentity(cell); const value = pence(cell.thisCertificateValue);
+    if (value > 0) {
+      positivePence += value;
+      balance.set(id, (balance.get(id) || 0) + value);
+    } else if (value < 0) {
+      creditPence -= value;
+      if (isGovernedCorrection(cell)) {
+        const restorable = Math.min(-value, balance.get(id) || 0);
+        balance.set(id, (balance.get(id) || 0) - restorable);
+        restoredPence += restorable;
+      }
+    }
+  }
+  return { positivePence, restoredPence, unsupportedPence: creditPence - restoredPence };
+}
+
+const evidenceFingerprint = (certificate) => JSON.stringify([String(certificate?.status || ''), pence(lockedMatrixGross(certificate)),
+  frozenCells(certificate).map((cell) => [cellIdentity(cell), pence(cell?.thisCertificateValue), Number(cell?.thisCertificatePct), String(cell?.correctionReason || '')])]);
+
+const conservativeConsumption = (certificate) => orderedAuthorityComponents(frozenCells(certificate), pence(lockedMatrixGross(certificate))).positivePence;
+
+// Groups prior Locked evidence by certificate number. Identical duplicates count once;
+// conflicting duplicates become one entry with the most conservative (largest)
+// consumption and no corroborating evidence. Unnumbered evidence cannot be ordered and
+// corroborates nothing.
+function orderedPriorEvidence(certificates) {
+  const groups = new Map(); const unnumbered = [];
+  for (const certificate of certificates || []) {
+    const number = Number(certificate?.certificateNumber);
+    if (!Number.isInteger(number)) { unnumbered.push({ certificate, conflicting: true }); continue; }
+    groups.set(number, [...(groups.get(number) || []), certificate]);
+  }
+  const entries = [...groups.entries()].sort(([a], [b]) => a - b).map(([, list]) => {
+    if (new Set(list.map(evidenceFingerprint)).size === 1) return { certificate: list[0], conflicting: false };
+    const largest = list.reduce((max, item) => (conservativeConsumption(item) > conservativeConsumption(max) ? item : max), list[0]);
+    return { certificate: largest, conflicting: true };
+  });
+  return [...entries, ...unnumbered];
+}
+
+// Replays prior Locked evidence chronologically: net ordered consumption (positive
+// consumption less corroborated restoration), total corroborated restoration and the
+// remaining per-identity balances. Unsupported credits never reduce consumption.
+function corroboratedOrderedHistory(priorLockedCertificates) {
+  const balance = new Map();
+  let consumedPence = 0; let restoredPence = 0;
+  for (const { certificate, conflicting } of orderedPriorEvidence(priorLockedCertificates)) {
+    const trusted = !conflicting && certificate?.status === 'locked';
+    const parts = orderedAuthorityComponents(frozenCells(certificate), pence(lockedMatrixGross(certificate)), trusted ? balance : null);
+    restoredPence += parts.restoredPence;
+    consumedPence += parts.positivePence - parts.restoredPence;
+  }
+  return { consumedPence, restoredPence, balance };
+}
+
 function buildPaymentCertificateSourceAuthority({
   certificateId,
   matrixGross = 0,
+  matrixCells = [],
   approvedPos = [],
   priorLockedCertificates = [],
   commercialLines = [],
@@ -29,12 +147,21 @@ function buildPaymentCertificateSourceAuthority({
     version: po?._rowVersion ?? po?.version ?? null,
   }));
   const approvedPoAuthority = signedSum(poFacts, (po) => po.approvedNet);
-  const priorOrderedPositive = money((priorLockedCertificates || []).reduce(
-    (sum, certificate) => sum + positive(lockedMatrixGross(certificate)), 0
-  ));
+  // Each Locked certificate number is counted once (replay cannot restore authority twice).
+  const history = corroboratedOrderedHistory(priorLockedCertificates);
+  const priorOrderedPositive = positive(fromPence(history.consumedPence));
+  const priorProgressCorrectionsRestored = fromPence(history.restoredPence);
+  // The current certificate is classified on the same components as historical replay:
+  // its positive ordered-work consumption, less only its governed corrections that are
+  // corroborated by the replayed balances. Its signed gross (the financial position) is
+  // unchanged; residual unsupported credits are signed unapproved credits and never
+  // release ordered authority for positive progress elsewhere.
+  const current = orderedAuthorityComponents(matrixCells, pence(matrixGross), new Map(history.balance));
+  const currentProgressCorrectionGross = fromPence(-current.restoredPence);
+  const currentUnsupportedCredits = fromPence(-current.unsupportedPence);
   const remainingPoAuthority = positive(approvedPoAuthority - priorOrderedPositive);
-  const orderedPositive = positive(matrixGross);
-  const orderedExcess = positive(orderedPositive - remainingPoAuthority);
+  const orderedPositive = fromPence(current.positivePence);
+  const orderedExcess = positive(fromPence(current.positivePence - current.restoredPence) - remainingPoAuthority);
 
   const validIds = validatedCommercialLines instanceof Set ? validatedCommercialLines : null;
   const ceLines = [];
@@ -106,15 +233,19 @@ function buildPaymentCertificateSourceAuthority({
     orderedWorkGross: money(matrixGross),
     approvedPoAuthority,
     priorOrderedWorkCertifiedPositive: priorOrderedPositive,
+    priorOrderedProgressCorrectionsRestored: priorProgressCorrectionsRestored,
+    orderedWorkPositiveGross: orderedPositive,
+    orderedProgressCorrectionGross: currentProgressCorrectionGross,
+    orderedWorkUnsupportedCreditGross: currentUnsupportedCredits,
     remainingApprovedPoAuthorityBeforeCertificate: remainingPoAuthority,
-    orderedWorkBackedGross: money(Math.min(orderedPositive, remainingPoAuthority)),
+    orderedWorkBackedGross: money(orderedPositive - orderedExcess),
     orderedWorkExcessGross: orderedExcess,
     approvedCeGross,
     issuedVoGross,
     paymentDiscoveredGross,
     variationAssessmentGross,
     paymentDiscoveredPositiveGross: discoveredPositive,
-    signedUnapprovedCredits: money(discoveredCredits + variationCredits + invalidCredits + Math.min(0, money(matrixGross))),
+    signedUnapprovedCredits: money(discoveredCredits + variationCredits + invalidCredits + currentUnsupportedCredits),
     invalidCommercialInclusionGross: signedSum(invalidLines, (line) => line.amount),
     unapprovedCertifiedGross,
     recoverySigned,

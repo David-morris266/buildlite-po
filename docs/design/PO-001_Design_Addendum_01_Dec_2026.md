@@ -203,3 +203,129 @@ Certificates and development CVR periods are reported as **potentially affected*
 | `paymentCertificateValuationSchedule` | 7 | Mock rejects `SELECT id,name FROM clients WHERE id=$1` |
 
 A fifth suite was observed during the P1/P2 targeted run: `costCodeClassificationRoutes` has 1 failure ("CVR formulas and close-engine keys remain unchanged": `calculateSystemForecast` returns 12,000 where the test expects 10,000). Both `cvrCloseFormulas.js` and the test are byte-identical to `ad71f13`, so it is recorded as pre-existing; it is not a Slices 0–1 regression. Codex has not independently rerun or endorsed this baseline classification.
+
+## 13. Slice 2 implementation record: signed cumulative valuation corrections (1–2 December 2026; Codex final GO 2 December 2026; awaiting hosted acceptance)
+
+**Independent acceptance (Codex final GO, 2 December 2026):**
+- P1 resolved. The original combined reproduction independently returns £50,000 consumed and £50,000 remaining ordered authority.
+- Unsupported credits cannot release ordered authority. Historical replay and current classification use the same aggregation function.
+- Same-cell restoration remains bounded by corroborated historical consumption. Malformed evidence, duplicates and unrelated credits keep conservative treatment.
+- The independent reference model and invariant tests are accepted.
+- Zero-cash Payment Authority approval remains rejected. Negative cash remains subject to the existing signed amount and authority safeguards.
+- No historical evidence was rewritten.
+- 47/47 final independent targeted tests passed, the diff check passed, and no material blocker remains.
+
+Claude's preceding verification: 205 executable targeted tests passed, 0 failed, 22 explicit later-slice TEST-002 todos.
+
+Codex approved committing and deploying Slices 0–2 together as an application-only Category A release (no migration; frontier 075). Slice 2 awaits hosted acceptance, and PO-001 is not complete.
+
+Slice 2 implements B4 for plot-stage ordered-work valuation. There is no schema change: the correction reason is held in the certificate progress payload and frozen in the valuation snapshot cell, and each correction is recorded in the existing certificate audit as a `progress_correction` entry with previous, movement and revised cumulative positions, the credit value and the reason.
+
+**What changed:**
+- **Signed movements:** a negative movement within −100% to 100% is accepted only with a reason of up to 500 characters. Ordinary positive progress needs no reason.
+- **Signed history:** history accumulates signed values, with cumulative bounds of 0–100% enforced against certified history at save, submit and lock.
+- **QS workflow:** in the existing Stage Details progress-to-date entry, a value below the previous cumulative opens a correction block. It shows previous cumulative, current correction, revised cumulative and resulting credit, and requires a reason before Apply.
+- **Bulk actions** never reduce certified progress.
+- **Stable identities and rounding** are unchanged: cells stay keyed by plot and stage, and each cell is still rounded independently.
+
+**Product Owner decision: ordered authority after a correction (1 December 2026).** A genuine, governed correction of previously overstated ordered-work progress restores the ordered authority it previously consumed. It is a correction of existing contractual scope already certified, not a new commitment, additional Payment Authority or a variation.
+
+Worked example:
+
+| Certificate | Movement | Gross | Cumulative |
+|---|---|---|---|
+| Original order | | | £100,000 contract |
+| 1 | +25% | £25,000 | 25% |
+| 2 | −1% (correction) | −£1,000 | 24% |
+| 3 | +6% | +£6,000 | 30% |
+| 4 | +70% | +£70,000 | 100% |
+
+Final cumulative gross is £100,000 and remaining ordered authority is £0. There is no ordered-authority exception and no additional Payment Authority.
+
+**How it is implemented** (`paymentCertificateSourceAuthority.js`). The general safeguard "historic credits do not restore consumed ordered authority" is retained. A prior certificate restores authority only through a governed progress correction, proven by:
+
+- a **Locked** certificate;
+- whose frozen valuation snapshot cells reconcile exactly to its frozen matrix gross;
+- with a cell carrying a stable plot/stage identity, a negative movement and value, and a recorded reason.
+
+**Corroboration (Codex Slice 2 finding P1, corrected 1 December 2026).** Restoration is corroborated against actual history, never taken from a cell's claimed `previousValue`:
+
+- **Replay in order:** prior Locked certificates are replayed in certificate-number order.
+- **Per-identity balance:** for each plot/stage identity, BuildLite builds the balance of ordered authority genuinely consumed and not yet restored, from the frozen monetary cell values. A changed matrix value never rewrites frozen consumption.
+- **Cap:** a governed correction restores at most its own identity's balance at that point in history. Successive corrections cannot restore the same consumption twice, and a correction on an unrelated cell restores nothing.
+- **Duplicates:** identical duplicate certificate evidence counts once. Conflicting duplicates use the largest consumption and corroborate nothing. Unnumbered, unreconciled, identity-less or repeated-identity evidence also corroborates nothing.
+- **Current certificate:** its correction is classified as an ordered-work correction only to the extent corroborated by those balances; any excess remains a signed unapproved credit.
+
+No parallel authority ledger is stored: the balances are derived from the frozen Locked snapshots each time.
+
+**Aggregation principle (Codex Slice 2 finding P1, corrected 2 December 2026).** Ordered-authority consumption is **not** derived from net matrix gross. Net gross also carries unsupported credits, so a single unsupported credit could cancel genuine positive progress on another cell in the same certificate and release ordered authority. Each certificate is now split into three components:
+
+1. **Positive ordered-work consumption:** the sum of the positive cell movements.
+2. **Corroborated restoration:** governed corrections, each capped at its own cell's consumed-but-not-yet-restored balance.
+3. **Residual unsupported credits:** every other negative movement, including the excess of a correction over its balance and credits without a reason. These never reduce consumption.
+
+Ordered consumption = component 1 − component 2.
+
+Historical replay and current-certificate classification use one shared function, so the two cannot diverge. For the current certificate, ordered excess = max(0, positive consumption − corroborated restoration − remaining authority). Ordered work backed = positive consumption − excess.
+
+The signed financial position is unchanged: matrix gross, gross works, retention, recoveries, VAT and net payment are still signed sums.
+
+Malformed or untrusted evidence can never release authority. This covers cells that are unreconciled, not Locked, conflicting duplicates or unnumbered. Such a certificate corroborates nothing and consumes the larger of its positive gross and its positive cell movements. Legacy history without cells keeps the positive-gross rule.
+
+New snapshots also carry two fields for the current certificate:
+- `orderedWorkPositiveGross` (component 1);
+- `orderedWorkUnsupportedCreditGross` (component 3, signed).
+
+`signedUnapprovedCredits` now reports component 3 in full, rather than the amount left after netting against positive progress.
+
+Combined reproduction on a £100,000 order:
+
+| Certificate | Movements | Positive | Valid restoration | Unsupported credit | Consumption after |
+|---|---|---|---|---|---|
+| 1 | Unrelated +£50,000; A +£10,000 | £60,000 | — | — | £60,000 |
+| 2 | A −£20,000 (correction); B +£10,000 | £10,000 | £10,000 (A's own) | £10,000 | £60,000 |
+| 3 | B −£10,000 (correction) | — | £10,000 (B's own) | — | £50,000 |
+
+Final consumption is £50,000 and remaining authority £50,000. Before the fix these were £40,000 and £60,000.
+
+Test coverage is in `server/test/paymentCertificateAuthorityAggregation.test.js`:
+- this reproduction;
+- positive, zero and negative net gross;
+- multiple affected cells in one certificate;
+- recertification;
+- credits with no positive movement;
+- repeated-correction bounds;
+- a 36-row table;
+- 60 deterministic generated sequences, checked against an independent reference model.
+
+The tests assert three invariants: replay and current classification agree, and removing an unsupported credit never changes remaining authority.
+
+One existing test had netted an unsupported credit (a correction on a cell with no prior consumption) against positive progress. It is now anchored on the corrected cell's own consumption, so it still tests what it was written for.
+
+**Codex reproduction:** Certificate 1 certifies £100,000 on A/Base, and Certificate 2 claims a −£50,000 correction on an unrelated cell with `previousValue` £100,000. This now restores £0, leaving remaining authority £0 and an exposure of £50,000. Previously it restored £50,000.
+
+**What does not restore authority** (unchanged conservative treatment):
+
+- Draft or submitted corrections.
+- Credits without that evidence.
+- Recoveries, contra charges and payment-discovered credits.
+- Variation and Payment Authority credits.
+- Omissions.
+
+The current certificate's signed ordered gross remains its financial position. Its corroborated governed correction is reported as `orderedProgressCorrectionGross` rather than as a signed unapproved credit. Its authority classification follows the aggregation principle above.
+
+**Unchanged:** Payment Authority retirement and substitution rules, and existing Locked snapshots. Only new snapshots carry the additional fields `priorOrderedProgressCorrectionsRestored`, `orderedProgressCorrectionGross`, `orderedWorkPositiveGross` and `orderedWorkUnsupportedCreditGross`. There is no schema change.
+
+**TEST-002:**
+- **S18:** executable end to end.
+- **S19:** plot-stage correction and carry-forward executable; measured quantity awaits Slice 4.
+- **S20:** percentage bounds executable; quantity bounds await Slice 4.
+- **S21:** percentage-to-rounded-cell coverage executable through a locked certificate.
+
+**TEST-003 evidence (pre-existing, unchanged):** four client suites fail identically on `8b3f9e5`:
+
+| Suite | Failures |
+|---|---|
+| `PaymentCertificates.certificateHydration` | 2 |
+| `PaymentCertificates.orderMatrixHydration` | 1 |
+| `packageWorkspaceLaunch` | 1 |

@@ -87,3 +87,24 @@ test("validateThisCertificatePct accepts complete after 40%", () => {
   assert.equal(result.valid, true);
   assert.equal(result.pct, 60);
 });
+
+// PO-001 Slice 2: signed cumulative corrections (pure engine; hand-calculated values).
+test("signed history: +25, -1, +6 accumulates to 30%; correction to zero is 0%", () => {
+  assert.equal(sumPreviousApprovedProgress([25, -1]), 24);
+  assert.equal(sumPreviousApprovedProgress([25, -1, 6]), 30);
+  assert.equal(sumPreviousApprovedProgress([100, -100]), 0);
+});
+
+test("a negative movement within bounds is valid; below 0% or above 100% cumulative is rejected", () => {
+  assert.deepEqual(validateThisCertificatePct(25, -1), { pct: -1, errors: [], valid: true });
+  assert.equal(validateThisCertificatePct(25, -25).valid, true);
+  assert.deepEqual(validateThisCertificatePct(25, -25.01).errors, ["Progress cannot be reduced below 0% cumulative."]);
+  assert.equal(validateThisCertificatePct(30, 70.01).valid, false);
+});
+
+test("correction cell values: 100,000 at 25% previous, -1% gives -1,000 and 24,000 to date", () => {
+  assert.deepEqual(calculateCertificateCellValues({ previousCumulativePct: 25, thisCertificatePct: -1, contractValue: 100000 }), {
+    previousCumulativePct: 25, thisCertificatePct: -1, cumulativePct: 24, previousValue: 25000,
+    thisCertificateValue: -1000, certifiedToDateValue: 24000, remainingValue: 76000,
+  });
+});

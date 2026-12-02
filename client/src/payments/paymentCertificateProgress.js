@@ -23,6 +23,7 @@ import {
 import {
   buildValuationGridFromSnapshot,
   getPriorThisCertificatePct,
+  getProgressCorrectionReasonByStableIdentity,
   getUiCellProgress,
   progressUsesStableIdentity,
   resolveStableIdentityForUiCell,
@@ -212,8 +213,8 @@ export function getPreviousProgressForCell(orderKey, certificate, cellKey, optio
 
   for (const priorCert of prior) {
     const pct = getCellProgress(priorCert, cellKey, matrix);
-    if (pct > 0) {
-      cumulativePct = roundPct(Math.min(100, cumulativePct + pct));
+    if (pct !== 0) {
+      cumulativePct = roundPct(Math.min(100, Math.max(0, cumulativePct + pct)));
       lastCertNumber = priorCert.certificateNumber;
     }
   }
@@ -222,6 +223,14 @@ export function getPreviousProgressForCell(orderKey, certificate, cellKey, optio
     previousCumulativePct: cumulativePct,
     previousCertificateNumber: lastCertNumber,
   };
+}
+
+function correctionReasonForCell(certificate, cellKey, matrix, plotId, stageKey) {
+  const identity = resolveStableIdentityForUiCell(cellKey, matrix, plotId, stageKey);
+  if (identity.ok) {
+    return getProgressCorrectionReasonByStableIdentity(certificate?.progress, identity.plotId, identity.stageKey);
+  }
+  return String(certificate?.progress?.[cellKey]?.correctionReason || '').trim();
 }
 
 export function getCellVisualState({ cumulativePct, thisCertificatePct, hasError, selected }) {
@@ -283,6 +292,7 @@ export function buildCertificateCellModel({
     thisCertificateValue: values.thisCertificateValue,
     certifiedToDateValue: values.certifiedToDateValue,
     remainingValue: values.remainingValue,
+    correctionReason: pct < 0 ? correctionReasonForCell(certificate, cellKey, matrix, plotId, stageKey) : '',
     errors: validation.errors,
     valid: validation.valid,
     editable: certificate.status === 'draft',
@@ -848,7 +858,7 @@ export function getPreviousCertificationDetails(orderKey, certificate, cellKeys,
           ? getPriorThisCertificatePct(priorCert, identity.plotId, identity.stageKey)
           : getCellProgress(priorCert, cellKey, matrix),
       }))
-      .filter((entry) => entry.thisCertificatePct > 0);
+      .filter((entry) => entry.thisCertificatePct !== 0);
 
     const { previousCumulativePct, previousCertificateNumber } =
       getPreviousProgressForCell(orderKey, certificate, cellKey, { order, matrix });

@@ -31,6 +31,8 @@ function toNumber(value) {
   return Number.isFinite(parsed) ? parsed : NaN;
 }
 
+const MAX_CORRECTION_REASON_LENGTH = 500;
+
 function normalizeProgressEntries(rawProgress, errors) {
   const entries = [];
   if (rawProgress == null) return entries;
@@ -78,8 +80,20 @@ function normalizeProgressEntries(rawProgress, errors) {
       errors.push(`progress for ${plotKey} / ${stageKey} must be a finite percentage`);
       continue;
     }
-    if (pct < 0 || pct > 100.005) {
-      errors.push(`progress for ${plotKey} / ${stageKey} must be between 0 and 100`);
+    // PO-001 Slice 2: a negative movement corrects previously overstated progress.
+    // It is bounded here per movement; cumulative 0–100% bounds are enforced
+    // against certified history by the valuation engine.
+    if (pct < -100.005 || pct > 100.005) {
+      errors.push(`progress for ${plotKey} / ${stageKey} must be between -100 and 100`);
+      continue;
+    }
+    const correctionReason = String(item.correctionReason ?? '').trim();
+    if (pct < 0 && !correctionReason) {
+      errors.push(`progress for ${plotKey} / ${stageKey}: a correction reason is required to reduce previously certified progress`);
+      continue;
+    }
+    if (correctionReason.length > MAX_CORRECTION_REASON_LENGTH) {
+      errors.push(`progress for ${plotKey} / ${stageKey}: correction reason cannot exceed ${MAX_CORRECTION_REASON_LENGTH} characters`);
       continue;
     }
 
@@ -98,6 +112,8 @@ function normalizeProgressEntries(rawProgress, errors) {
       plotKey,
       stageKey,
       thisCertificatePct: roundMoney(pct),
+      // Ordinary positive progress carries no reason; only corrections record one.
+      ...(pct < 0 ? { correctionReason } : {}),
     });
   }
 
@@ -111,6 +127,7 @@ function progressEntriesToPayload(entries) {
       plotId: entry.plotId,
       stageKey: entry.stageKey,
       thisCertificatePct: entry.thisCertificatePct,
+      ...(entry.correctionReason ? { correctionReason: entry.correctionReason } : {}),
     };
   }
   return progress;

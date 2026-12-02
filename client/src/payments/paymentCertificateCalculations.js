@@ -28,8 +28,11 @@ export function sumPreviousApprovedProgress(priorThisCertificatePcts = []) {
 
   for (const raw of priorThisCertificatePcts) {
     const pct = normalizePct(raw);
-    if (pct > 0) {
-      cumulativePct = roundPct(Math.min(100, cumulativePct + pct));
+    // PO-001 Slice 2: history is signed. A locked negative movement is a
+    // reasoned correction of overstated progress; cumulative stays within 0–100%.
+    // Legacy history holds only non-negative movements, so results are unchanged.
+    if (pct !== 0) {
+      cumulativePct = roundPct(Math.min(100, Math.max(0, cumulativePct + pct)));
     }
   }
 
@@ -73,8 +76,10 @@ export function validateThisCertificatePct(
   const previous = normalizePct(previousCumulativePct);
   const errors = [];
 
-  if (pct < 0) {
-    errors.push('Progress cannot be negative.');
+  // Negative movements are permitted corrections (the reason is enforced where
+  // the progress entry is recorded); cumulative progress must stay within 0–100%.
+  if (previous + pct < -0.005) {
+    errors.push('Progress cannot be reduced below 0% cumulative.');
   }
 
   if (previous + pct > 100.005) {
@@ -90,16 +95,20 @@ export function validateProgressToDatePct(previousCumulativePct, rawEntry) {
   const cumulativePct = normalizePct(rawEntry);
   const errors = [];
 
-  if (cumulativePct < previous - 0.005) {
-    errors.push(`Progress cannot be reduced below the previously certified ${previous}%.`);
+  // PO-001 Slice 2: a revised cumulative below the previously certified position is a
+  // correction (negative movement). It is valid within 0–100% but needs a reason.
+  if (cumulativePct < -0.005) {
+    errors.push('Progress cannot be reduced below 0%.');
   }
   if (cumulativePct > 100.005) {
     errors.push('Progress cannot exceed 100%.');
   }
+  const pct = roundPct(cumulativePct - previous);
 
   return {
     cumulativePct,
-    pct: roundPct(cumulativePct - previous),
+    pct,
+    isCorrection: pct < 0,
     errors,
     valid: errors.length === 0,
   };
@@ -116,7 +125,7 @@ export function calculateCertificateCellValues({
   const previous = normalizePct(previousCumulativePct);
   const pct = normalizePct(thisCertificatePct);
   const contract = roundMoney(contractValue) ?? 0;
-  const cumulativePct = roundPct(Math.min(100, previous + pct));
+  const cumulativePct = roundPct(Math.min(100, Math.max(0, previous + pct)));
   const previousValue = roundMoney((contract * previous) / 100);
   const thisCertificateValue = roundMoney((contract * pct) / 100);
   const certifiedToDateValue = roundMoney((contract * cumulativePct) / 100);

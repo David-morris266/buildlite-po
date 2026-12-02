@@ -33,6 +33,31 @@ function readThisCertificatePct(value) {
   return Number.isFinite(pct) ? pct : 0;
 }
 
+// PO-001 Slice 2: the QS reason stored with a negative (correction) movement.
+export function getProgressCorrectionReasonByStableIdentity(progress, plotId, stageKey) {
+  const plotKey = normalizePlotKey(plotId);
+  const stage = normalizeStageKey(stageKey);
+  if (!plotKey || !stage || !progress || typeof progress !== 'object') return '';
+  const direct = progress[buildStableCellId(plotKey, stage)];
+  if (direct && typeof direct === 'object') return String(direct.correctionReason || '').trim();
+  for (const entry of Object.values(progress)) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (normalizePlotKey(entry.plotId || entry.plotKey) === plotKey && normalizeStageKey(entry.stageKey || entry.stageId) === stage) {
+      return String(entry.correctionReason || '').trim();
+    }
+  }
+  return '';
+}
+
+function progressEntry(plotId, stageKey, pct, reason) {
+  return {
+    plotId,
+    stageKey,
+    thisCertificatePct: pct,
+    ...(pct < 0 && reason ? { correctionReason: reason } : {}),
+  };
+}
+
 export function resolveCurrentCertificateMatrix(matrixResolution) {
   if (!matrixResolution?.ready) {
     return {
@@ -75,12 +100,13 @@ export function applyPositionalProgressPatch(existingProgress, positionalPatch, 
       cell.plotId,
       cell.stageKey
     );
-    if (pct > 0) {
-      next[cell.cellId] = {
-        plotId: cell.plotId,
-        stageKey: cell.stageKey,
-        thisCertificatePct: pct,
-      };
+    if (pct !== 0) {
+      next[cell.cellId] = progressEntry(
+        cell.plotId,
+        cell.stageKey,
+        pct,
+        getProgressCorrectionReasonByStableIdentity(existingProgress, cell.plotId, cell.stageKey)
+      );
     }
   }
 
@@ -93,11 +119,12 @@ export function applyPositionalProgressPatch(existingProgress, positionalPatch, 
     if (!pct) {
       delete next[mapped.cellId];
     } else {
-      next[mapped.cellId] = {
-        plotId: mapped.plotId,
-        stageKey: mapped.stageKey,
-        thisCertificatePct: pct,
-      };
+      next[mapped.cellId] = progressEntry(
+        mapped.plotId,
+        mapped.stageKey,
+        pct,
+        String(value?.correctionReason || '').trim()
+      );
     }
   }
 
@@ -150,8 +177,9 @@ export function sumPreviousStableProgress(priorCertificates, plotId, stageKey) {
 
   for (const priorCert of priorCertificates) {
     const pct = getPriorThisCertificatePct(priorCert, plotId, stageKey);
-    if (pct > 0) {
-      cumulativePct = roundPct(Math.min(100, cumulativePct + pct));
+    // Signed history: locked corrections reduce the carried-forward position.
+    if (pct !== 0) {
+      cumulativePct = roundPct(Math.min(100, Math.max(0, cumulativePct + pct)));
       lastCertNumber = priorCert.certificateNumber;
     }
   }
@@ -258,6 +286,7 @@ export function buildValuationGridFromSnapshot(certificate, selectedKeys = new S
         thisCertificateValue: Number(cell.thisCertificateValue) || 0,
         certifiedToDateValue: Number(cell.certifiedToDateValue) || 0,
         remainingValue: Number(cell.remainingValue) || 0,
+        correctionReason: String(cell.correctionReason || '').trim(),
         errors: [],
         valid: true,
         editable: false,

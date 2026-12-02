@@ -631,7 +631,8 @@ export function updateCertificateProgress(
     if (!Number.isFinite(pct) || pct === 0) {
       delete nextProgress[cellKey];
     } else {
-      nextProgress[cellKey] = { thisCertificatePct: pct };
+      const correctionReason = pct < 0 ? String(value?.correctionReason || '').trim() : '';
+      nextProgress[cellKey] = { thisCertificatePct: pct, ...(correctionReason ? { correctionReason } : {}) };
     }
   }
 

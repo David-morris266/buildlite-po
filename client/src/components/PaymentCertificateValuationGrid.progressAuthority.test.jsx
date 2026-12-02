@@ -392,7 +392,8 @@ describe('PaymentCertificateValuationGrid Stage Details progress (BL-030C UAT)',
     expect(summaryValue('Assessment')).toMatch(/£0\.00/);
   });
 
-  it('rejects progress below the previously approved cumulative percentage', async () => {
+  // PO-001 Slice 2: a reduction is a correction; it is held until the QS gives a reason.
+  it('holds a progress reduction as a correction until a reason is given, then saves the signed movement', async () => {
     const certificate1 = draftCertificate({
       id: 'dddddddd-bbbb-4ccc-8ddd-ffffffffffff',
       certificateNumber: 1,
@@ -416,9 +417,61 @@ describe('PaymentCertificateValuationGrid Stage Details progress (BL-030C UAT)',
     await flushPromises();
 
     expect(patches).toHaveLength(0);
-    expect(document.querySelector('[aria-label="Stage details"]')?.textContent).toMatch(
-      /Progress cannot be reduced below the previously certified 25%\./
-    );
+    const correction = document.querySelector('[aria-label="Progress correction"]');
+    expect(correction?.textContent).toMatch(/Previous cumulative25%/);
+    expect(correction?.textContent).toMatch(/Current correction-5%/);
+    expect(correction?.textContent).toMatch(/Revised cumulative20%/);
+    expect(correction?.textContent).toMatch(/Resulting credit£-37\.50/);
+    const apply = [...correction.querySelectorAll('button')].find((node) => node.textContent === 'Apply correction');
+    expect(apply.disabled).toBe(true);
+
+    const reason = correction.querySelector('textarea');
+    await act(async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+      descriptor.set.call(reason, 'Joists overstated on certificate 1');
+      reason._valueTracker?.setValue('');
+      reason.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(apply.disabled).toBe(false);
+    await act(async () => {
+      apply.click();
+    });
+    await flushPromises();
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].progress[JOISTS_CELL_ID]).toEqual({
+      plotId: 'plot-1-2',
+      stageKey: 'Joists',
+      thisCertificatePct: -5,
+      correctionReason: 'Joists overstated on certificate 1',
+    });
+  });
+
+  it('bulk actions never reduce certified progress', async () => {
+    const certificate1 = draftCertificate({
+      id: 'dddddddd-bbbb-4ccc-8ddd-ffffffffffff',
+      certificateNumber: 1,
+      status: 'locked',
+      valuationSnapshot: { cells: [{ plotId: 'plot-1-2', stageKey: 'Joists', thisCertificatePct: 50 }] },
+    });
+    serverCert = draftCertificate({ certificateNumber: 2 });
+    upsertCachedCertificate(PACKAGE_UUID, certificate1);
+    upsertCachedCertificate(PACKAGE_UUID, serverCert);
+    await renderDetail();
+    const cell = plot2JoistsCell();
+    await act(async () => {
+      cell.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const setPct = [...document.querySelectorAll('.po-cert-grid__toolbar-btn')].find((node) => node.textContent === 'Set %');
+    await act(async () => {
+      setPct.click();
+    });
+    const chip = [...document.querySelectorAll('.po-cert-grid__chip')].find((node) => node.textContent === '25%');
+    await act(async () => {
+      chip.click();
+    });
+    await flushPromises();
+    expect(patches).toHaveLength(0);
   });
 
   it('surfaces a PATCH failure on the certificate page instead of swallowing it', async () => {

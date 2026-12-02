@@ -241,6 +241,25 @@ async function loadVariationOrdersByIds(clientId, ids, dbClient = null) {
   return map;
 }
 
+// PO-001 Slice 2: negative movements recorded or changed by this save, with the
+// previous, movement and revised cumulative positions and the resulting credit.
+function changedProgressCorrections(cells, previousProgress) {
+  const { progressPctForCell, progressCorrectionReasonForCell } = require("./paymentCertificateFinancials");
+  return (cells || [])
+    .filter((cell) => cell.thisCertificatePct < 0)
+    .filter((cell) => progressPctForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.thisCertificatePct
+      || progressCorrectionReasonForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.correctionReason)
+    .map((cell) => ({
+      plotId: cell.plotKey,
+      stageKey: cell.stageKey,
+      previousCumulativePct: cell.previousCumulativePct,
+      correctionPct: cell.thisCertificatePct,
+      revisedCumulativePct: cell.cumulativePct,
+      creditValue: cell.thisCertificateValue,
+      reason: cell.correctionReason,
+    }));
+}
+
 function lockedDocumentsFromRows(rows) {
   return rows
     .filter((row) => row.status === CERTIFICATE_STATUSES.locked)
@@ -310,7 +329,7 @@ async function computeLiveTotals(clientId, packageId, row, allRows, dbClient = n
     pos,
   });
   if (!live.ok) return { totals: null, errors: live.errors };
-  const sourceAuthority=buildPaymentCertificateSourceAuthority({certificateId:row.id,matrixGross:live.totals.matrixGrossThisCertificate,approvedPos:pos,priorLockedCertificates:locked,commercialLines:payload.commercialLines,paymentDiscoveredItems,variationAssessments,variationAuthorityClassifications});
+  const sourceAuthority=buildPaymentCertificateSourceAuthority({certificateId:row.id,matrixGross:live.totals.matrixGrossThisCertificate,matrixCells:live.cells,approvedPos:pos,priorLockedCertificates:locked,commercialLines:payload.commercialLines,paymentDiscoveredItems,variationAssessments,variationAuthorityClassifications});
   return { totals: live.totals, sourceAuthority };
 }
 
@@ -520,6 +539,7 @@ async function patchCertificateForPackage(clientId, packageId, certificateId, bo
       const error=variationOnlyError({matrix,progress:nextProgress,confirmation,lockedCertificates:prior,valuationSnapshot:currentPayload.valuationSnapshot});
       if(error){await dbClient.query('ROLLBACK');return {ok:false,status:409,message:error};}
     }
+    let progressCorrections = [];
     if ((parsed.progressEntries || parsed.commercialLines) && matrix) {
       const live = buildLiveValuation({
         matrix,
@@ -534,6 +554,7 @@ async function patchCertificateForPackage(clientId, packageId, certificateId, bo
         await dbClient.query("ROLLBACK");
         return { ok: false, status: 400, message: live.errors[0], errors: live.errors };
       }
+      if (parsed.progressEntries) progressCorrections = changedProgressCorrections(live.cells, currentPayload.progress);
     } else if ((parsed.progressEntries || parsed.commercialLines) && !matrix && !confirmation) {
       await dbClient.query("ROLLBACK");
       return { ok: false, status: 400, message: "A plot-stage order matrix is required." };
@@ -593,6 +614,18 @@ async function patchCertificateForPackage(clientId, packageId, certificateId, bo
         certificateId,
       ]
     );
+
+    if (progressCorrections.length) {
+      await insertAudit(dbClient, {
+        clientId,
+        certificateId,
+        action: "progress_correction",
+        comment: JSON.stringify({ corrections: progressCorrections }),
+        actor,
+        priorStatus: CERTIFICATE_STATUSES.draft,
+        newStatus: CERTIFICATE_STATUSES.draft,
+      });
+    }
 
     await insertAudit(dbClient, {
       clientId,
@@ -798,7 +831,7 @@ async function prepareApprovalInputsUnchecked(dbClient, {
   }
 
   const authorityLines=payload.commercialLines.map(line=>{const authority=line.sourceType==='variationOrder'?variationOrdersById.get(line.variationOrderId):eventsById.get(line.commercialEventId);return {...line,authorityStatus:authority?.status||null,authorityVersion:authority?.version??null};});
-  const sourceAuthority=buildPaymentCertificateSourceAuthority({certificateId:row.id,matrixGross:snapshot.totals.matrixGrossThisCertificate,approvedPos:pos,priorLockedCertificates:locked,commercialLines:authorityLines,paymentDiscoveredItems,variationAssessments,variationAuthorityClassifications});
+  const sourceAuthority=buildPaymentCertificateSourceAuthority({certificateId:row.id,matrixGross:snapshot.totals.matrixGrossThisCertificate,matrixCells:snapshot.cells,approvedPos:pos,priorLockedCertificates:locked,commercialLines:authorityLines,paymentDiscoveredItems,variationAssessments,variationAuthorityClassifications});
   return { ok: true, payload, matrix, pos, locked, snapshot,sourceAuthority,paymentDiscoveredItems,variationAssessments };
 }
 
