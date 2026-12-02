@@ -286,6 +286,7 @@ router.post("/:id/create-linked-recovery", requirePermission(PERMISSIONS.CE_EDIT
       recoveryPackageUuid: body.recoveryPackageUuid || body.packageUuid || null,
       actor: actorFromAuth(req.buildliteAuth, PERMISSIONS.CE_EDIT).actor,
       comment: body.comment || "",
+      costCode: body.selectCostCode || body.costCode || null,
     }, { auth: req.buildliteAuth });
 
     if (!result.ok) {

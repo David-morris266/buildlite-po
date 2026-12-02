@@ -25,6 +25,7 @@ const {
 } = require("./cvrCloseFormulas");
 const { ATTRIBUTION_MODES, attributeCommitment, attributeCertificate, requireReconciledSchedule } = require("./costCodeAttribution");
 const { contractFactsOf, contractContextOf, claimsContractPackage } = require("./contractPackageFacts");
+const { verifyFrozenCertificateSchedule } = require("./certificateCostCodeSchedule");
 const { buildChangeExposureByCostCode } = require("./cvrChangeExposure");
 const {
   getPoCommittedNet,
@@ -284,11 +285,53 @@ function addContractCommitment({ order, events, variationOrders, context, totals
   }
 }
 
+// PO-001 Slice 5: adopts a contractual package's approved certificates per cost code from
+// their frozen schedules, after verifying each against the certificate's frozen totals and
+// corroborating every fact with independent frozen source evidence and the verified earlier
+// certificates (requireReconciledSchedule equivalent; Codex P1-2). Gross and recovery are
+// verified separately; the CVR certified position is their per-code combination. Nothing is
+// guessed: an unverifiable certificate on a multi-code package blocks the close.
+function addContractCertificates({ order, approved, single, totals, labels, hasPackage, incomplete, certificateCodes, clientId = null }) {
+  const packagePence = new Map();
+  for (const certificate of approved) {
+    let lines = null;
+    if (certificate.valuationSnapshot?.costCodeAttribution) {
+      const priorCertificates = approved.filter((prior) => Number(prior.certificateNumber) < Number(certificate.certificateNumber));
+      const verified = verifyFrozenCertificateSchedule(certificate, { priorCertificates, clientId });
+      if (!verified.ok) {
+        incomplete.push({ source: "certificates", reason: "contract-certificate-attribution-not-reconciled", orderKey: order.orderKey, certificateId: certificate.id || null, message: verified.reason });
+        continue;
+      }
+      lines = [...verified.combined].map(([costCodeKey, pence]) => ({ costCodeKey, pence, costCode: verified.labels.get(costCodeKey)?.costCode || costCodeKey }));
+    } else if (single) {
+      const grossTotal = reconstructGrossWorks(certificate);
+      if (grossTotal == null) {
+        incomplete.push({ source: "certificates", reason: "approved-certificate-gross-unresolved", certificateId: certificate.id || null, orderKey: order.orderKey });
+        continue;
+      }
+      const { combined } = attributeCertificate({ mode: ATTRIBUTION_MODES.legacy, packageCostCode: order.costCode, grossTotal, recoveryTotal: reconstructRecoverySigned(certificate) });
+      lines = combined.lines.map((line) => ({ costCodeKey: line.costCodeKey, pence: line.pence, costCode: order.costCode }));
+    } else {
+      incomplete.push({ source: "certificates", reason: "contract-multi-code-certificate-attribution-unavailable", orderKey: order.orderKey, certificateId: certificate.id || null });
+      continue;
+    }
+    for (const line of lines) {
+      packagePence.set(line.costCodeKey, (packagePence.get(line.costCodeKey) || 0) + line.pence);
+      hasPackage.add(line.costCodeKey);
+      if (!labels.has(line.costCodeKey)) labels.set(line.costCodeKey, buildCostCodeLabel(line.costCodeKey, line.costCode));
+    }
+    if (certificate.id) certificateCodes.set(certificate.id, lines.map(({ costCodeKey, pence }) => ({ costCodeKey, amount: pence / 100 })));
+  }
+  for (const [costCodeKey, pence] of packagePence) addAmount(totals, costCodeKey, roundMoney(pence / 100) ?? 0);
+}
+
 function buildCertifiedByCostCode(developmentId, pos, certificates) {
   const totals = new Map();
   const labels = new Map();
   const hasPackage = new Set();
   const incomplete = [];
+  // Per-certificate per-code certified amounts for contractual packages (evidence drill-down).
+  const certificateCodes = new Map();
 
   const certsByOrder = new Map();
   for (const certificate of certificates || []) {
@@ -304,13 +347,14 @@ function buildCertifiedByCostCode(developmentId, pos, certificates) {
       const codeKeys = contractOrderCodeKeys(order);
       const approved = (certsByOrder.get(order.orderKey) || []).filter((certificate) =>
         certificate.status && !["draft", "submitted"].includes(certificate.status) && isApprovedCommercialCertificate(certificate));
-      if (codeKeys.length > 1) {
-        // Multi-code certificate schedules are Slice 5. Until then an approved certificate
-        // on a multi-code contract package cannot be attributed, so the close is blocked.
+      // PO-001 Slice 5: each approved certificate of a contractual package is adopted per
+      // code only from its frozen, verified gross and recovery schedules (combined position).
+      // A multi-code package without such evidence is contained (the close is blocked); a
+      // single-code package without it keeps its established single-code treatment.
+      const frozen = approved.some((certificate) => certificate.valuationSnapshot?.costCodeAttribution);
+      if (codeKeys.length > 1 || frozen) {
         for (const codeKey of codeKeys) hasPackage.add(codeKey);
-        if (approved.length) {
-          incomplete.push({ source: "certificates", reason: "contract-multi-code-certificate-attribution-unavailable", orderKey: order.orderKey });
-        }
+        addContractCertificates({ order, approved, single: codeKeys.length <= 1, totals, labels, hasPackage, incomplete, certificateCodes, clientId: contractContextOf(pos)?.clientId || null });
         continue;
       }
     }
@@ -353,7 +397,7 @@ function buildCertifiedByCostCode(developmentId, pos, certificates) {
     for (const [costCodeKey, pence] of packageTotalsPence) addAmount(totals, costCodeKey, roundMoney(pence / 100) ?? 0);
   }
 
-  return { totals, labels, hasPackage, incomplete };
+  return { totals, labels, hasPackage, incomplete, certificateCodes };
 }
 
 function buildActualsByCostCode(transactions) {

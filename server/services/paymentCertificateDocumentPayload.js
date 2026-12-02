@@ -1,6 +1,7 @@
 const { getBrandContextForClient } = require('./brandProfile');
 const { dateOnly } = require('./paymentCertificateTimetable');
 const { buildValuationSchedule } = require('./paymentCertificateValuationSchedule');
+const { presentCertificateCostCodeSchedule } = require('./certificateCostCodeSchedule');
 
 const money=value=>value==null?null:Number(value);
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value)?value:{};
@@ -29,7 +30,7 @@ async function buildPaymentCertificateRenderPayload(db, client, packageId, certi
     WHERE client_id=$1 AND certificate_id=$2 AND stage='locked' ORDER BY captured_at DESC LIMIT 1`,[client.id,certificateId])).rows[0]||null;
   const payload=object(certificate.payload),valuation=object(payload.valuationSnapshot),cells=Array.isArray(valuation.cells)?valuation.cells:[];
   const commercialLines=Array.isArray(payload.commercialLines)?payload.commercialLines:[];
-  const priorCertificates=(await db.query(`SELECT id,certificate_number,gross_value,payload FROM package_payment_certificates
+  const priorCertificates=(await db.query(`SELECT id,certificate_number,gross_value,recovery_signed,payload FROM package_payment_certificates
     WHERE client_id=$1 AND package_id=$2 AND status='locked' AND certificate_number<$3 ORDER BY certificate_number`,[client.id,packageId,certificate.certificate_number])).rows;
   const decisions=includeValuationSchedule?(await db.query(`SELECT d.* FROM payment_authority_decisions d
     WHERE d.client_id=$1 AND d.package_id=$2 AND d.certificate_id=$3 ORDER BY d.approved_at,d.id`,[client.id,packageId,certificateId])).rows:[];
@@ -51,6 +52,10 @@ async function buildPaymentCertificateRenderPayload(db, client, packageId, certi
   const applicationComparable=application.comparison?.comparable===true&&applicationAmount!=null&&assessedGross!=null;
   const applicationDifference=applicationComparable?assessedGross-applicationAmount:null;
   const reference=`PC-${certificate.certificate_number}`;
+  // PO-001 Slice 5: frozen per-cost-code schedule, verified; absent for legacy certificates.
+  // Verified against independent frozen evidence and the earlier Locked certificates (Codex P1-2).
+  const asScheduleDocument=row=>{const rowPayload=object(row.payload);return {id:row.id,packageId,certificateNumber:Number(row.certificate_number),status:'locked',grossValue:row.gross_value,recoverySigned:row.recovery_signed,commercialLines:Array.isArray(rowPayload.commercialLines)?rowPayload.commercialLines:[],valuationSnapshot:object(rowPayload.valuationSnapshot)};};
+  const costCodeSchedule=presentCertificateCostCodeSchedule(asScheduleDocument(certificate),{priorCertificates:priorCertificates.map(asScheduleDocument),clientId:client.id});
   const presentation={
     payer:{name:brand.contractingCompany,address:brand.address,companyNumber:brand.companyNo,vatNumber:brand.vatNo,phone:brand.phone,email:brand.email,website:brand.website,logo:brand.logo,accentColor:brand.color,footer:brand.strapline},
     payee:{id:pkg.supplier_id,name:supplierData.name,address:addressOf(supplierData),contactName:supplierData.contactName||'',email:supplierData.email||supplierData.contactEmail||'',phone:supplierData.phone||supplierData.contactPhone||''},
@@ -65,7 +70,7 @@ async function buildPaymentCertificateRenderPayload(db, client, packageId, certi
     authority:{certificateId:certificate.id,packageId:pkg.id,developmentId:certificate.development_id,status:'locked',certificateVersion:Number(certificate.version),certificateDate:dateOnly(certificate.certificate_date),contractualValuationDate:dateOnly(certificate.contractual_valuation_date),submittedBy:certificate.submitted_by||null,submittedAt:certificate.submitted_at||null,approvedBy:certificate.approved_by||null,approvedAt:certificate.approved_at||null},
     application:{reference:application.application?.applicationReference||application.applicationReference||null,amountApplied:applicationAmount,assessedGross,comparisonBasis:application.comparison?.comparisonBasis||null,comparable:applicationComparable,difference:applicationDifference,differenceAmount:applicationComparable?Math.abs(applicationDifference):null,differenceDirection:applicationComparable?(applicationDifference<0?'lower':applicationDifference>0?'higher':'equal'):null},
     financials:{previousCertified, grossThisCertificate:money(certificate.gross_value),certifiedToDate,retention:money(certificate.retention),recoveries:money(certificate.recovery_signed),vat:money(certificate.vat),netPayment:money(certificate.net_value)},
-    valuation:{schedule,cells:cells.map(cell=>({plot:cell.plotLabel||cell.plotKey||'',stage:cell.stageLabel||cell.stageKey||'',contractValue:money(cell.contractValue),previousCertified:money(cell.previousValue),thisCertificate:money(cell.thisCertificateValue),certifiedToDate:money(cell.certifiedToDateValue)}))},
+    valuation:{schedule,...(costCodeSchedule?{costCodeSchedule}:{}),cells:cells.map(cell=>({plot:cell.plotLabel||cell.plotKey||'',stage:cell.stageLabel||cell.stageKey||'',contractValue:money(cell.contractValue),previousCertified:money(cell.previousValue),thisCertificate:money(cell.thisCertificateValue),certifiedToDate:money(cell.certifiedToDateValue)}))},
     commercialLines:commercialLines.filter(line=>line.lineType==='recoveryDeduction').map(line=>({type:'Recovery / contra deduction (outside gross)',reference:line.sourceReference||line.eventNumber||line.variationOrderReference||'',description:line.description||'',amount:money(line.amountThisCertificate)})),
     terms:{familyName:terms.familyName||null,versionLabel:terms.versionLabel||null,revisionNumber:terms.revisionNumber||null,source:terms.source||null},
     timetable:{valuationDate:dateOnly(timetable?.contractual_valuation_date||certificate.contractual_valuation_date),dueDate:dateOnly(timetable?.due_date),paymentNoticeDeadline:dateOnly(timetable?.payment_notice_deadline),finalDateForPayment:dateOnly(timetable?.final_date_for_payment),payLessDeadline:dateOnly(timetable?.pay_less_notice_deadline),state:timetable?'locked_snapshot':'not_captured'},

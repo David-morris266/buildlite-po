@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {listCumulativeVariations} from '../api/paymentCertificates';
 import PackageFormalPosition from './PackageFormalPosition';
+import CertificateCostCodeBreakdown from './CertificateCostCodeBreakdown';
 import { formatMoneyLabel } from '../payments/paymentCertificateProgress';
 import {
   buildReconcileFacts,
@@ -113,6 +114,7 @@ export default function PaymentCertificateLockedRecord({
         </section>
       </div>
 
+      <CertificateCostCodeBreakdown schedule={certificate?.costCodeAttribution} verification={certificate?.costCodeAttributionVerification} totals={totals} locked />
       {Number(totals?.netPayment)<0?<p>Credit certification adjustment; this does not by itself confirm cash recovery or final entitlement.</p>:null}
       <section aria-label="Current live package position"><h3>Current live package position</h3><p>Current package context, separate from this immutable certificate. Historical package forecasts are not reconstructed from current records.</p>{commercialPosition?<PackageFormalPosition position={commercialPosition}/>:<p>Live package position unavailable.</p>}</section>
       <section className="po-cert-locked__exceptions" aria-label="Locked payment timetable and terms status">

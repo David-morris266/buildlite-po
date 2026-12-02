@@ -6,7 +6,7 @@ Read this section first. Entries below it are dated history. The current priorit
 
 **Previous baseline.** Branch `buildlite-V1-1` at `bf96766130571cea06258203feb8eea9625aacc0` (Phase 3) was the authorised baseline until `068a935` was deployed on 2 December 2026. Product Owner reports it deployed on Render (manual commit selection) and Netlify (manual publication); `buildlite_pilot` migration frontier **075**. Hosting controls are unchanged (see below and Operations Manual section 8).
 
-**Deployed baseline (2 December 2026).** The Product Owner deployed `buildlite-V1-1` at `068a9354053d89ddb9a24b29c93cd2245db5f02d` (PO-001 Slices 0–2, Category A, no migration). It is now the current authorised development and deployed baseline; migration frontier remains **075**. PO-001 Slice 3 (migration 076) was accepted by Codex final GO and committed and pushed on 2 December 2026. It is not deployed, and no hosted migration is authorised.
+**Deployed baseline (2 December 2026).** The Product Owner deployed `buildlite-V1-1` at `068a9354053d89ddb9a24b29c93cd2245db5f02d` (PO-001 Slices 0–2, Category A, no migration). It is now the current authorised development and deployed baseline; migration frontier remains **075**. PO-001 Slice 3 (migration 076) was accepted by Codex final GO and committed and pushed on 2 December 2026. Slice 4 (migration 077) was accepted by Codex final GO and committed and pushed at `4e890f4` on 2 December 2026. Neither is deployed, and no hosted migration is authorised. **PO-001 Slice 5** (multi-cost-code certificate attribution, no migration) was accepted by Codex final GO and committed and pushed on 2 December 2026 (addendum §16, §16.7, §16.8). Codex's two P1 findings and the later reporting-row identity defect are resolved. None of Slices 3–5 is deployed. **Next development assignment (not commenced):** PO-001 Slice 6, multi-cost-code variation grouping and governed Variation Account and payment-discovered attribution, with planned migration 078. It starts only on its separate implementation prompt.
 
 **Hosted infrastructure (1 December 2026 housekeeping, Product Owner-reported).** Main is the only hosted environment: Render project BuildLite - Production (`buildlite-pilot-api` and `buildlite-pilot-db`, Frankfurt, database `buildlite_pilot`), Netlify `app.buildlite.co.uk` (manual publication), the main Clerk application, and the existing Resend notice configuration. The JB Homes demo environment, the Oregon `buildlite-po` services and database, the original Netlify PO application, the demo Clerk application and the demo DNS records are permanently retired; ten Cloudflare DNS records remain. API health, sign-in and Welford Road operation were confirmed afterwards. No GitHub branches were deleted. Inventory: Operations Manual §3.
 
@@ -71,7 +71,24 @@ Read this section first. Entries below it are dated history. The current priorit
     - The rule applies to every new valuation, legacy packages included.
   - TEST-002 S12, S13, S15, S19, S20 and S21 are executable and passing.
   - Verification: 110 server tests (97 pass, 0 fail, 13 later-slice todos); client 508 pass with 4 pre-existing baseline failures (TEST-003); production build passed. Local browser verification covered fencing, multi-code groundworks and legacy packages.
-  - Outstanding before activation: Slice 5 per-code certificate schedules, Slice 6 variation grouping (078), Slice 7 activation, and the client package-grouping gap (mandatory pre-activation).
+  - Outstanding before activation (at the Slice 4 commit): Slice 5 per-code certificate schedules (since committed), Slice 6 variation grouping (078), Slice 7 activation, and the client package-grouping gap (mandatory pre-activation).
+
+  **Slice 5 (multi-cost-code certificate attribution, no migration) was accepted by Codex final GO on 2 December 2026 and committed and pushed** (addendum §16, §16.7, §16.8).
+  - One cumulative certificate per contractual package is attributed to canonical cost codes as separate gross and recovery schedules. These are frozen at lock in the existing valuation snapshot, together with independent source evidence.
+  - Every fact and reporting row is corroborated before CVR, API or PDF use. Contradictory or unverifiable evidence is unavailable, never reconciled.
+  - Commercial Event cost codes are governed by a server-owned, tenant-validated selection record.
+  - Independent acceptance: attribution 31/31, original reproduction 1/1, focused client 12/12.
+  - Not deployed; activation is off.
+  - **Outstanding release and pre-activation requirements (all retained):**
+    - client contractual package identity and financial parity (Slice 7);
+    - complete governed Variation Account and payment-discovered attribution (Slice 6, migration 078);
+    - governed recovery attribution in hosted data;
+    - capability-aware rollback (S25);
+    - a MANDATORY guarded read-only hosted certificate-history inventory before deploying the new rounding methodology (not started);
+    - actual browser acceptance of the Slice 4 valuation-basis disclosures;
+    - actual browser acceptance of the Slice 5 certificate breakdown;
+    - the remaining TEST-002 acceptance scenarios;
+    - full end-to-end independent hosted UAT.
 - **Wave C3** remains PAUSED pending a targeted assessment of its outstanding scope. **Slice 4** (Pay Less and exceptional pre-approval notice authority, CERT-009) remains outstanding and is required before BuildLite offers a complete automated contractual notice solution; it need not prevent a controlled pilot using appropriate existing manual contractual workflows. **Notice dispatch** remains suspended (platform and company).
 - **Proactive contra charging and commercial recovery (CE-003, recorded 2 December 2026): a significant core commercial requirement.** The Product Owner is concerned that a fundamental part of BuildLite's original Commercial Events philosophy may have been lost or weakened. That philosophy is to prompt the QS, whenever additional expenditure or a variation arises, to ask "Whose fault is it, and can we recover the cost?" and so actively protect development margin, rather than merely record deductions.
 

@@ -5,7 +5,7 @@
 // imported from, production code. Tests compare production results to these literals.
 //
 // status:
-//   executable  - fully exercised by the capabilities available to date (Slices 0–4)
+//   executable  - fully exercised by the capabilities available to date (Slices 0–5)
 //   partial     - the parts available now are exercised; named parts await a later slice
 //   awaiting    - needs functionality from the named later slice; not run, never reported as passing
 
@@ -41,7 +41,9 @@ const SCENARIOS = Object.freeze([
   { id: 'S7', title: 'Partial then full formalisation', status: 'awaiting', slice: 6,
     expected: { afterPartial: { commitment5510: 457000, exposure5510: 5000, efc5510: 462000 }, afterFull: { commitment5510: 462000, exposure5510: 0, efc5510: 462000 } } },
   { id: 'S8', title: 'CVR movement by code', status: 'awaiting', slice: 6, expected: { p01: 2030000, p02: 2075500, movement: { 5510: 12000, 5520: 8500, 5590: 25000 } } },
-  { id: 'S9', title: 'Locked history unchanged', status: 'awaiting', slice: 5, expected: { certificate1GrossByCode: { 5510: 90000, 5520: 70000, 5110: 50000 } } },
+  // S9: certificate 1 of the S12 mixed valuation, frozen per code at lock; later cost-code label,
+  // activity and matrix changes leave the frozen schedule, panel and PDF evidence unchanged.
+  { id: 'S9', title: 'Locked history unchanged', status: 'executable', slice: 5, suite: 'po001CertificateAttribution.test.js', expected: { certificate1GrossByCode: { 5510: 90000, 5520: 70000, 5110: 50000 } } },
   { id: 'S10', title: 'Existing single-code regression (Welford S0017, 5571)', status: 'executable', slice: 1,
     expected: { certified5571: 4000, commitment5571: 10000 } },
   { id: 'S11', title: 'Multi-code contractor variation 27', status: 'awaiting', slice: 6,
@@ -50,7 +52,7 @@ const SCENARIOS = Object.freeze([
   // Sewers foul 35% of £200,000 = £70,000 (5520); Foundations plots 1–10 × £5,000 = £50,000
   // (5110). Gross £210,000; retention 5% £10,500; VAT 0%; net £199,500.
   { id: 'S12', title: 'Mixed valuation in one certificate', status: 'executable', slice: 4, suite: 'po001MixedValuation.test.js',
-    note: 'Per-code gross is read from the frozen attributed cells; the per-code certificate schedule at lock, panel and PDF appendix is Slice 5.',
+    note: 'Per-code gross is read from the frozen attributed cells; Slice 5 freezes the per-code certificate schedule at lock (po001CertificateAttribution.test.js).',
     expected: { gross: 210000, retention: 10500, net: 199500, byCode: { 5510: 90000, 5520: 70000, 5110: 50000 } } },
   // S13: matrix Roads £455,000 vs order £450,000 (+£5,000); Sewers £345,000 vs £350,000
   // (−£5,000); totals equal. Both blocking until accepted; acceptance changes no
@@ -64,6 +66,7 @@ const SCENARIOS = Object.freeze([
     note: 'Slice 1 engine-level detection plus Slice 4 progress-entry and certification blocking of only the affected items.', expected: { reconciled: false, attributedGross: 70000 } },
   { id: 'S16', title: 'New single-code contract package', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { commitment: 10000, certified: 10000 } },
   { id: 'S17', title: 'Separate gross and recovery reconciliation', status: 'executable', slice: 1,
+    note: 'Slice 1 engine; Slice 5 executes it through a locked contractual certificate with a governed recovery code (po001CertificateAttribution.test.js).',
     expected: { gross: 100000, recovery: -3000, retention: 5000, netBeforeVat: 92000, grossByCode: { 5510: 60000, 5520: 40000 }, recoveryByCode: { 5520: -3000 }, combinedByCode: { 5510: 60000, 5520: 37000 }, combinedTotal: 97000 } },
   { id: 'S18', title: 'Signed percentage correction', status: 'executable', slice: 2,
     expected: { certificates: [25000, -1000, 6000], cumulativePct: [25, 24, 30], finalGross: 30000, retention: [1250, -50, 300], net: [23750, -950, 5700], originalCommitment: 100000 } },
@@ -76,7 +79,7 @@ const SCENARIOS = Object.freeze([
   { id: 'S20', title: 'Cumulative bounds', status: 'executable', slice: 4, suite: 'po001MixedValuation.test.js',
     expected: { belowZeroRejected: true, aboveContractRejected: true, contractQuantity: 5000 } },
   { id: 'S21', title: 'Independent cell rounding (existing convention)', status: 'executable', slice: 1,
-    note: 'Slice 1 verifies summation of supplied rounded cells; Slice 2 adds executable percentage-to-rounded-cell coverage through the locked certificate workflow.', expected: { cellValues: [16666.67, 16666.67, 16666.67], gross: 50000.01, byCode: { 5510: 50000.01 } } },
+    note: 'Slice 1 verifies summation of supplied rounded cells; Slice 2 adds executable percentage-to-rounded-cell coverage through the locked certificate workflow; Slice 5 reconciles the frozen code schedule to 50,000.01 with no penny adjustment.', expected: { cellValues: [16666.67, 16666.67, 16666.67], gross: 50000.01, byCode: { 5510: 50000.01 } } },
   { id: 'S22', title: 'Concurrent and replayed joining', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { memberships: 1 } },
   { id: 'S23', title: 'Terms change between submission and approval', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { joinRejected: true } },
   { id: 'S24', title: 'Activation off and API bypass', status: 'partial', slice: 3, suite: 'po001ContractPackageIdentity.test.js', awaiting: 'Slice 7 activation route and import UI; Slices 4–6 certificates, notices and variations on multi-code contract packages while off. Server activation gate, submission/approval, materialisation and direct-write rejection executable now', expected: { rejected: true } },
@@ -129,4 +132,47 @@ const ROUNDING_CYCLE = Object.freeze({
   sumAfterOneCycle: 504.59, sumAfterTwoCycles: 504.59, certifiedToDate: 504.59,
 });
 
-module.exports = { CODES, ORDER_BY_CODE, BUDGET_BY_CODE, SCENARIOS, TEST002_CLIENT_ID, TEST002_COST_CODE_MASTER, costCodeUuid, FENCING, ROUNDING_CYCLE };
+// PO-001 Slice 5 six-code certificate schedule (brief example). One contractual package,
+// six codes, each ordered at £500,000 and valued by percentage. VAT 0%; retention 5%.
+//   previous (certificate 1):  Roads 24% £120,000; Sewers 17% £85,000; Foundations 30%
+//     £150,000; Oversites 18% £90,000; Plot drainage 8% £40,000; External 4% £20,000
+//     = £505,000.
+//   current (certificate 2):   Roads 9% £45,000; Sewers 6% £30,000; Foundations 12%
+//     £60,000; Oversites 7% £35,000; Plot drainage 3% £15,000; External 2% £10,000
+//     = £195,000.
+//   cumulative: £165,000 / £115,000 / £210,000 / £125,000 / £55,000 / £30,000 = £700,000.
+//   certificate 2 retention 5% × £195,000 = £9,750; net before VAT £185,250.
+const CERTIFICATE_SCHEDULE_EXAMPLE = Object.freeze({
+  orderPerCode: 500000,
+  codes: Object.freeze({ 5510: 'Roads', 5520: 'Sewers', 5110: 'Foundations', 5120: 'Oversites', 5530: 'Plot drainage', 5571: 'External works' }),
+  previousPct: Object.freeze({ 5510: 24, 5520: 17, 5110: 30, 5120: 18, 5530: 8, 5571: 4 }),
+  currentPct: Object.freeze({ 5510: 9, 5520: 6, 5110: 12, 5120: 7, 5530: 3, 5571: 2 }),
+  previous: Object.freeze({ 5510: 120000, 5520: 85000, 5110: 150000, 5120: 90000, 5530: 40000, 5571: 20000 }),
+  current: Object.freeze({ 5510: 45000, 5520: 30000, 5110: 60000, 5120: 35000, 5530: 15000, 5571: 10000 }),
+  cumulative: Object.freeze({ 5510: 165000, 5520: 115000, 5110: 210000, 5120: 125000, 5530: 55000, 5571: 30000 }),
+  previousTotal: 505000, currentTotal: 195000, cumulativeTotal: 700000, retention: 9750, netBeforeVat: 185250,
+});
+
+// PO-001 Slice 5 corrections across codes (groundworks fixture, S12 matrix).
+//   C1: roads 1,800 m² × £50 = £90,000 (5510); foundations plots 1–10 × £5,000 = £50,000
+//       (5110). Gross £140,000.
+//   C2: roads −50 m² = −£2,500 (5510); plot 10 foundations −100% = −£5,000 (5110);
+//       sewers foul 35% × £200,000 = +£70,000 (5520). Gross £62,500.
+//   Cumulative: 5510 £87,500; 5110 £45,000; 5520 £70,000 = £202,500.
+const CORRECTIONS_BY_CODE = Object.freeze({
+  c1: Object.freeze({ gross: 140000, byCode: Object.freeze({ 5510: 90000, 5110: 50000 }) }),
+  c2: Object.freeze({ gross: 62500, byCode: Object.freeze({ 5510: -2500, 5110: -5000, 5520: 70000 }) }),
+  cumulative: Object.freeze({ 5510: 87500, 5110: 45000, 5520: 70000 }), cumulativeTotal: 202500,
+});
+
+// PO-001 Slice 5 joined order: governing order 5510 £100,000 + 5520 £100,000; joined order
+// adds 5520 £50,000 (commitment 5510 £100,000; 5520 £150,000). Certificate 1: 5510 item 50%
+// = £50,000; 5520 governing item 50% = £50,000; joined 5520 item 100% = £50,000.
+// Gross £150,000: 5510 £50,000; 5520 £100,000 (each counted once).
+const JOINED_ORDER = Object.freeze({
+  governing: Object.freeze({ 5510: 100000, 5520: 100000 }), joined: Object.freeze({ 5520: 50000 }),
+  commitment: Object.freeze({ 5510: 100000, 5520: 150000 }),
+  gross: 150000, byCode: Object.freeze({ 5510: 50000, 5520: 100000 }), retention: 7500, net: 142500,
+});
+
+module.exports = { CODES, ORDER_BY_CODE, BUDGET_BY_CODE, SCENARIOS, TEST002_CLIENT_ID, TEST002_COST_CODE_MASTER, costCodeUuid, FENCING, ROUNDING_CYCLE, CERTIFICATE_SCHEDULE_EXAMPLE, CORRECTIONS_BY_CODE, JOINED_ORDER };

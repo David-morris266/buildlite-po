@@ -8,3 +8,21 @@
 </tbody></table>
 
 {{else}}<p>Detailed valuation schedule unavailable: incomplete historical frozen evidence.</p>{{/if}}
+{{#if valuation.costCodeSchedule.show}}
+<h2>Gross certified by cost code</h2>
+{{#if valuation.costCodeSchedule.available}}
+<p class="muted">This breakdown explains the single certificate above. Retention, VAT and net payment are calculated once for the whole certificate and are not allocated by cost code.</p>
+{{#if valuation.costCodeSchedule.historyMessage}}<p>{{valuation.costCodeSchedule.historyMessage}}</p>{{/if}}
+<table class="valuation-schedule cost-code-schedule"><thead><tr><th>Cost code</th><th>Basis this certificate</th><th class="money">Previous certified</th><th class="money">This certificate</th><th class="money">Certified to date</th></tr></thead><tbody>
+{{#each valuation.costCodeSchedule.gross.rows}}<tr><td>{{costCode}}</td><td><span class="muted">{{basis}}</span></td><td class="money">{{#if @root.valuation.costCodeSchedule.historyComplete}}{{formatMoney previous "GBP"}}{{else}}&mdash;{{/if}}</td><td class="money">{{formatMoney current "GBP"}}</td><td class="money">{{#if @root.valuation.costCodeSchedule.historyComplete}}{{formatMoney cumulative "GBP"}}{{else}}&mdash;{{/if}}</td></tr>{{/each}}
+<tr class="valuation-total"><td colspan="2">Total gross certified</td><td class="money">{{#if @root.valuation.costCodeSchedule.historyComplete}}{{formatMoney valuation.costCodeSchedule.gross.totals.previous "GBP"}}{{else}}&mdash;{{/if}}</td><td class="money">{{formatMoney valuation.costCodeSchedule.gross.totals.current "GBP"}}</td><td class="money">{{#if @root.valuation.costCodeSchedule.historyComplete}}{{formatMoney valuation.costCodeSchedule.gross.totals.cumulative "GBP"}}{{else}}&mdash;{{/if}}</td></tr>
+</tbody></table>
+{{#if valuation.costCodeSchedule.recovery}}
+<h3>Recovery / contra deductions by cost code (outside gross)</h3>
+<table class="valuation-schedule cost-code-schedule"><thead><tr><th>Cost code</th><th>Basis this certificate</th><th class="money">Previous</th><th class="money">This certificate</th><th class="money">To date</th></tr></thead><tbody>
+{{#each valuation.costCodeSchedule.recovery.rows}}<tr><td>{{costCode}}</td><td><span class="muted">{{basis}}</span></td><td class="money">{{#if @root.valuation.costCodeSchedule.historyComplete}}{{formatMoney previous "GBP"}}{{else}}&mdash;{{/if}}</td><td class="money">{{formatMoney current "GBP"}}</td><td class="money">{{#if @root.valuation.costCodeSchedule.historyComplete}}{{formatMoney cumulative "GBP"}}{{else}}&mdash;{{/if}}</td></tr>{{/each}}
+<tr class="valuation-total"><td colspan="2">Total recovery deductions</td><td class="money">{{#if @root.valuation.costCodeSchedule.historyComplete}}{{formatMoney valuation.costCodeSchedule.recovery.totals.previous "GBP"}}{{else}}&mdash;{{/if}}</td><td class="money">{{formatMoney valuation.costCodeSchedule.recovery.totals.current "GBP"}}</td><td class="money">{{#if @root.valuation.costCodeSchedule.historyComplete}}{{formatMoney valuation.costCodeSchedule.recovery.totals.cumulative "GBP"}}{{else}}&mdash;{{/if}}</td></tr>
+</tbody></table>
+{{/if}}
+{{else}}<p>{{valuation.costCodeSchedule.message}}</p>{{/if}}
+{{/if}}

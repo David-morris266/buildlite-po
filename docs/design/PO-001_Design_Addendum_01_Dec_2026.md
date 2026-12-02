@@ -736,7 +736,7 @@ Legacy single-code package (dormant):
   The second exists because the client package-grouping gap is the documented Slice 7 client-parity requirement, and it remains a **mandatory pre-activation requirement**.
 - **Excel matrix import covers plots only.** Items, stage ids and stage codes are preserved across re-import and edited in the setup panel.
 - **Not started:**
-  - Slice 5: per-code certificate attribution schedules (S9);
+  - Slice 5: per-code certificate attribution schedules (S9), now implemented in §16;
   - Slice 6: variation grouping (migration 078);
   - Slice 7: activation, client CVR parity and package grouping;
   - CE-003 recovery discovery;
@@ -865,3 +865,364 @@ Codex issued final GO for committing Slice 4. All three P1 findings are independ
 2. **Browser acceptance of the valuation-basis disclosure notices.** Actual browser acceptance of the new disclosure and prior-evidence notices remains an outstanding release requirement.
 
 **Commit.** The Product Owner authorised commit and push of the complete Slice 4 implementation, migration 077, tests and documentation. This was done from the `buildlite-V1-1` main checkout on 2 December 2026. It is not deployed, and 076 and 077 have not been run on any hosted database. Activation remains off.
+
+## 16. Slice 5 implementation record: multi-cost-code certificate attribution (2 December 2026; Codex P1 corrections §16.7; final reporting-identity correction §16.7.5; Codex final GO and commit §16.8)
+
+Slice 5 starts from the committed Slice 4 baseline `4e890f4`. The deployed application remains `068a935`, and the migration frontier is 075 hosted and 077 in the repository. Slice 5 is left uncommitted in the main checkout for independent review. Nothing has been committed, pushed, deployed or migrated on any hosted system. No email was sent, and activation is off.
+
+### 16.1 What Slice 5 delivers
+
+One contractual package keeps **one** cumulative payment certificate. Its movements are attributed to canonical cost codes as two separate schedules, gross certification and signed recovery deductions (§10 B1). Each schedule reconciles exactly, in integer pence, to the certificate's own authoritative total. The CVR's certified position per code is their combination. Retention, VAT and net payment stay package-level and are never allocated, and there are no per-code certificates.
+
+- **Reuse, no parallel ledger.** Each schedule is built from the existing frozen valuation cells, the certificate commercial lines and the existing certificate financials, through the Slice 1 identity engine (`resolveFactIdentity` in frozen mode, `buildMasterIndex`, `toPence`). The new module is `server/services/certificateCostCodeSchedule.js`, schedule version `certificate_attribution_v1`.
+- **Per-code lines.** Each line shows:
+  - previous certified;
+  - current signed movement;
+  - following cumulative;
+  - the component basis (ordered work, Variation Orders, Commercial Events, Variation Account, payment-discovered, recoveries).
+- **Source-level facts.** Every attributed amount is a fact that keeps three identities distinct:
+  - the permanent source identity (cell id, VO line id, CE id, item id);
+  - the canonical Cost Code Master identity (`costCodeId`);
+  - the reporting key and frozen code snapshot.
+
+  Facts are frozen with the schedule so consumers can re-verify it.
+- **Governed sources only.** Codes come from four sources:
+  - frozen order-line codes on cells (Slice 4);
+  - Issued VO line authority (`costCodeId`, migration 062);
+  - a Commercial Event whose cost code was recorded deliberately;
+  - the single order code of a single-code package.
+
+  The rules exclude everything else:
+  - Package display codes are never authoritative on a multi-code package.
+  - Nothing is inferred from descriptions, supplier names or coincidental amounts.
+  - Zero-value facts carry no money and are omitted.
+- **Commercial Event code selection.** Superseded by the Codex P1-1 correction (§16.7.1). A single server-owned `costCodeSelection` record, validated against the tenant's Cost Code Master, is now the only explicit provenance. Events with no selection record are not trusted on multi-code packages. Commercial Events remain optional, and CE-003 is not started.
+- **Containment.** Any fact that is unestablished, missing, unknown, cross-tenant, ambiguous or conflicting is reported as an issue with its reference, reason and amount. It is never allocated. Submission and lock of a contractual package's certificate are refused with 409 `certificate-attribution-incomplete`, naming each source, until the source records a governed code. A zero package-level difference cannot hide a code-level offset.
+- **Frozen atomically at lock.** The reconciled schedule is written into the certificate's existing immutable valuation snapshot (`payload.valuationSnapshot.costCodeAttribution`) in the same transaction as approval and lock. It is built by the same `prepareApprovalInputs` that revalidates the certificate at lock. There is no migration.
+- **History.** Previous and cumulative positions come only from verified frozen schedules of earlier Locked certificates. If any earlier certificate lacks one (pre-Slice 5 history), previous and cumulative are recorded as unavailable (`history.complete = false`). Current amounts remain complete. Locked certificates are never rewritten.
+- **Verification before adoption.** `verifyFrozenCertificateSchedule` checks:
+  - the version;
+  - that the facts are well-formed;
+  - that each schedule reconciles to the certificate's frozen gross and recovery totals;
+  - that ordered-work facts equal the frozen matrix gross;
+  - that each code line equals its facts;
+  - that combined equals gross plus recovery.
+
+  Unverifiable evidence is presented as unavailable, never as reconciled. The Codex P1-2 correction (§16.7.2) extends verification to corroborate every fact against independently frozen evidence and verified earlier history.
+- **Legacy unchanged.** Legacy packages freeze no schedule and keep the established single-code CVR path. A single-code contractual package freezes a one-line schedule and shows no breakdown.
+
+### 16.2 CVR adoption
+
+`buildCertifiedByCostCode` adopts a contractual package's approved certificates per code only from verified frozen schedules (combined gross + recovery). This removes the Slice 3 multi-code blocker exactly where a valid schedule exists:
+
+- A multi-code certificate without a schedule still blocks the close (`contract-multi-code-certificate-attribution-unavailable`).
+- A schedule that fails verification blocks the close (`contract-certificate-attribution-not-reconciled`).
+- A single-code contractual certificate without a schedule keeps the single-code treatment.
+
+The certified evidence drill-down (`cvrCommercialEvidence`) lists one item per certificate per code from the same adopted amounts, so evidence totals reconcile per code.
+
+Verified by database-backed tests:
+
+- each code receives only its attributable certification;
+- corrections and recoveries reduce the correct codes;
+- joined orders are certified once per code;
+- gross and recovery are not double-counted;
+- no residual is allocated.
+
+Site Start Budget, Uncommitted, System Forecast, Commercial Adjustment, Final Forecast and Cost to Complete are unchanged by certification.
+
+### 16.3 Certificate panel and PDF
+
+- **Client.** The new `CertificateCostCodeBreakdown` component shows the gross and recovery tables by code, with previous, this certificate and to date. Where it appears:
+  - Locked certificates show the frozen schedule.
+  - Reconcile, release and submitted stages show the server's live preview, with each unattributed source named and the blocked state stated.
+  - Single-code and legacy certificates show nothing.
+  - A schedule that does not match the certificate totals is flagged and not relied upon.
+- **PDF.** The certificate valuation schedule partial adds "Gross certified by cost code" and a separate recovery table. They render only for multi-code certificates, from the verified frozen schedule (`presentCertificateCostCodeSchedule`). Unavailable history shows dashes, and unverifiable evidence shows an explicit unavailability statement. The existing valuation schedule and its rounding and basis-change bridges are unchanged.
+
+### 16.4 Persistence
+
+There is no migration, and the frontier stays at 077; 078 was not implemented. The schedule reuses the existing frozen valuation snapshot written at lock. It needs no new table, column, constraint or trigger.
+
+### 16.5 Verification (independent literals in `test/fixtures/test002ExpectedResults.js`)
+
+The new suite `server/test/po001CertificateAttribution.test.js` has 18 tests: 10 pure engine and template tests, and 8 database-backed tests through the real API on the guarded local test database, run sequentially.
+
+| Scenario | Expected (independent) | Actual |
+|---|---|---|
+| S17 | gross 100,000; recovery −3,000; combined 97,000 (5510 60,000; 5520 37,000); net before VAT 92,000 | equal; a display-fallback recovery is refused with 409 `certificate-attribution-incomplete` |
+| S21 | three £16,666.67 cells; gross and 5510 schedule 50,000.01; no penny adjustment | equal; three facts, difference 0 |
+| Six-code example | previous 505,000; current 195,000; cumulative 700,000; retention 9,750; net before VAT 185,250; per code as briefed | equal through two locked certificates, PDF payload and CVR close (certified per code = cumulative; evidence reconciled) |
+| Corrections | C1 140,000 (5510 90,000; 5110 50,000); C2 62,500 (5510 −2,500; 5110 −5,000; 5520 +70,000); cumulative 202,500 | equal; budgets, forecasts and cost to complete unchanged |
+| Joined order | gross 150,000 (5510 50,000; 5520 100,000); commitment 5510 100,000, 5520 150,000 | equal; one membership, one certificate |
+| Fencing | 6,804.59 → −400 → +1,600 on 5545; cumulative 8,004.59; no Payment Authority | equal; no breakdown clutter |
+| S9 | certificate 1 5510 90,000; 5520 70,000; 5110 50,000 unchanged after cost-code rename/deactivation and matrix label revision | equal; locked row, API and PDF payload unchanged |
+
+Also verified:
+
+- multiple methods and sources in one code;
+- zero-net certificates with code offsets;
+- missing, unknown, cross-tenant and contradictory attribution;
+- inactive historical codes;
+- stale, concurrent and replayed approval (frozen exactly once);
+- tampered frozen evidence;
+- legacy parity.
+
+TEST-002 changes:
+
+- S9 is now executable (Slice 5).
+- S12, S17 and S21 notes record the Slice 5 coverage.
+- S5–S8, S11 and S26–S29 (Slice 6) and S25 (Slice 7) remain todos and are not reported as passing.
+- The Slice 5 examples are separate exports, so the S1–S29 inventory is unchanged.
+
+**Regression (sequential, guarded local test database).**
+
+- The targeted server set ran 483 tests: 463 passed, 8 failed, 12 todo. It covered all `po001*` tests, TEST-002, all `paymentCertificate*` and `commercialEvent*` tests, commercial documents, the CVR close engine, formulas, commercial close and evidence, draft live evidence, expected liability close, period approve snapshot and cost-code attribution.
+- The 8 failures are baseline (TEST-003): route test 27 and seven `paymentCertificateValuationSchedule` mock tests ("Unexpected query: SELECT id,name FROM clients"). The same 8 failed identically on a clean `4e890f4` checkout.
+- The new suite passed 18/18.
+- Client: the new breakdown tests, `PaymentCertificateLockedRecord`, `PaymentCertificateDetail` and the server mapper tests passed 37/37. The Vite production build succeeded.
+
+### 16.6 Dependencies, limitations and remaining pre-activation requirements
+
+- **Slice 6 dependency.** Variation Account items and payment-discovered items carry only the package display code today. On a multi-code package they are refused as unestablished, with an actionable reason. Their governed codes arrive with Slice 6 allocation lines (migration 078). Single-code packages are unaffected.
+- **Client CVR parity gap (Slice 7).** The server CVR close adopts the schedules. Client-side CVR draft presentation and package grouping for contractual packages remain the documented Slice 7 parity requirement.
+- **Browser verification.** The breakdown panel is verified by jsdom component tests and the PDF partial by render tests. It has not been exercised in a real browser: the client cannot yet open a contractual package without the Slice 7 grouping (§15.6). Browser acceptance is therefore an outstanding release requirement, alongside the Slice 4 disclosure notices.
+- **Pre-activation requirements (all outstanding):**
+  - client contractual package identity and financial parity (Slice 7);
+  - complete certificate cost-code attribution, including Slice 6 Variation Account and payment-discovered codes;
+  - governed recovery attribution in hosted data (legacy events lack provenance);
+  - capability-aware rollback (S25);
+  - the mandatory hosted certificate-history inventory (§15.8);
+  - browser acceptance of the disclosure notices and the cost-code breakdown.
+- **Unchanged:** both notice dispatch suspensions remain enabled; Wave C3 remains paused; contractual notice Slice 4 and CE-003 are out of scope. TEST-003 baseline failures are recorded, not repaired.
+
+### 16.7 Codex P1 corrections: commercial integrity (2 December 2026; P1-1 and original P1-2 accepted by Codex; final correction §16.7.5)
+
+Codex returned STOP on two P1 findings. Both are corrected within Slice 5, with no migration, no new payment authority and no weakened guard. The accepted areas (S17, the six-code example, S21, fencing, joined orders, authority, rounding, no migration) are not reopened.
+
+#### 16.7.1 P1-1: Commercial Event cost-code provenance could be forged
+
+**Root cause.**
+
+- The Commercial Event mapper spreads the stored payload into the event document.
+- Draft update preserved arbitrary client payload keys, including a nested `payload` object.
+- `governedEventCode` trusted `costCodeProvenance` from that payload, plus a heuristic that treated "code differs from the package display code" as deliberate.
+- Create treated any supplied code as explicit, although the client resends `costCode` on every edit.
+
+**Original reproduction.** A PUT of `{ payload: { costCodeProvenance: 'explicit' } }` to a legacy recovery without provenance made that recovery governed. Its package display code was then attributed on a multi-code package, and submission succeeded.
+
+**Correction (`server/services/commercialEventRepository.js`, `certificateCostCodeSchedule.js`).**
+
+- **One server-owned record.** Provenance now lives only in the top-level stored field `payload.costCodeSelection`: `{ provenance, costCodeId, costCodeKey, selectedBy, selectedAt }`.
+- **Client fields stripped everywhere.** `costCodeSelection`, `costCodeProvenance` and `selectCostCode` are removed recursively, at every depth and inside arrays, from client input. This applies on create, draft update, nested payload merges, linked recovery and import. The client cannot write the record by any path.
+- **Explicit requires a deliberate, validated selection.** One of the following must be present:
+  - an explicit `selectCostCode` instruction;
+  - on create or edit, a supplied code whose normalised key differs from the package or existing code;
+  - on linked recovery, a supplied `costCode`.
+
+  The code must resolve to exactly one active code in the authenticated tenant's Cost Code Master, and the record stores its canonical `costCodeId`. An invalid or other-tenant code given as an instruction is refused with 400 ("…is not an active cost code in this company's Cost Code Master."). An unresolvable incidental code stays `unverified`.
+- **No promotion by edits.** Unrelated edits keep the existing record, or its absence. Resending the inherited code is not a selection. A legacy event without a record stays unconfirmed.
+- **Consumer.** `governedEventCode` accepts a Commercial Event on a multi-code package only when all of these hold:
+  - the record is `explicit`;
+  - it carries a `costCodeId`;
+  - the event's current code normalises to the selected key.
+
+  Otherwise the event is contained with "Commercial Event X has no confirmed cost code selection on this multi-code package. Select the cost code this recovery/event belongs to." Single-code packages keep the sole order code.
+- **No bypass.** Submit and lock both rebuild attribution from current records through `prepareApprovalInputs`. A selection lost after submission is therefore refused at lock with 409 `certificate-attribution-incomplete`, and nothing is frozen.
+
+**Corrected outcome.** Codex's exact reproduction, top-level forgeries, deeper nested and array forgeries, and merge paths all leave the legacy recovery unconfirmed with nothing stored. It stays unreconciled, and submission returns 409 `certificate-attribution-incomplete`, naming the event with the actionable message above.
+
+#### 16.7.2 P1-2: the verifier did not corroborate independent frozen evidence
+
+**Root cause.** `verifyFrozenCertificateSchedule` checked schedule lines only against the facts embedded in the same schedule. A schedule and its facts altered together could pass. Codex's example swapped 5510 £60,000 and 5520 £40,000 to 40,000 and 60,000: it still balanced to the £100,000 gross and verified.
+
+**Correction: corroboration approach.**
+
+- **Additional evidence frozen atomically.** At lock, `prepareApprovalInputs` writes `attributionSourceEvidence` (version `certificate_attribution_sources_v1`) into the same immutable valuation snapshot and transaction as the schedule. It is captured from the source records, independently of attribution:
+  - client and package scope;
+  - the package's order codes (`costCodeId`, key, snapshot);
+  - for each certified commercial line, its source identity, type, basis, canonical code and source version: Issued VO lines from VO line authority, and Commercial Events only with an explicit selection.
+
+  There is no parallel ledger and no migration.
+- **Verification (`corroborateFacts`).** Each fact must agree with frozen evidence that the schedule does not control:
+  - *Scope:* the evidence and schedule tenant and package equal the certificate's. The CVR also checks the contract context's tenant.
+  - *Identity:* each (schedule, source, id) is unique. Each fact's reporting code normalises to its key. Each key has exactly one canonical `costCodeId`.
+  - *Ordered work:* the facts correspond one-to-one with the non-zero frozen valuation cells, matching cell id, signed amount, `costCodeId` and frozen reporting code.
+  - *Commercial lines (VO lines, Commercial Events, recoveries):* the facts correspond one-to-one with the frozen certificate commercial lines, matching signed amount and gross-versus-recovery class. They also match the frozen source evidence (id, `costCodeId`, key), or the sole order code on a single-code package.
+  - *Variation Account and payment-discovered items:* accepted only with the sole order code. Their gross is corroborated against the frozen `commercialEventGrossThisCertificate` (see limitations).
+  - *Unsupported sources* are rejected.
+- **History (`verifyHistory`).**
+  - Incomplete history must record previous and cumulative as null.
+  - Cumulative must equal previous plus current, per line and in total.
+  - Previous must equal the sums of earlier Locked certificates' current movements, and those certificates must themselves verify.
+  - No code present earlier may be dropped.
+  - A schedule that claims complete history over unverifiable priors is rejected.
+  - Unavailable history stays unavailable.
+- **Consumers.** The CVR (`addContractCertificates`), the certificate API (`costCodeAttributionVerification` on Locked rows) and the PDF (`presentCertificateCostCodeSchedule`) use only verified schedules. A contradicted schedule blocks the CVR close (`contract-certificate-attribution-not-reconciled`). The PDF prints an unavailability statement. The Locked panel shows "Cost-code breakdown unavailable: … No allocation has been inferred." with no tables. Previous and to-date figures show only when the server verified history. Locked certificates are never rewritten.
+
+**Corrected outcome.** The 60k/40k swap is refused because the 5510 fact contradicts the frozen cell evidence. The other tampering cases below are refused the same way.
+
+#### 16.7.3 Verification
+
+The suite `server/test/po001CertificateAttribution.test.js` now has 29 tests, all passing: 14 pure tests with independent literals, and 15 database-backed tests through the real API on the guarded local test database, run sequentially.
+
+- **P1-1 (database, through the API):**
+  - Codex's exact reproduction;
+  - top-level, nested, array and merge-path forgeries;
+  - legacy absent provenance;
+  - the package-default record;
+  - an inherited display code that is not a selection;
+  - unrelated edits that preserve state;
+  - a deliberate valid selection carrying the canonical `costCodeId`;
+  - invalid and cross-tenant selections refused (a temporary second tenant owns 5599);
+  - linked recovery: valid code explicit, invalid code and other-tenant code refused, no code defaulting to the package;
+  - lock refusing a selection lost after submission;
+  - single-code legacy compatibility.
+- **P1-2 (pure, independent literals):**
+  - the 60k/40k swap;
+  - schedule and facts altered together;
+  - offsetting misallocation;
+  - correct display code with the wrong canonical id;
+  - wrong reporting code;
+  - duplicate sources;
+  - gross and recovery that balance but misattribute or misclassify;
+  - wrong scope;
+  - no source evidence;
+  - wrong previous and cumulative;
+  - invented history over missing priors;
+  - signed corrections and zero-net certificates;
+  - inactive historical codes;
+  - the six-code example verified against its earlier certificate;
+  - single-code parity;
+  - PDF rejected-evidence presentation.
+- **P1-2 (database):** a Locked certificate whose frozen schedule and facts were altered together in the row (to balance but contradict the frozen cells) is blocked in the CVR close and reported `ok: false` by the API. The PDF shows it as unavailable. S9 covers live renaming and deactivation after lock, and the joined-order test covers joined orders.
+- **Retained acceptance:** the original Slice 5 tests (S17, S21, six-code, corrections, joined order, fencing 6,804.59 → −400 → +1,600, S9, stale and replayed approval, legacy) pass unchanged in substance. S17 now uses the server-owned selection.
+- **Client:** the breakdown tests add rejected and absent verification (unavailable, no tables) and unverified history (dashes). Results are below.
+
+**Regression (sequential, guarded local test database).**
+
+- The targeted server set ran 498 tests: 476 passed, 10 failed, 12 todo. It covered all `po001*` tests, TEST-002, all `paymentCertificate*`, `commercialEvent*` and `cvrCommercial*` tests, commercial documents, the CVR close engine and formulas, draft live evidence, expected liability close, period approve snapshot and cost-code attribution.
+- All 10 failures are baseline and fail identically on a clean `4e890f4` checkout. Eight are TEST-003 (route test 27 and seven `paymentCertificateValuationSchedule` mock tests). Two are `cvrCommercialHierarchyAuthority` tests ("Permission required: cvr.submit"; label assertion); this set was added to the targeted run for this correction.
+- The new suite passed 29/29.
+- Client: `CertificateCostCodeBreakdown`, `PaymentCertificateLockedRecord`, `PaymentCertificateDetail` and the server mapper tests passed 39/39. The Vite production build succeeded.
+
+#### 16.7.4 Persistence, migration and limitations
+
+- **Persistence.** There is no migration, and the frontier stays at 077. `costCodeSelection` lives in the existing Commercial Event `payload` JSONB. `attributionSourceEvidence` lives in the existing certificate valuation snapshot, frozen in the lock transaction.
+- **Existing data.** Hosted Commercial Events have no selection record, so on multi-code packages they stay unconfirmed until a QS selects the code. Single-code packages are unaffected. No existing Locked certificate carries a Slice 5 schedule, so none is affected.
+- **Limitations.**
+  - Variation Account and payment-discovered gross is corroborated in aggregate against the frozen commercial gross, not per item. Such items are accepted only on single-code packages until Slice 6 allocation lines exist.
+  - The CVR tenant check relies on the contract context's `clientId`.
+  - Browser acceptance of the Slice 4 disclosures and the Slice 5 breakdown remains outstanding.
+- **Retained pre-activation safeguards (all outstanding):**
+  - client contractual package identity and financial parity (Slice 7);
+  - complete certificate cost-code attribution;
+  - governed recovery attribution in hosted data;
+  - Slice 6 Variation Account and payment-discovered attribution;
+  - capability-aware rollback (S25);
+  - the mandatory guarded read-only hosted certificate-history inventory (not started);
+  - actual browser acceptance of the Slice 4 disclosure notices and the Slice 5 breakdown.
+- **Unchanged:**
+  - Activation is off, and both notice dispatch suspensions remain enabled.
+  - Wave C3 remains paused.
+  - Contractual notice Slice 4, CE-003 discovery, Slice 6, migration 078 and Slice 7 were not started.
+  - TEST-003 baseline failures are recorded, not repaired.
+
+#### 16.7.5 Final P1-2 correction: reporting-row identity (2 December 2026; accepted by Codex final GO, §16.8)
+
+Codex accepted P1-1 and the original P1-2 corrections, then returned STOP on one remaining reporting-identity defect.
+
+**Root cause.** `verifyScheduleInternals` matched reporting rows to facts by `costCodeKey` and amount only. A row's `costCode` (display code) and `costCodeId` (canonical identity) were never compared with the corroborated facts. Previous-position labels were also taken from the persisted rows of earlier certificates.
+
+**Original reproduction (Codex, isolated local fixture).**
+
+- Frozen cells and facts stayed 5510 £60,000 and 5520 £40,000.
+- Only the 5510 gross row's display code and canonical ID were changed to 5520.
+- The API returned `ok: true, historyVerified: true`.
+- The PDF showed 5520 £60,000 and 5520 £40,000.
+- The CVR raised no blocker.
+
+This was deliberate corruption of a fixture, not a client write path.
+
+**Correction (`server/services/certificateCostCodeSchedule.js`; no schema or persistence change).**
+
+- **Identities derived from frozen evidence.** Verification derives, per key, the set of (canonical `costCodeId`, frozen reporting `costCode`) pairs carried by the corroborated frozen facts. Those facts are already checked against frozen cells and frozen source evidence. Labels for rows with only historical movement now come from earlier certificates' verified facts, not their persisted rows.
+- **Every reporting row is checked.** `verifyReportingIdentities` covers gross, recovery and combined rows. Each row's pair must equal a pair carried by:
+  - this certificate's verified facts for that key; or
+  - for a row with only historical movement, the verified facts of the earlier Locked certificates.
+
+  A contradiction rejects the whole schedule: "the {kind} reporting row for cost code X contradicts the canonical identity or frozen reporting code of its verified source facts". A row with no corroborating fact is rejected when history is verified.
+- **History-only rows when history is unverified.** If earlier certificates are not supplied, a row with no current movement cannot be corroborated. It carries no presentable amount and is withheld (`unverifiedKeys`). The PDF omits it, and the client shows such rows only when the server verified history.
+- **No live labels.** Live Cost Code Master labels are never consulted. A valid frozen identity survives live renaming or deactivation.
+- **CVR.** The CVR keeps adopting numeric keys only. A schedule that fails identity verification is not adopted, and the close is blocked (`contract-certificate-attribution-not-reconciled`).
+
+**Corrected outcome.** Codex's exact challenge now returns `ok: false` from the API with the contradiction reason. The PDF states "Cost-code breakdown unavailable … No allocation has been inferred." with no rows. The CVR close is blocked, and restoring the frozen evidence verifies again.
+
+**Targeted tests.**
+
+- **Pure test (independent literals):**
+  - Codex's challenge;
+  - correct amount and key with a wrong canonical ID;
+  - a wrong reporting code (another code's label, or a label never frozen);
+  - both changed together;
+  - a null ID.
+
+  These run across gross, recovery and combined rows. They also cover:
+  - historical-only rows contradicting earlier facts, in gross, recovery and combined;
+  - historical-only rows withheld when history is unverified;
+  - an orphan row;
+  - a valid certificate 2 built from a cell frozen after a label revision, whose historical 5520 row keeps certificate 1's frozen identity (previous 40,000, current 0, cumulative 40,000).
+- **Database-backed test through the API:**
+  - Certificate 1 is 5510 £60,000 and 5520 £40,000.
+  - 5520 is then renamed and deactivated live.
+  - Certificate 2 moves 5510 by £20,000 only.
+  - Both certificates verify, with the frozen 5520 identity preserved. The PDF shows 5510 60,000 / 20,000 / 80,000 and 5520 40,000 / 0 / 40,000, and the CVR certifies 5510 80,000 and 5520 40,000.
+  - Six row-identity challenges are then applied in the row and each restored afterwards: Codex's exact challenge; ID only; code only; a combined row; a historical-only gross row; a historical-only combined row. Each gives API `ok: false`, PDF unavailable, a CVR `contract-certificate-attribution-not-reconciled` blocker and a close that is not ready.
+- **Client:** a historical-only row is shown only when the server verified history.
+
+**Results (sequential, guarded local test database).**
+
+- Attribution suite: 31/31 passed (15 pure, 16 database-backed).
+- Targeted set: 161 tests, 149 passed, 0 failed, 12 explicit TEST-002 todos. It covered `po001*`, TEST-002, the CVR close engine, CVR commercial close and evidence, and commercial documents.
+- Client: breakdown, Locked record, certificate detail and server mapper tests passed 40/40.
+
+Existing financial results and accepted safeguards are unchanged, there is no migration, and all retained pre-activation and release requirements in §16.7.4 stand.
+
+### 16.8 Slice 5 independent acceptance (Codex final GO, 2 December 2026)
+
+Codex issued final GO for committing Slice 5. Both original P1 findings and the subsequent reporting-identity defect are resolved:
+
+- Commercial Event cost-code provenance forgery is blocked.
+- Frozen attribution is corroborated against independent frozen source evidence.
+- Each reporting row's canonical identity and frozen reporting code are verified.
+- Gross, recovery and combined schedules remain separately governed.
+- Rows with only previous movement use verified historical facts.
+- Unavailable historical attribution is withheld, never represented as zero.
+- Valid frozen identities survive live renaming and deactivation.
+
+The final reporting-identity challenge gives an API verification of `ok: false`, an explicitly unavailable PDF breakdown, the CVR blocker `contract-certificate-attribution-not-reconciled`, and a blocked authoritative CVR close.
+
+**Independent tests.**
+
+- Attribution suite: 31/31.
+- Additional original-reproduction test: 1/1.
+- Focused client tests: 12/12.
+- Diff check passed.
+- No material regression was identified, and no additional migration is required.
+
+**Commit.** Slice 5 (implementation, tests and documentation) is committed and pushed from `buildlite-V1-1` on 2 December 2026, with no migration; the frontier is 077 in the repository and 075 on hosted. It is not deployed, activation is off, and both notice dispatch suspensions remain enabled. Wave C3 remains paused, and contractual notice Slice 4 and CE-003 discovery are out of scope.
+
+**Next development assignment (not commenced):** PO-001 Slice 6, multi-cost-code variation grouping and governed Variation Account and payment-discovered attribution, including planned migration 078. It starts only on its separate implementation prompt.
+
+- **Outstanding release and pre-activation requirements (all retained):**
+  - client contractual package identity and financial parity (Slice 7);
+  - complete governed Variation Account and payment-discovered attribution (Slice 6, migration 078);
+  - governed recovery attribution in hosted data;
+  - capability-aware rollback (S25);
+  - a MANDATORY guarded read-only hosted certificate-history inventory before deploying the new rounding methodology (not started);
+  - actual browser acceptance of the Slice 4 valuation-basis disclosures;
+  - actual browser acceptance of the Slice 5 certificate breakdown;
+  - the remaining TEST-002 acceptance scenarios;
+  - full end-to-end independent hosted UAT.
+
+CE-003 (proactive responsibility and contra-charge recovery) remains an outstanding commercial launch requirement. Its focused discovery review is scheduled after PO-001.

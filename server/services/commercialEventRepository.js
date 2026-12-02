@@ -42,6 +42,8 @@ const {
   developmentExistsForClient,
 } = require("./packageRepository");
 const { parseSubcontractOrderKey } = require("./packageKey");
+const { CE_CODE_PROVENANCE } = require("./certificateCostCodeSchedule");
+const { normaliseCostCodeKey } = require("./cvrCloseFormulas");
 
 function isUniqueViolation(err) {
   return err && err.code === "23505";
@@ -320,8 +322,64 @@ function normalizeCreateDocument(body = {}, packageRow, developmentId, actor = n
     recoveryStatus: treated.recoveryStatus || "notApplicable",
     createdBy: actor,
     updatedBy: actor,
-    payload: extractPayloadFromDocument(treated),
+    // PO-001 Slice 5: client-supplied provenance is stripped at every nesting level; the
+    // server-owned cost-code selection record is written by the caller (see below).
+    payload: stripServerOwnedCostCodeFields(extractPayloadFromDocument(treated)),
   };
+}
+
+// PO-001 Slice 5 (Codex P1-1): cost-code provenance is exclusively server-owned. The only
+// authoritative representation is the top-level payload record `costCodeSelection`, written
+// here from a deliberate, validated selection. Any client-supplied provenance, selection
+// record or selection instruction is removed at every nesting level before persistence.
+const SERVER_OWNED_COST_CODE_FIELDS = new Set(["costCodeSelection", "costCodeProvenance", "selectCostCode"]);
+function stripServerOwnedCostCodeFields(value, depth = 0) {
+  if (depth > 32 || value == null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => stripServerOwnedCostCodeFields(item, depth + 1));
+  const next = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (SERVER_OWNED_COST_CODE_FIELDS.has(key)) continue;
+    next[key] = stripServerOwnedCostCodeFields(item, depth + 1);
+  }
+  return next;
+}
+
+// Resolves a selected code against this tenant's canonical Cost Code Master: exactly one
+// active record by normalised code. Another tenant's codes are never visible here.
+async function resolveTenantCostCode(dbClient, clientId, costCode) {
+  const key = normaliseCostCodeKey(costCode);
+  if (!key) return null;
+  const { rows } = await (dbClient || { query }).query(
+    "SELECT id, code FROM cost_codes WHERE client_id = $1 AND lower(code) = lower($2) AND is_active = true",
+    [clientId, key]
+  );
+  return rows.length === 1 ? { costCodeId: rows[0].id, costCodeKey: normaliseCostCodeKey(rows[0].code) } : null;
+}
+
+const selectionRecord = (provenance, resolved, actor) => ({
+  provenance,
+  costCodeId: resolved?.costCodeId || null,
+  costCodeKey: resolved?.costCodeKey || null,
+  selectedBy: actor || null,
+  selectedAt: new Date().toISOString(),
+});
+
+// A deliberate selection is an explicit `selectCostCode` instruction, or recording a code that
+// differs from the default it would otherwise carry. An unchanged or defaulted code is not a
+// selection, so unrelated edits never promote legacy or inherited provenance.
+async function decideCostCodeSelection(dbClient, clientId, { instruction, suppliedCode, defaultCode, existingSelection = undefined, actor }) {
+  const instructed = String(instruction ?? "").trim();
+  const supplied = String(suppliedCode ?? "").trim();
+  const candidate = instructed || (supplied && normaliseCostCodeKey(supplied) !== normaliseCostCodeKey(defaultCode) ? supplied : "");
+  if (!candidate) {
+    return { ok: true, costCode: null, selection: existingSelection !== undefined ? existingSelection : selectionRecord(CE_CODE_PROVENANCE.packageDefault, null, actor) };
+  }
+  const resolved = await resolveTenantCostCode(dbClient, clientId, candidate);
+  if (!resolved) {
+    if (instructed) return { ok: false, status: 400, message: `Cost code ${candidate} is not an active cost code in this company's Cost Code Master.` };
+    return { ok: true, costCode: null, selection: selectionRecord(CE_CODE_PROVENANCE.unverified, null, actor) };
+  }
+  return { ok: true, costCode: instructed ? candidate : null, selection: selectionRecord(CE_CODE_PROVENANCE.explicit, resolved, actor) };
 }
 
 function documentToInsertParams(document, { clientId, eventNumber, id }) {
@@ -518,6 +576,15 @@ async function createCommercialEvent(clientId, body = {}, { actor = null, auth =
     developmentId,
     actor
   );
+  const decided = await decideCostCodeSelection(null, clientId, {
+    instruction: authoritativeBody.selectCostCode,
+    suppliedCode: authoritativeBody.costCode,
+    defaultCode: packageResolution.packageRow.cost_code,
+    actor,
+  });
+  if (!decided.ok) return decided;
+  if (decided.costCode) document.costCode = decided.costCode;
+  document.payload = { ...document.payload, costCodeSelection: decided.selection };
 
   const db = await pool.connect();
   try {
@@ -611,6 +678,15 @@ async function updateCommercialEventDraft(
   );
 
   const nextValue = patch.value != null ? Number(treated.value) : existing.value;
+  const costCodeDecision = await decideCostCodeSelection(null, clientId, {
+    instruction: patch.selectCostCode,
+    suppliedCode: patch.costCode,
+    defaultCode: existing.costCode,
+    existingSelection: existing.costCodeSelection ?? null,
+    actor,
+  });
+  if (!costCodeDecision.ok) return costCodeDecision;
+  const nextCostCode = costCodeDecision.costCode || patch.costCode || existing.costCode || "";
   const nextFinancialTreatment =
     treated.financialTreatment ?? existing.financialTreatment ?? null;
   const nextRelationshipType = treated.relationshipType ?? existing.relationshipType ?? null;
@@ -674,10 +750,12 @@ async function updateCommercialEventDraft(
           : existing.potentialContraChargeNotes,
         patch.poNumber ?? existing.poNumber ?? "",
         patch.supplierId ?? existing.supplierId ?? "",
-        patch.costCode ?? existing.costCode ?? "",
+        nextCostCode,
         JSON.stringify({
-          ...extractPayloadFromDocument(existing),
-          ...extractPayloadFromDocument(patch),
+          ...stripServerOwnedCostCodeFields(extractPayloadFromDocument(existing)),
+          ...stripServerOwnedCostCodeFields(extractPayloadFromDocument(patch)),
+          // PO-001 Slice 5 (Codex P1-1): the server-owned selection record only.
+          ...(costCodeDecision.selection ? { costCodeSelection: costCodeDecision.selection } : {}),
         }),
         actor,
         id,
@@ -962,7 +1040,7 @@ async function dismissPotentialContraCharge(
 async function createLinkedRecoveryFromOrigin(
   clientId,
   originEventId,
-  { recoveryPackageId, recoveryPackageUuid = null, actor = null, comment = "" } = {},
+  { recoveryPackageId, recoveryPackageUuid = null, actor = null, comment = "", costCode = null } = {},
   options = {}
 ) {
   assertServicePermission(options.auth, PERMISSIONS.CE_EDIT);
@@ -1030,6 +1108,13 @@ async function createLinkedRecoveryFromOrigin(
 
     const recoveryPackageRow = recoveryResolution.packageRow;
     const parsedPackage = parseSubcontractOrderKey(recoveryPackageId);
+    // A recovery cost code supplied here is a deliberate selection: it must be one of this
+    // company's active cost codes; otherwise the package default is recorded as such.
+    const recoverySelection = await decideCostCodeSelection(db, clientId, { instruction: costCode, actor });
+    if (!recoverySelection.ok) {
+      await db.query("ROLLBACK");
+      return recoverySelection;
+    }
     const recoveryId = generateCommercialEventId();
     const recoveryEventNumber = await allocateNextEventNumber(db, clientId);
     const absoluteOriginValue = Math.abs(Number(origin.value) || 0);
@@ -1061,10 +1146,13 @@ async function createLinkedRecoveryFromOrigin(
       recoveryStatus: "notApplicable",
       poNumber: "",
       supplierId: parsedPackage?.supplierId || recoveryPackageRow.supplier_id,
-      costCode: parsedPackage?.costCode || recoveryPackageRow.cost_code,
+      // PO-001 Slice 5 (§14.3): a deliberately recorded recovery cost code is governed
+      // evidence; the package display-code fallback is recorded as such and is never
+      // authoritative attribution on a multi-code contractual package.
+      costCode: String(costCode ?? "").trim() || parsedPackage?.costCode || recoveryPackageRow.cost_code,
       createdBy: actor,
       updatedBy: actor,
-      payload: {},
+      payload: { costCodeSelection: recoverySelection.selection },
     };
 
     const recoveryParams = documentToInsertParams(recoveryDocument, {
@@ -1260,6 +1348,8 @@ async function importCommercialEvents(clientId, { developmentId, events = [] } =
         rawEvent.createdBy || rawEvent.raisedBy || null,
         { forImport: true }
       );
+      // Imported events never carry confirmed provenance (development-only import route).
+      document.payload = { ...document.payload, costCodeSelection: selectionRecord(document.costCode ? CE_CODE_PROVENANCE.unverified : CE_CODE_PROVENANCE.packageDefault, null, null) };
 
       const insertParams = documentToInsertParams(document, {
         clientId,

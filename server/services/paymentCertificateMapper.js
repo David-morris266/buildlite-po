@@ -100,6 +100,14 @@ function rowToDocument(row, auditRows = [], extras = {}) {
     retentionRate: frozen.retentionRate,
     vatRate: frozen.vatRate,
     totals: extras.totals || (row.status === "locked" ? frozen : null),
+    // PO-001 Slice 5: a Locked certificate presents only its frozen cost-code schedule; a
+    // draft or submitted one carries the live preview that will be frozen at lock.
+    costCodeAttribution: row.status === "locked"
+      ? payload.valuationSnapshot?.costCodeAttribution || null
+      : extras.costCodeAttribution || null,
+    // Locked only: verification against independent frozen evidence (Codex P1-2). Absent
+    // means unverified; the client presents no breakdown unless ok is true.
+    costCodeAttributionVerification: row.status === "locked" ? extras.costCodeAttributionVerification || null : null,
     valuationUnavailableReason: extras.errors?.[0] || null,
     version: row.version,
     createdAt: toIso(row.created_at),

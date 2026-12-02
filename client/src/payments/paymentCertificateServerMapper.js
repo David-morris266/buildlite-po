@@ -90,6 +90,8 @@ export function normalizeServerPaymentCertificate(document) {
     submissionGoverningTermsSnapshot: document.submissionGoverningTermsSnapshot || document.submission_governing_terms_snapshot || null,
     lockedGoverningTermsSnapshot: document.lockedGoverningTermsSnapshot || document.locked_governing_terms_snapshot || null,
     sourceAuthority: document.sourceAuthority || document.source_authority || null,
+    costCodeAttribution: document.costCodeAttribution || document.cost_code_attribution || null,
+    costCodeAttributionVerification: document.costCodeAttributionVerification || null,
     paymentDiscoveredItems: Array.isArray(document.paymentDiscoveredItems)
       ? document.paymentDiscoveredItems
       : Array.isArray(document.payment_discovered_items)

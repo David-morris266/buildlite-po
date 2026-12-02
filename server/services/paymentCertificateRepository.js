@@ -255,6 +255,55 @@ async function loadVariationOrdersByIds(clientId, ids, dbClient = null) {
   return map;
 }
 
+// PO-001 Slice 5: certificate value lines in the order the valuation totals them.
+function certificateValueLines(payload, paymentDiscoveredItems, variationAssessments) {
+  return [
+    ...payload.commercialLines,
+    ...paymentDiscoveredItems.map((item) => ({ id: `payment-discovered:${item.id}`, lineType: 'valueInclusion', sourceType: 'paymentDiscovered', amountThisCertificate: item.signedAmount, description: item.description })),
+    ...variationAssessments.map((item) => ({ id: `variation-assessment:${item.id}`, lineType: 'valueInclusion', sourceType: 'variationAccountAssessment', amountThisCertificate: item.currentAssessment, description: 'Variation Account assessment' })),
+  ];
+}
+
+// PO-001 Slice 5: per-cost-code gross and recovery schedules for a contractual package's
+// certificate, from governed source-level evidence. Legacy packages return null and keep
+// their existing behaviour exactly.
+async function buildCostCodeAttribution(dbClient, {
+  clientId, packageId, pkg, valuationContext, valuation, commercialLines, eventsById = null, variationOrdersById = null,
+  variationAssessments = [], paymentDiscoveredItems = [], locked = [], certificateNumber = null,
+}) {
+  if (!valuationContext?.contract || !valuation) return null;
+  const schedules = require("./certificateCostCodeSchedule");
+  const { loadTenantCostCodeMaster } = require("./costCodeAttribution");
+  const sourceLines = commercialLines.filter((line) => line.commercialEventId || line.variationOrderId);
+  const events = eventsById || await loadEventsByIds(clientId, packageId, [...new Set(sourceLines.filter((line) => line.sourceType !== "variationOrder").map((line) => line.commercialEventId).filter(Boolean))], dbClient);
+  const variationOrders = variationOrdersById || await loadVariationOrdersByIds(clientId, [...new Set(sourceLines.filter((line) => line.sourceType === "variationOrder").map((line) => line.variationOrderId).filter(Boolean))], dbClient);
+  const packageCodes = require("./measuredValuation").orderLineCodes(valuationContext.contractLines || []);
+  const facts = schedules.certificateAttributionFacts({
+    cells: valuation.cells,
+    commercialLines,
+    eventsById: events,
+    variationOrdersById: variationOrders,
+    variationAssessments,
+    paymentDiscoveredItems,
+    packageCodes,
+  });
+  const schedule = schedules.buildCertificateCostCodeSchedule({
+    clientId,
+    packageId,
+    costCodeMaster: await loadTenantCostCodeMaster(dbClient || { query }, clientId),
+    certificateNumber,
+    totals: valuation.totals,
+    facts,
+    priorCertificates: locked,
+  });
+  // PO-001 Slice 5 (Codex P1-2): source evidence captured directly from the governing
+  // records, frozen beside the schedule at lock so the schedule can be corroborated.
+  const sourceEvidence = schedules.certificateSourceEvidence({
+    clientId, packageId, commercialLines, eventsById: events, variationOrdersById: variationOrders, packageCodes,
+  });
+  return { schedule, sourceEvidence };
+}
+
 // PO-001 Slice 2: negative movements recorded or changed by this save, with the
 // previous, movement and revised cumulative positions and the resulting credit.
 function changedProgressCorrections(cells, previousProgress) {
@@ -344,20 +393,39 @@ async function computeLiveTotals(clientId, packageId, row, allRows, dbClient = n
     const error=variationOnlyError({matrix,progress:payload.progress,confirmation:payload.variationOnlyConfirmation,lockedCertificates:locked,valuationSnapshot:payload.valuationSnapshot});
     if(error)return {totals:null,errors:[error]};
   }
-  const discoveredLines = paymentDiscoveredItems.map(item=>({id:`payment-discovered:${item.id}`,lineType:'valueInclusion',sourceType:'paymentDiscovered',amountThisCertificate:item.signedAmount}));
-  const variationLines=variationAssessments.map(item=>({id:`variation-assessment:${item.id}`,lineType:'valueInclusion',sourceType:'variationAccountAssessment',amountThisCertificate:item.currentAssessment}));
+  const valueLines = certificateValueLines(payload, paymentDiscoveredItems, variationAssessments);
+  const pkg = await findPackageRow(clientId, packageId, dbClient);
+  const valuationContext = await loadValuationContextForPackage(clientId, packageId, dbClient, pkg);
   const live = buildLiveValuation({
     matrix,
     variationOnlyConfirmation: payload.variationOnlyConfirmation,
     progress: payload.progress,
-    commercialLines: [...payload.commercialLines,...discoveredLines,...variationLines],
+    commercialLines: valueLines,
     lockedCertificates: locked,
     pos,
-    valuationContext: await loadValuationContextForPackage(clientId, packageId, dbClient),
+    valuationContext,
   });
   if (!live.ok) return { totals: null, errors: live.errors };
   const sourceAuthority=buildPaymentCertificateSourceAuthority({certificateId:row.id,matrixGross:live.totals.matrixGrossThisCertificate,matrixCells:live.cells,approvedPos:pos,priorLockedCertificates:locked,commercialLines:payload.commercialLines,paymentDiscoveredItems,variationAssessments,variationAuthorityClassifications});
-  return { totals: live.totals, sourceAuthority };
+  // PO-001 Slice 5: live cost-code breakdown preview for contractual packages (frozen at lock).
+  const costCodeAttribution = (await buildCostCodeAttribution(dbClient, {
+    clientId, packageId, pkg, valuationContext, valuation: live, commercialLines: valueLines,
+    variationAssessments, paymentDiscoveredItems, locked, certificateNumber: row.certificate_number,
+  }))?.schedule || null;
+  return { totals: live.totals, sourceAuthority, ...(costCodeAttribution ? { costCodeAttribution } : {}) };
+}
+
+// PO-001 Slice 5 (Codex P1-2): a Locked certificate's frozen cost-code schedule is presented
+// only after verification against its independent frozen evidence and the verified earlier
+// Locked certificates; rejected evidence is never presented as a reconciled breakdown.
+function lockedAttributionExtras(clientId, row, rows) {
+  if (row.status !== CERTIFICATE_STATUSES.locked || !payloadOf(row).valuationSnapshot?.costCodeAttribution) return { totals: null };
+  const { verifyFrozenCertificateSchedule } = require("./certificateCostCodeSchedule");
+  const priorCertificates = rows
+    .filter((item) => item.status === CERTIFICATE_STATUSES.locked && item.certificate_number < row.certificate_number)
+    .map((item) => rowToDocument(item));
+  const verified = verifyFrozenCertificateSchedule(rowToDocument(row), { priorCertificates, clientId });
+  return { totals: null, costCodeAttributionVerification: verified.ok ? { ok: true, historyVerified: verified.historyVerified === true } : { ok: false, reason: verified.reason } };
 }
 
 async function listCertificatesForPackage(clientId, packageId) {
@@ -372,7 +440,7 @@ async function listCertificatesForPackage(clientId, packageId) {
   const certificates = [];
   for (const row of rows) {
     const live = row.status === CERTIFICATE_STATUSES.locked
-      ? { totals: null }
+      ? lockedAttributionExtras(clientId, row, rows)
       : await computeLiveTotals(clientId, packageId, row, rows);
     certificates.push(await hydrateDocument(clientId, row, null, live));
   }
@@ -394,7 +462,7 @@ async function getCertificateForPackage(clientId, packageId, certificateId) {
   }
   const rows = await listCertificateRows(clientId, packageId);
   const live = row.status === CERTIFICATE_STATUSES.locked
-    ? { totals: null }
+    ? lockedAttributionExtras(clientId, row, rows)
     : await computeLiveTotals(clientId, packageId, row, rows);
   return {
     ok: true,
@@ -851,12 +919,13 @@ async function prepareApprovalInputsUnchecked(dbClient, {
   }
 
   const valuationContext = await loadValuationContextForPackage(clientId, packageId, dbClient, pkg);
+  const valueLines = certificateValueLines(payload, paymentDiscoveredItems, variationAssessments);
   const snapshot = buildValuationSnapshot({
     matrix,
     valuationContext,
     variationOnlyConfirmation:payload.variationOnlyConfirmation,
     progress: payload.progress,
-    commercialLines: [...payload.commercialLines,...paymentDiscoveredItems.map(item=>({id:`payment-discovered:${item.id}`,lineType:'valueInclusion',sourceType:'paymentDiscovered',amountThisCertificate:item.signedAmount,description:item.description})),...variationAssessments.map(item=>({id:`variation-assessment:${item.id}`,lineType:'valueInclusion',sourceType:'variationAccountAssessment',amountThisCertificate:item.currentAssessment,description:'Variation Account assessment'}))],
+    commercialLines: valueLines,
     lockedCertificates: locked,
     pos,
   });
@@ -873,6 +942,23 @@ async function prepareApprovalInputsUnchecked(dbClient, {
     if (blockers.length) {
       return { ok: false, status: 409, reason: "matrix-variance-unaccepted", message: blockers[0], errors: blockers };
     }
+  }
+  // PO-001 Slice 5: a contractual package's certificate is attributed to canonical cost codes
+  // as separate gross and recovery schedules, reconciled exactly to its totals. Unreliable
+  // attribution of this certificate's own facts is refused at submission and lock, so it is
+  // never frozen; the reconciled schedule is frozen atomically with the valuation at lock.
+  const attribution = await buildCostCodeAttribution(dbClient, {
+    clientId, packageId, pkg, valuationContext, valuation: snapshot, commercialLines: valueLines,
+    eventsById, variationOrdersById, variationAssessments, paymentDiscoveredItems, locked,
+    certificateNumber: row.certificate_number,
+  });
+  if (attribution) {
+    const attributionErrors = require("./certificateCostCodeSchedule").attributionBlockers(attribution.schedule);
+    if (attributionErrors.length) {
+      return { ok: false, status: 409, reason: "certificate-attribution-incomplete", message: attributionErrors[0], errors: attributionErrors };
+    }
+    snapshot.snapshot.costCodeAttribution = attribution.schedule;
+    snapshot.snapshot.attributionSourceEvidence = attribution.sourceEvidence;
   }
 
   const authorityLines=payload.commercialLines.map(line=>{const authority=line.sourceType==='variationOrder'?variationOrdersById.get(line.variationOrderId):eventsById.get(line.commercialEventId);return {...line,authorityStatus:authority?.status||null,authorityVersion:authority?.version??null};});
@@ -1012,7 +1098,8 @@ async function lockCertificateInTransaction(dbClient, clientId, packageId, certi
 
     return {
       ok: true,
-      certificate: await hydrateDocument(clientId, updated.rows[0], dbClient),
+      certificate: await hydrateDocument(clientId, updated.rows[0], dbClient,
+        lockedAttributionExtras(clientId, updated.rows[0], await listCertificateRows(clientId, packageId, dbClient))),
       row: updated.rows[0],
     };
 }

@@ -20,6 +20,7 @@ import PaymentCertificateReconcile from './PaymentCertificateReconcile';
 import PaymentCertificateSubmissionReview from './PaymentCertificateSubmissionReview';
 import PaymentCertificateApprovalReview from './PaymentCertificateApprovalReview';
 import PaymentCertificateLockedRecord from './PaymentCertificateLockedRecord';
+import CertificateCostCodeBreakdown from './CertificateCostCodeBreakdown';
 import { buildCertificateDetailNavigation } from '../navigation/navigationBuilders';
 import {
   getCertificate,
@@ -527,6 +528,10 @@ export default function PaymentCertificateDetail({
             </section>
           )}
         />
+      ) : null}
+
+      {!locked && ((editable && ['reconcile', 'release'].includes(activeStage)) || submitted) ? (
+        <CertificateCostCodeBreakdown schedule={certificate?.costCodeAttribution} totals={summary?.totals} />
       ) : null}
 
       {!locked ? <PaymentCertificateNotices certificate={certificate} packageId={authoritativePackageId} refreshKey={refreshToken} /> : null}

@@ -1576,3 +1576,19 @@ Register item PO-001 (commercial launch requirement), with S0016 rounding eviden
   - a MANDATORY guarded read-only hosted certificate-history inventory before deploying the new rounding methodology;
   - browser acceptance of the valuation-basis disclosure notices.
 - Master Improvement Register v1.1 is unchanged.
+
+## 2 December 2026: PO-001 Slice 5 multi-cost-code certificate attribution, independent acceptance
+
+Register item PO-001 (commercial launch requirement), under existing Register IDs. Detailed evidence is in [PO-001 Design Addendum §16](../design/PO-001_Design_Addendum_01_Dec_2026.md), §16.7 (Codex P1 and reporting-identity corrections) and §16.8 (acceptance).
+
+- Codex final GO:
+  - attribution 31/31;
+  - original reproduction 1/1;
+  - focused client 12/12;
+  - diff check passed.
+- No migration. Committed and pushed from `buildlite-V1-1`. Not deployed.
+- **Release requirements (outstanding):**
+  - browser acceptance of the Slice 5 certificate breakdown and the Slice 4 disclosures;
+  - the MANDATORY guarded read-only hosted certificate-history inventory;
+  - the remaining pre-activation requirements in addendum §16.8.
+- Master Improvement Register v1.1 is unchanged. CE-003 discovery is scheduled after PO-001.

@@ -184,19 +184,25 @@ function buildCommercialEvidenceByCostCode({ commitmentAuthority = {}, changeExp
   }
   for (const certificate of certificates) {
     if (!certificate?.status || ['draft', 'submitted'].includes(certificate.status)) continue;
-    const key = codeByOrder.get(certificate.orderKey);
-    const evidence = ensure(key);
-    const value = getApprovedCertificateValue(certificate);
-    if (!evidence || value == null) continue;
-    evidence.certified.push(item({
-      type: 'certificate', id: certificate.id,
-      reference: `Certificate ${certificate.certificateNumber}`,
-      description: certificate.applicationReference || certificate.assessmentReason || '',
-      amount: value, status: certificate.status,
-      authority: actorEvidence(certificate.approvedBy, certificate.approvedAt, 'Approved certificate'),
-      orderKey: certificate.orderKey,
-      navigation: { type: 'certificate', orderKey: certificate.orderKey, certificateId: certificate.id },
-    }));
+    // PO-001 Slice 5: a contractual package's certificate contributes evidence to each code
+    // only for the amount its verified frozen schedule attributes to that code.
+    const attributed = certifiedAuthority.certificateCodes?.get(certificate.id);
+    const parts = attributed
+      ? attributed.map((line) => ({ key: line.costCodeKey, value: line.amount }))
+      : [{ key: codeByOrder.get(certificate.orderKey), value: getApprovedCertificateValue(certificate) }];
+    for (const { key, value } of parts) {
+      const evidence = ensure(key);
+      if (!evidence || value == null) continue;
+      evidence.certified.push(item({
+        type: 'certificate', id: certificate.id,
+        reference: `Certificate ${certificate.certificateNumber}`,
+        description: certificate.applicationReference || certificate.assessmentReason || '',
+        amount: value, status: certificate.status,
+        authority: actorEvidence(certificate.approvedBy, certificate.approvedAt, 'Approved certificate'),
+        orderKey: certificate.orderKey,
+        navigation: { type: 'certificate', orderKey: certificate.orderKey, certificateId: certificate.id },
+      }));
+    }
   }
 
   for (const transaction of ledgerTransactions) {
