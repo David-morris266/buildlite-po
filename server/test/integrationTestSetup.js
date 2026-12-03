@@ -206,6 +206,8 @@ async function prepareIntegrationTestDatabase(pool) {
   // their pre-078 bodies, so every 078 function must carry the marker or 078 is re-applied (idempotent).
   const hasVariationGrouping=Number((await pool.query("SELECT COUNT(*) n FROM pg_proc WHERE proname IN ('protect_variation_groups','protect_variation_account_identity','protect_payment_discovered_locked_fact') AND prosrc LIKE '%PO-001-S6 variation grouping v1%'")).rows[0].n)===3;
   if(!hasVariationGrouping){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','078_variation_grouping.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
+  const hasApplicationGrouping=(await pool.query("SELECT 1 FROM pg_proc WHERE proname='guard_application_variation_group_linkage' AND prosrc LIKE '%PO-001-S7A application grouping v1%' AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='trg_application_variation_group_linkage' AND tgenabled<>'D') AND EXISTS(SELECT 1 FROM pg_constraint WHERE conname='chk_application_variation_match_state' AND pg_get_constraintdef(oid) LIKE '%grouped%')")).rowCount;
+  if(!hasApplicationGrouping){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','079_application_variation_grouping.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
   const activeClientId = await ensureActiveTestClient(pool);
   await ensureDefaultTestPrincipal(pool, activeClientId);
 }

@@ -1716,3 +1716,68 @@ Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §17.14](.
 - **CE-003:** discovery takes place after PO-001.
 - **Next:** Slice 7A, not started.
 - Master Improvement Register v1.1 is unchanged.
+
+## 3 December 2026: PO-001 Slice 7A (local, uncommitted in main, awaiting Codex review)
+
+Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §18](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Delivered (no migration):**
+  - client contractual identity and parity: persisted-membership overlay, contractual account read, account summary, multi-code labels, and withheld client CVR fallback for account codes;
+  - the deliberate subcontract-account join choice in the PO form;
+  - "Split across cost codes" per-line order codes (approved design §3; the gap was found in browser acceptance);
+  - multi-code variations inside the Draft certificate;
+  - canonical cost-code compatibility on the dormant VO payment-discovered regularisation branch.
+- **Certificate-status safeguard:** group claims and assessments require a Draft certificate of the same tenant and package. The certificate is locked after replay and before any write. Submitted and locked certificates are refused (409 `certificate-not-editable`), and a concurrent submission is serialised. The defect was reproduced first. DB-backed test: valid Draft, refusal, isolation, replay and the race.
+- **Blocker (first pass):** the application variation line ↔ group linkage. Reproduced as £31,000 assessed for one £18,500 claim (§18.3). **Corrected by migration 079; see the linkage correction entry below.**
+- **Local browser acceptance:** real client and API on the guarded test database. The joined order was raised and approved through the UI. Account 5571 £115,000, 5580 £110,000, total £2,075,000. Certificate CV27: £15,500 gross, £775 retention, £14,725 net, breakdown 5510 £6,500 / 5520 £9,000. CVR committed £2,075,000, uncommitted £20,000, System Forecast £2,095,000, EFC £2,110,500. All match the independent figures and the server response. The legacy single-code regression is unchanged. Untested items are listed in §18.4. Harness and fixtures were removed and activation is off.
+- **Tests:**
+  - server PO-001 139/139 and TEST-002 13 + 3 todo, both exit 0;
+  - client focused suites 139/139, exit 0;
+  - the wider runs contain only pre-existing failures, confirmed on f94337a: `paymentCertificateRoutes` test 27, and seven client tests in five files. One further failing client test belongs to untracked material.
+- Not committed, not deployed, activation off. Master Improvement Register v1.1 is unchanged.
+
+## 3 December 2026: PO-001 Slice 7A linkage correction, migration 079 (local, uncommitted in main, awaiting Codex review)
+
+Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §18.8](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Authorisation:** the Product Owner authorised migration 079 for local implementation and testing only, and declined a submission-only unresolved-line blocker as a substitute. 079 has not been run against any hosted system. Classification: Category B (routine additive).
+- **Relationship:** application variation lines gain nullable `variation_group_id` and `variation_group_claim_id`, and a fourth state, `grouped`. Widened CHECKs (NOT VALID then VALIDATE), two partial unique indexes and a new integrity trigger enforce: same tenant and package; the claim belongs to the group; the claim comes from this line's application certificate; the claim equals the line's cumulative claim; matched never becomes grouped; grouped is immutable. No parallel ledger; single-code reconciliation is unchanged.
+- **Atomic grouping:** one governed `saveGroup` transaction under one request ID establishes or amends the group, records the claim from the line, allocates, assesses on the Draft certificate and resolves the line as `grouped` with an audit row. Lock order is package, certificate, line; replay and stale protection are unchanged.
+- **Alternative routes closed:** reconcile-and-assess, match, create-variation, confirm-contractor-position, the cumulative register row save and the Existing claim recovery panel all refuse a grouped line (409, nothing saved). Direct SQL detach is refused by the trigger. No fuzzy matching.
+- **Reproduction and corrected outcome:** CV27 £18,500 grouped into CV-0001 (5510 / 5530, allocation £6,500 / £12,000, assessment £6,500 / £9,000). Certificate gross £15,500, retention £775, net £14,725; CVR EFC 5510 £456,500 and 5530 £162,000. Never £31,000.
+- **Product Owner decisions implemented:** split order lines limited to development-established codes (budget, CVR membership including zero-budget codes, approved orders), server-enforced on order create and amend (409 `cost-code-onboarding-required`), with single-code orders unchanged; the multi-code variation form is usable at about 1,000–1,280 px with no page overflow.
+- **Local browser acceptance (real client and API, guarded test database):** the split picker offered only the seven development codes; CV27 was resolved through "Group across cost codes"; the register row and the recovery panel were refused; breakdown £15,500 / £775 / £14,725; CVR EFC £456,500 / £162,000; form checked at 1,280 and 1,000 px. One defect was found and corrected: the recovery panel still listed the grouped line (the server already refused it). Harness and fixtures removed; activation off.
+- **Limitation:** the Draft certificate has no UI control to record a free-standing contractor application variation line, so CV27 was recorded through the real API during acceptance. Retained for Slice 7B.
+- **Tests:** server PO-001 + TEST-002 160 tests, 157 passed, 0 failed, 3 todo, exit 0 (grouping suite 24/24); related suites 122/123 with the pre-existing `paymentCertificateRoutes` test 27 (exit 1, as before); client focused 17 files 177/177, exit 0; full client run in main 336 files, 2,636 tests, 8 failed in 6 files (exit 1): the same seven baseline failures confirmed on f94337a plus the untracked `hawthornRecoveryFixture`, none related to Slice 7A. 078 and 079 markers verified before and after; no disabled triggers.
+- **Retained:** TEST-002 S25, the remaining S4 and S24 (Slice 7B); governed recovery attribution; capability-aware rollback including 079; the mandatory guarded read-only hosted inventory; remaining browser acceptance; full hosted Valhalla UAT. CE-003 remains a launch requirement. The Developments list "Packages: Unavailable" is pre-existing.
+- Not committed, not deployed, activation off. No further migration without separate approval. Master Improvement Register v1.1 is unchanged.
+
+## 3 December 2026: PO-001 Slice 7A Codex STOP, approval-time eligibility correction (local, uncommitted in main, awaiting Codex re-review)
+
+Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §18.9](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Codex accepted:**
+  - contractual membership, separate accounts, join intent, terms identity and frozen membership;
+  - client fallback safeguards;
+  - 079 classification, grouped-line exclusivity and immutable linkage;
+  - rollback, concurrency and replay;
+  - Draft-only certificate writes and submission locking;
+  - retry ownership;
+  - the independent duplicate-assessment reproduction (£15,500 / £775 / £14,725; later reconciliation 409);
+  - S14 (£2,075,000; 5571 £115,000; 5580 £110,000; System Forecast £2,095,000).
+- **P1:** a pre-existing multi-code Draft with unestablished 5590 could be approved into a new contractual package, and 5590 then appeared established. Reproduced first on the pre-correction code: 200, package, membership, two frozen lines, terms binding.
+- **Correction (no migration):** `approveContractPackage` revalidates eligibility for a new account or a join, after the canonical freeze and before any write, excluding the candidate's own evidence. Contractual submissions are refused early. A refusal returns 409 `cost-code-onboarding-required` naming the codes and the governed onboarding route, and leaves the order pending with nothing committed. Single-code establishment, legacy (activation-off) approvals, historical approved evidence, zero-budget onboarding and replay are unchanged.
+- **Targeted verification:** ten PO-001 suites, TEST-002, `poApprovalPackage`, `purchaseOrderTenantNumbering`, `criticalApplicationContainment` and `rbacIdentityFoundation`: 216 tests, 213 passed, 0 failed, 3 todo, exit 0. 078/079 markers verified before and after; no disabled triggers. The PO-001 fixtures now onboard their split codes through governed CVR membership before submission.
+- **P2 (pre-exposure requirement):** the dormant VO payment-discovered regularisation must gain source-line identity, a formalisation relationship, amount and direction compatibility, and authority and substitution safeguards before any exposure. It is not exposed.
+- **Retained for Slice 7B:** the application variation entry UI; a complete payment-application workflow without manual API intervention; S25, the remaining S4 and S24; governed recovery attribution; capability-aware rollback through 079; remaining browser acceptance; the mandatory hosted certificate-history inventory; the CE/VA linkage inventory; full hosted Valhalla UAT.
+- CE-003 remains a launch requirement. Not committed, not deployed, activation off. Master Improvement Register v1.1 is unchanged.
+
+## 3 December 2026: PO-001 Slice 7A Codex final GO, committed and pushed (not deployed)
+
+Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §18.10](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Final P1 verification (Codex):** 409 `cost-code-onboarding-required`; 5590 stays unestablished; the order stays Issued/Pending with complete rollback; no self-establishment; established-code new accounts and joins succeed; eligibility withdrawal detected; zero-budget onboarding then approval; isolation; single-code establishment, historical evidence and replay preserved; no legacy fallback for contractual submissions while activation is suspended; genuine legacy compatibility preserved.
+- **Independent evidence:** 13/13 focused tests and 1/1 independent reproduction, exit 0; 078/079 markers and triggers intact; no disabled user triggers; diff check passed. S14 preserved (£2,075,000; 5571 £115,000; 5580 £110,000; System Forecast £2,095,000).
+- **Committed and pushed** on `buildlite-V1-1` (48 files). Not deployed: hosted `068a935`, frontier 075; development frontier 079 (Category B). Activation off.
+- **Next assignment: Slice 7B (not started):** application variation entry UI; complete multi-code payment-application workflow; governed recovery attribution; S4 combined credit; S24 including legacy-to-contract transitions; S25 rollback through 079; remaining integrated browser acceptance.
+- **Release requirements retained:** hosted certificate-history inventory before the rounding methodology deploys; CE/VA linkage inventory; controlled migration and deployment; full hosted Valhalla UAT. The VO regularisation branch stays unexposed. CE-003 remains a launch requirement (discovery after PO-001). Master Improvement Register v1.1 and all improvement IDs are unchanged.

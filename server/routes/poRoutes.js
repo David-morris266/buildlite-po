@@ -14,6 +14,7 @@ const { isProduction } = require("../utils/env");
 const { mapPOToContext, renderPOToPDF } = require("../services/pdf");
 const { bindOnApproval, resolveForPo } = require("../services/subcontractTermsRepository");
 const contractPackageIdentity = require("../services/contractPackageIdentity");
+const establishedCostCodes = require("../services/developmentEstablishedCostCodes");
 const { requirePermission, requireAnyPermission, actorFromAuth } = require('../auth/authorization');
 const { PERMISSIONS } = require('../auth/permissions');
 const { asyncRoute } = require('../middleware/asyncRoute');
@@ -424,6 +425,16 @@ router.get("/po/cost-codes", asyncRoute(async (_req, res) => {
   }
 }));
 
+// PO-001 Slice 7A: the codes a multi-code order line may use (established in the development).
+router.get("/po/development-cost-codes", asyncRoute(async (req, res) => {
+  const active = await getActiveClient();
+  if (!active) return res.status(404).json({ error: "No active client set" });
+  const developmentId = String(req.query.developmentId || "").trim();
+  if (!developmentId) return res.status(400).json({ message: "A development is required." });
+  res.set("Cache-Control", "no-store");
+  res.json({ developmentId, costCodes: await establishedCostCodes.establishedCodes(pool, active.id, developmentId) });
+}));
+
 // Suppliers
 router.get("/po/suppliers", asyncRoute(async (_req, res) => {
   const active = await getActiveClient();
@@ -544,6 +555,8 @@ router.get("/po", asyncRoute(async (req, res) => {
     req.query || {};
 
   const all = await dbReadPOs(active.id);
+  // PO-001 Slice 7A: contractual package identity comes from persisted membership only.
+  await contractPackageIdentity.attachContractPackageAuthority(pool, active.id, all);
 
   const t = String(q).trim().toLowerCase();
   const j = String(job).trim().toLowerCase();
@@ -701,6 +714,8 @@ router.post("/po", requirePermission(PERMISSIONS.PO_CREATE), asyncRoute(async (r
       Number(body.retentionRateDefault == null ? 0.05 : body.retentionRateDefault) || 0;
     const totals = computeTotals(items, vatRateDefault);
     const clauses = body.clauses || {};
+    const splitRefusal = await establishedCostCodes.multiCodeOrderRefusal(dbClient, active.id, { developmentId: body.developmentId || body.costRef?.developmentId, headerCode: body.costRef?.costCode, items });
+    if (splitRefusal) throw routeError(splitRefusal.status, splitRefusal.message);
 
     const po = await insertPurchaseOrderWithNumber(
       dbClient,
@@ -843,6 +858,8 @@ router.put("/po/:poNumber", requirePermission(PERMISSIONS.PO_EDIT), asyncRoute(a
     po.notes = body.notes ?? po.notes ?? "";
     po.updatedBy = req.buildliteAuth.displayName;
     po.updatedAt = new Date().toISOString();
+    const splitRefusal = await establishedCostCodes.multiCodeOrderRefusal(dbClient, active.id, { developmentId: po.developmentId || po.costRef?.developmentId, headerCode: po.costRef?.costCode, items });
+    if (splitRefusal) throw routeError(splitRefusal.status, splitRefusal.message);
     pushHistory(po, "UPDATED", req.buildliteAuth.displayName, body.updateNote || "Draft/Rejected PO amended");
     if(!await dbUpdatePO(active.id, po, dbClient))throw routeError(409, 'Purchase Order changed or is unavailable for this tenant.');
     await dbClient.query("COMMIT");
@@ -883,11 +900,17 @@ router.post("/po/:poNumber/request-approval", requirePermission(PERMISSIONS.PO_S
     po.supplierId = supplier.supplierId;
     po.supplierSnapshot = supplier.supplierSnapshot;
     // PO-001 Slice 3: the server records the package mode approval must honour.
-    await contractPackageIdentity.recordSubmissionIntent(dbClient, active.id, po, {
+    const submission = await contractPackageIdentity.recordSubmissionIntent(dbClient, active.id, po, {
       actor: actorFromAuth(req.buildliteAuth, PERMISSIONS.PO_SUBMIT).actor,
       body: req.body || {},
       resolvedTerms: isSubcontractPoType(po) ? await resolveForPo(active.id, po.poNumber, dbClient) : null,
     });
+    // PO-001 Slice 7A (Codex P1): early usability check for a contractual submission (new account
+    // or join). Approval revalidates authoritatively inside approveContractPackage. A refusal rolls
+    // back the recorded intent with the rest of this transaction; the order stays Draft/Rejected.
+    if (submission?.mode === contractPackageIdentity.PACKAGE_MODES.contract) {
+      await establishedCostCodes.assertOrderCodesEligible(dbClient, active.id, po, { stage: 'request-approval' });
+    }
     po.status = "Issued";
     po.approval = {
       ...(po.approval || {}),
@@ -1028,6 +1051,7 @@ router.get("/po/:poNumber", asyncRoute(async (req, res) => {
   const po = await dbGetPO(active.id, req.params.poNumber);
   if (!po) return res.status(404).json({ message: "PO not found" });
   po.governingTerms = await resolveForPo(active.id, po.poNumber);
+  await contractPackageIdentity.attachContractPackageAuthority(pool, active.id, [po]);
   res.json(po);
 }));
 

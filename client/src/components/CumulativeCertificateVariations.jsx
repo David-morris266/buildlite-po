@@ -4,6 +4,7 @@ import {useBuildLitePermission} from '../auth/BuildLiteAuthProvider';
 import {listCumulativeVariations,saveCumulativeVariation,withdrawVariationAssessment} from '../api/paymentCertificates';
 import {refreshCertificatesForPackage} from '../payments/paymentCertificateServerCache';
 import {LegacyVariationEvidence} from './LegacyCertificateVariationEvidence';
+import PackageVariationGroups from './PackageVariationGroups';
 const gbp=v=>v==null?'—':new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(Number(v)||0);
 const number=v=>v==null?'':String(v);
 const blank=row=>({claim:number(row.claimToDate),assessment:row.assessment?number(row.assessmentToDate):'',basis:row.assessment?.basis||'',decision:row.assessment?.decision||'',description:row.description,claimEditing:false,claimAmendmentReason:'',contractorReference:row.contractorReference||'',dirty:false,assessmentDirty:false});
@@ -74,7 +75,9 @@ export default function CumulativeCertificateVariations({packageId,certificate,e
    })}
   </tbody><tfoot><tr><td colSpan="4">Saved current assessment <small>Unassessed rows remain unassessed; previews excluded.</small></td><td className="po-money">{gbp(rows.every(r=>r.previousCertified!=null&&!r.conflict)?rows.reduce((s,r)=>s+Number(r.previousCertified),0):null)}</td><td className="po-money">{gbp(savedCurrent)}</td><td>Following approval {gbp(rows.every(r=>r.previousCertified!=null&&!r.conflict)?rows.reduce((s,r)=>s+Number(r.previousCertified),0)+savedCurrent:null)}</td></tr></tfoot></table></div>
   <p className="po-variation-saved-summary">Saved variation assessment this certificate: <strong>{gbp(savedCurrent)}</strong></p>
-  {data.unmatchedClaims?.length?<p role="alert">{data.unmatchedClaims.length} existing claim(s) need matching. Recover the existing evidence below; do not create duplicates.</p>:null}
+  {/* PO-001 Slice 7A: a contractor variation spanning several cost codes is entered once here, on a contractual package, and saved with its claim allocation and per-line assessment in one governed transaction. Its lines then appear above as ordinary rows on their own codes. Legacy packages render nothing. */}
+  {editable&&certificate?.status==='draft'?<PackageVariationGroups packageId={packageId} canCreate={canCreate} certificate={certificate} applicationLines={data.unmatchedClaims||[]} groupedApplicationLines={data.groupedClaims||[]} onChanged={async()=>{await load();try{await refreshCertificatesForPackage(packageId);}catch{}await onChanged?.();}}/>:null}
+  {data.unmatchedClaims?.length?<p role="alert">{data.unmatchedClaims.length} existing claim(s) need matching. Recover the existing evidence below, or resolve a claim that spans several cost codes into one multi-code variation above; do not create duplicates.</p>:null}
   <details onToggle={e=>setShowRecovery(e.currentTarget.open)}><summary>Existing claim recovery and source evidence</summary>{showRecovery?<LegacyVariationEvidence recoveryOnly packageId={packageId} certificate={certificate} editable={editable} onChanged={async()=>{await load();await onChanged?.();}} applicationRefreshKey={applicationRefreshKey}/>:null}</details>
  </section>;
 }

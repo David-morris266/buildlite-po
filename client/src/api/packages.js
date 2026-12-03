@@ -95,3 +95,17 @@ export async function materialisePackageFromPo(poNumber) {
   );
   return handleJson(res);
 }
+
+/** PO-001 Slice 7A: cost codes established in a development (for multi-code order lines). */
+export async function getDevelopmentEstablishedCostCodes(developmentId) {
+  const res = await fetch(buildUrl(`/api/po/development-cost-codes?developmentId=${encodeURIComponent(developmentId)}`));
+  const body = await handleJson(res);
+  return Array.isArray(body?.costCodes) ? body.costCodes : [];
+}
+
+/** PO-001 Slice 7A: read-only contractual-package activation state (no write route exists). */
+export async function getContractActivation() {
+  const res = await fetch(buildUrl('/api/packages/contract-activation'));
+  const body = await handleJson(res);
+  return { enabled: body?.enabled === true };
+}

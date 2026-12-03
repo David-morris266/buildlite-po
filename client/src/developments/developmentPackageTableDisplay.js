@@ -61,6 +61,21 @@ export function buildPackageTableCostCodeDisplay(
   pkg,
   { descriptionMaxLength = DEFAULT_DESCRIPTION_MAX } = {}
 ) {
+  // PO-001 Slice 7A: a contractual account spanning several cost codes is never presented as its
+  // governing order's first code. The codes themselves come from the server's account read.
+  const accountCodeCount = pkg?.identityBasis === 'contract' ? Number(pkg.contractCostCodeCount || pkg.contractAccount?.costCodes?.length || 0) : 0;
+  if (accountCodeCount > 1) {
+    const listed = (pkg.contractAccount?.costCodes || []).map((entry) => (entry.description ? `${entry.costCode} — ${entry.description}` : entry.costCode));
+    const compact = `${accountCodeCount} cost codes`;
+    return {
+      code: compact,
+      description: '',
+      compact,
+      full: listed.length ? `Subcontract account across ${listed.join('; ')}` : `Subcontract account across ${accountCodeCount} cost codes`,
+      truncated: true,
+      multiCode: true,
+    };
+  }
   const parsed = parseCostCodeParts(pkg?.costCode);
   const description = resolveCostCodeDescription(pkg);
   const shortDescription = truncateText(description, descriptionMaxLength);

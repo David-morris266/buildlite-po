@@ -23,6 +23,8 @@ import {
   getActiveBrand,
 } from '../api';
 import { notifyCommercialChanged } from '../commercial/commercialEvents';
+import { getDevelopmentEstablishedCostCodes } from '../api/packages';
+import { normaliseCostCodeKey } from '../cvr/cvrCalculations';
 import {
   buildRequestApprovalBody,
   getSetupApprovalRouting,
@@ -44,6 +46,7 @@ import {
 } from '../navigation/navigationBuilders';
 import POSaveJourneyPanel from './POSaveJourneyPanel';
 import POPageHeader from './POPageHeader';
+import ContractPackageJoinChoice, { NEW_ACCOUNT, contractJoinProblem, contractJoinRequest } from './ContractPackageJoinChoice';
 import './POForm.css';
 
 const toNumber = (v) => {
@@ -136,6 +139,12 @@ export default function POForm({
   const [lines, setLines] = useState([
     { description: '', uom: 'nr', qty: '', rate: '', amount: 0 },
   ]);
+  // PO-001 Slice 7A (design §3 "Split across cost codes"): optional per-line cost codes. Off by
+  // default, so a single-code order is unchanged; a line without its own code uses the header code.
+  const [splitCodes, setSplitCodes] = useState(false);
+  // PO-001 Slice 7A (Product Owner decision): split lines offer only codes established in the
+  // development (budget, CVR cost codes incl. zero-budget, approved orders); never every company code.
+  const [developmentCodes, setDevelopmentCodes] = useState({ developmentId: '', loading: false, error: '', rows: [] });
 
   // ---- Clause state (for sub-contract / plant) ----
   const [clauseTender, setClauseTender] = useState(false);
@@ -155,6 +164,8 @@ export default function POForm({
   const [formNotice, setFormNotice] = useState(null);
   const [formErrors, setFormErrors] = useState({});
   const [saveError, setSaveError] = useState('');
+  // PO-001 Slice 7A: deliberate contractual account choice (new account by default; never inferred).
+  const [contractJoin, setContractJoin] = useState(NEW_ACCOUNT);
   const actionsRef = useRef(null);
   const liveSyncSequenceRef = useRef(createAsyncSequenceGuard());
 
@@ -181,7 +192,32 @@ export default function POForm({
     });
   };
 
+  useEffect(() => {
+    if (!splitCodes || !developmentId) return undefined;
+    let cancelled = false;
+    setDevelopmentCodes((prev) => ({ ...prev, developmentId, loading: true, error: '' }));
+    getDevelopmentEstablishedCostCodes(developmentId)
+      .then((rows) => { if (!cancelled) setDevelopmentCodes({ developmentId, loading: false, error: '', rows }); })
+      .catch((error) => { if (!cancelled) setDevelopmentCodes({ developmentId, loading: false, error: error?.message || 'Development cost codes could not be loaded.', rows: [] }); });
+    return () => { cancelled = true; };
+  }, [splitCodes, developmentId]);
+
   const subtotal = lines.reduce((s, r) => s + toNumber(r.amount), 0);
+  const headerCodeLabel = typeof costCode === 'string' ? costCode : (costCode && costCode.code) || '';
+  const lineCodeLabel = (r) => (splitCodes && String(r.costCode || '').trim()) || headerCodeLabel;
+  // Codes already on this order first (readily accessible), then the development's other codes.
+  const onOrderKeys = new Set([headerCodeLabel, ...lines.map((r) => r.costCode)].map((code) => normaliseCostCodeKey(code)).filter(Boolean));
+  const lineCodeOptions = developmentCodes.developmentId === developmentId
+    ? [...developmentCodes.rows].sort((a, b) => Number(!onOrderKeys.has(normaliseCostCodeKey(a.code))) - Number(!onOrderKeys.has(normaliseCostCodeKey(b.code))))
+    : [];
+  const subtotalsByCode = splitCodes
+    ? [...lines.reduce((map, r) => {
+        if (!r.description && !toNumber(r.amount)) return map;
+        const label = lineCodeLabel(r) || 'No cost code';
+        map.set(label, (map.get(label) || 0) + toNumber(r.amount));
+        return map;
+      }, new Map())]
+    : [];
   const vatAmt   = subtotal * toNumber(vatRate);
   const gross    = subtotal + vatAmt;
 
@@ -310,9 +346,12 @@ export default function POForm({
               ? it.amount
               : toNumber(it.qty) * toNumber(it.rate)
           ),
+          costCode: it.costCode || '',
         }))
       : [{ description: '', uom: 'nr', qty: '', rate: '', amount: 0 }];
     setLines(mappedLines);
+    const headerCode = String(initialPo.costRef?.costCode || '').trim();
+    setSplitCodes(mappedLines.some((l) => l.costCode && String(l.costCode).trim() !== headerCode));
 
     // Clauses
     const c = initialPo.clauses || {};
@@ -491,7 +530,7 @@ export default function POForm({
           qty: toNumber(l.qty),
           rate: toNumber(l.rate),
           amount: toNumber(l.amount),
-          costCode: costCodeString
+          costCode: (splitCodes && String(l.costCode || '').trim()) || costCodeString
         })),
 
       amount: subtotal,
@@ -588,9 +627,10 @@ export default function POForm({
   }
 
   async function sendForApproval(poNumber) {
+    const join = type === 'S' ? contractJoinRequest(contractJoin) : null;
     const poAfter = await requestApproval(
       poNumber,
-      buildRequestApprovalBody()
+      join ? { ...buildRequestApprovalBody(), contractPackage: join } : buildRequestApprovalBody()
     );
     return poAfter.poNumber || poNumber;
   }
@@ -599,6 +639,8 @@ export default function POForm({
   async function handleSaveAndSend() {
     const { ok, costCodeString } = validate();
     if (!ok) return;
+    const joinProblem = type === 'S' ? contractJoinProblem(contractJoin) : '';
+    if (joinProblem) { setSaveError(joinProblem); scrollToTop(); return; }
 
     const body = buildPayload(costCodeString);
 
@@ -645,6 +687,8 @@ export default function POForm({
 
   async function handleSendFromDraftPanel() {
     if (!persistedPoNumber) return;
+    const joinProblem = type === 'S' ? contractJoinProblem(contractJoin) : '';
+    if (joinProblem) { setSaveError(joinProblem); scrollToTop(); return; }
 
     try {
       setSendingFromDraftPanel(true);
@@ -892,12 +936,29 @@ export default function POForm({
               <button type="button" className="quiet" onClick={addLine}>
                 + Add Line
               </button>
+              <button
+                type="button"
+                className="quiet"
+                aria-pressed={splitCodes}
+                onClick={() => setSplitCodes((on) => !on)}
+              >
+                {splitCodes ? 'Use one cost code' : 'Split across cost codes'}
+              </button>
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                 Tip: use Tab to move across, Enter to add more lines.
               </div>
             </div>
+            {splitCodes ? (
+              <p className="po-split-hint" data-testid="po-split-hint" role={developmentCodes.error ? 'alert' : undefined}>
+                {!developmentId
+                  ? 'Choose the development first: split lines use the cost codes established in that development.'
+                  : developmentCodes.error
+                    ? developmentCodes.error
+                    : "Line codes are limited to codes established in this development (its budget, CVR cost codes including zero-budget codes, and its approved orders). To use another code, add it to the development's CVR cost codes first."}
+              </p>
+            ) : null}
 
-            <div className={`po-lines-card${formErrors.lines ? ' po-field--error' : ''}`}>
+            <div className={`po-lines-card${splitCodes ? ' po-lines-card--split' : ''}${formErrors.lines ? ' po-field--error' : ''}`}>
               {formErrors.lines ? (
                 <p className="po-field__inline-error" style={{ padding: '8px 12px 0' }}>
                   {formErrors.lines}
@@ -906,7 +967,7 @@ export default function POForm({
               <table className="po-lines-table">
                 <thead>
                   <tr>
-                    <th className="po-col-desc">Description</th>
+                    <th className="po-col-desc">{splitCodes ? 'Description and cost code' : 'Description'}</th>
                     <th className="po-col-uom">UoM</th>
                     <th className="po-col-qty">Qty</th>
                     <th className="po-col-rate">Rate</th>
@@ -923,6 +984,19 @@ export default function POForm({
                           onChange={(e) => updateLine(idx, 'description', e.target.value)}
                           placeholder="e.g. C30 concrete"
                         />
+                        {splitCodes ? (
+                          <div className="po-line-code" data-testid={`po-line-cost-code-${idx}`}>
+                            <CostCodeSelect
+                              value={r.costCode || ''}
+                              showLabel={false}
+                              options={lineCodeOptions}
+                              onChange={(label) => updateLine(idx, 'costCode', label)}
+                            />
+                            {!r.costCode && headerCodeLabel ? (
+                              <div style={{ fontSize: 11, color: 'var(--muted)' }}>Uses header code {headerCodeLabel}</div>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </td>
                       <td>
                         <select
@@ -979,7 +1053,21 @@ export default function POForm({
                 marginTop: 12,
               }}
             >
-              <div />
+              {splitCodes && subtotalsByCode.length ? (
+                <div className="po-code-subtotals" aria-label="Subtotals by cost code">
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Net by cost code</div>
+                  {subtotalsByCode.map(([label, value]) => (
+                    <div className="po-total-row" key={label}>
+                      <span>{label}</span>
+                      <b>£{value.toLocaleString(undefined, { minimumFractionDigits: 2 })}</b>
+                    </div>
+                  ))}
+                  <div className="po-total-row">
+                    <span>Total</span>
+                    <b>£{subtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</b>
+                  </div>
+                </div>
+              ) : <div />}
               <div className="po-totals">
                 <div className="po-total-row">
                   <span>Net</span>
@@ -1039,6 +1127,16 @@ export default function POForm({
               </div>
             </div>
           </section>
+
+          {type === 'S' ? (
+            <ContractPackageJoinChoice
+              developmentId={developmentId}
+              supplierId={supplierId}
+              value={contractJoin}
+              onChange={setContractJoin}
+              disabled={savingAndSending || sendingFromDraftPanel}
+            />
+          ) : null}
 
           {/* 6. Clauses — Subcontract / Plant only */}
           {(type === 'S' || type === 'P') && (

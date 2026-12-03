@@ -111,7 +111,8 @@ export function LegacyVariationEvidence({ packageId, certificate, editable, onCh
   const evidenceByItem = useMemo(() => new Map((certificate?.sourceAuthority?.evidence?.variationAssessments || []).map(entry => [entry.variationAccountItemId, entry])), [certificate?.sourceAuthority]);
   const relevant = useMemo(() => readiness.filter(item => item.inCurrentApplication || item.assessment || Number(item.previousCertified) !== 0 || addedIds.includes(item.variationAccountItemId)), [readiness, addedIds]);
   const available = items.filter(item => item.status === 'active' && !relevant.some(row => row.variationAccountItemId === item.id));
-  const unresolved = lines.filter(line => !line.variationAccountItemId);
+  // PO-001 Slice 7A: a line resolved into a multi-code variation group is not offered for separate recovery.
+  const unresolved = lines.filter(line => !line.variationAccountItemId && line.reconciliationState !== 'grouped' && !line.variationGroupClaimId);
   const approvedCandidates = candidates.filter(candidate => candidate.kind === 'existing_approved');
 
   const run = async (action, applicationWrite = false) => {

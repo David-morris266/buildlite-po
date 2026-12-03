@@ -99,8 +99,8 @@ export function CommercialReadinessCard({ readiness, loading = false, error = ''
 
 function buildOpenPackageLabel(pkg) {
   const supplier = pkg.supplierLabel || 'supplier';
-  const costCode = pkg.costCode || 'package';
-  return `Open package for ${supplier}, cost code ${costCode}`;
+  const costCode = buildPackageTableCostCodeDisplay(pkg);
+  return costCode.multiCode ? `Open package for ${supplier}, ${costCode.compact}` : `Open package for ${supplier}, cost code ${pkg.costCode || 'package'}`;
 }
 
 export function PackageTable({

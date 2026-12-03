@@ -47,17 +47,40 @@ let attemptSequence = 0;
 let lineSequence = 0;
 const blankLine = () => ({ key: `l${++lineSequence}`, costCodeId: '', qsForecast: '' });
 
-function blankForm(group = null) {
+function blankForm(group = null, applicationLine = null) {
   return {
     formId: newRequestId(), groupId: group?.id || null, version: group?.version ?? null, requestId: newRequestId(),
-    description: '', contractorReference: '', reason: '',
+    description: !group && applicationLine ? applicationLine.description || '' : '',
+    contractorReference: !group && applicationLine ? applicationLine.contractorReference || '' : '', reason: '',
     newLines: group ? [] : [blankLine(), blankLine()],
-    claim: '', basis: 'contractor_breakdown', allocation: {}, allocationReason: '',
+    // PO-001 Slice 7A (migration 079): the contractor's application line this claim resolves. The
+    // claim is the line's cumulative claim, recorded once; the line is then resolved against the group.
+    applicationLineId: applicationLine?.id || '',
+    claim: applicationLine ? String(applicationLine.claimToDate) : '', basis: 'contractor_breakdown', allocation: {}, allocationReason: '',
     proposal: null, proposalDecision: null,
+    // PO-001 Slice 7A (certificate mode): per-line assessment on the Draft certificate. A blank line
+    // is not assessed; a claim never manufactures an assessment.
+    assessments: {}, assessmentBasis: '',
   };
 }
 
-export default function PackageVariationGroups({ packageId, canCreate = false, refreshToken = 0, onChanged = null, onGroupingInfo = null }) {
+// A line's certificate assessment entry: blank (not assessed), a signed current movement, or an
+// explicit zero with its decision (rejected = cumulative nil; no draw this certificate).
+function assessmentEntry(entry) {
+  // A number input reports an unparseable entry as '' with validity.badInput: never read as blank.
+  if (entry?.badInput) return { invalid: true };
+  if (!entry || entry.value === '' || entry.value == null) return null;
+  const value = Number(entry.value);
+  if (!Number.isFinite(value)) return { invalid: true };
+  if (value === 0 && !['rejected', 'no_current_draw'].includes(entry.decision)) return { invalid: true, needsDecision: true };
+  return { currentAssessment: value, decision: value === 0 ? entry.decision : 'assessed' };
+}
+
+export default function PackageVariationGroups({ packageId, canCreate = false, refreshToken = 0, onChanged = null, onGroupingInfo = null, certificate = null, applicationLines = [], groupedApplicationLines = [] }) {
+  // PO-001 Slice 7A: in a Draft payment certificate the same governed group save records the
+  // contractor's claim from this certificate's application and, optionally, the QS assessment of
+  // each allocation line on this certificate, in one transaction under one durable request ID.
+  const certificateMode = Boolean(certificate?.id) && certificate.status === 'draft';
   const [state, setState] = useState({ loading: true, error: '', groupingAvailable: false, costCodes: [], groups: [] });
   const [expanded, setExpanded] = useState(new Set());
   const [form, setForm] = useState(null);
@@ -147,9 +170,21 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
   const linesReady = form && form.newLines.every(line => line.costCodeId);
   const newGroupReady = form && (form.groupId || (form.description.trim() && form.reason.trim() && form.newLines.length));
   const somethingToSave = form && (form.newLines.length || claimEntered);
-  const canSave = form && !busy && !pending && linesReady && newGroupReady && somethingToSave && allocationReady;
+  const assessed = certificateMode && form ? allocationLines.map(line => ({ line, entry: assessmentEntry(form.assessments?.[line.ref]) })).filter(item => item.entry) : [];
+  const assessmentInvalid = assessed.find(item => item.entry.invalid) || null;
+  const assessmentReady = !assessed.length || (!assessmentInvalid && Boolean(form.assessmentBasis?.trim()));
+  const canSave = form && !busy && !pending && linesReady && newGroupReady && (somethingToSave || assessed.length) && allocationReady && assessmentReady;
 
   const update = patch => setForm(current => ({ ...current, ...patch }));
+  const chooseApplicationLine = id => {
+    const line = applicationLines.find(entry => entry.id === id) || null;
+    setForm(current => ({
+      ...current, applicationLineId: line?.id || '', claim: line ? String(line.claimToDate) : '', proposal: null, proposalDecision: null,
+      ...(!current.groupId && line && !current.description.trim() ? { description: line.description || '' } : {}),
+      ...(!current.groupId && line && !current.contractorReference.trim() ? { contractorReference: line.contractorReference || '' } : {}),
+    }));
+  };
+  const selectedApplicationLine = form?.applicationLineId ? applicationLines.find(entry => entry.id === form.applicationLineId) || null : null;
   const updateLine = (key, patch) => setForm(current => ({ ...current, newLines: current.newLines.map(line => line.key === key ? { ...line, ...patch } : line), proposal: null, proposalDecision: null }));
   const setAllocation = (ref, value) => setForm(current => ({ ...current, allocation: { ...current.allocation, [ref]: value }, proposalDecision: current.basis === 'pro_rata' && current.proposal ? 'amended' : current.proposalDecision }));
 
@@ -180,7 +215,8 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
         : { description: form.description.trim(), contractorReference: form.contractorReference.trim() || null, reason: form.reason.trim() }),
       ...(form.newLines.length ? { reason: form.reason.trim() || group?.description || 'Additional cost code',
         lines: form.newLines.map(line => ({ key: line.key, costCodeId: line.costCodeId, ...(line.qsForecast === '' ? {} : { qsForecast: Number(line.qsForecast) }) })) } : {}),
-      ...(claimEntered ? { claim: { contractorClaim: Number(form.claim), ...(form.contractorReference.trim() && form.groupId ? { contractorReference: form.contractorReference.trim() } : {}) } } : {}),
+      ...(claimEntered ? { claim: { contractorClaim: Number(form.claim), ...(form.contractorReference.trim() && form.groupId ? { contractorReference: form.contractorReference.trim() } : {}), ...(certificateMode ? { certificateId: certificate.id } : {}), ...(certificateMode && form.applicationLineId ? { applicationVariationLineId: form.applicationLineId } : {}) } } : {}),
+      ...(assessed.length ? { certificateId: certificate.id, assessments: assessed.map(({ line, entry }) => ({ ref: line.ref, currentAssessment: entry.currentAssessment, decision: entry.decision, basis: form.assessmentBasis.trim() })) } : {}),
       ...(claimEntered && (allocationEntered || proRata) ? { allocation: {
         basis, lines: allocationLines.map(line => ({ ref: line.ref, value: Number(form.allocation[line.ref]) })),
         ...(proRata ? { proposalFingerprint: form.proposal?.fingerprint } : {}),
@@ -273,6 +309,10 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
       newLines: current.newLines.filter(line => !sentKeys.has(line.key)),
       allocation: claimUnchanged ? {} : Object.fromEntries(Object.entries(current.allocation).map(([ref, value]) => [createdRefs.get(ref) || ref, value])),
       ...(claimUnchanged ? { claim: '', allocationReason: '' } : {}),
+      // Assessments left exactly as sent are recorded; edited ones are kept on the saved lines.
+      ...(JSON.stringify(current.assessments || {}) === JSON.stringify(operation.form.assessments || {}) && current.assessmentBasis === operation.form.assessmentBasis
+        ? { assessments: {}, assessmentBasis: '' }
+        : { assessments: Object.fromEntries(Object.entries(current.assessments || {}).map(([ref, value]) => [createdRefs.get(ref) || ref, value])) }),
       proposal: null, proposalDecision: null,
     } : null);
     setFeedback(`${saved.groupReference} saved${saved.replayed ? ' (already recorded)' : ''}${kept ? '. Your later edits are kept below as a new change; review them and save.' : ''}`);
@@ -285,7 +325,7 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
 
   return <section className="po-variation-groups" aria-label="Multi-code variations">
     <header className="po-variation-groups__header">
-      <div><h3>Multi-code variations</h3><p>One contractor variation, allocated across the cost codes it affects. Each line is a Variation Account line on its own code; the variation total adds nothing on its own.</p></div>
+      <div><h3>{certificateMode ? 'Multi-code contractor variations on this certificate' : 'Multi-code variations'}</h3><p>One contractor variation, allocated across the cost codes it affects. Each line is a Variation Account line on its own code; the variation total adds nothing on its own.</p></div>
       {canCreate && state.groupingAvailable ? <button type="button" className="po-list-btn-secondary" disabled={Boolean(pending) || busy} title={pending ? 'Recover the unconfirmed save first' : undefined} onClick={() => { if (pending || busy) return; setFormError(''); setForm(blankForm()); }}>New multi-code variation</button> : null}
     </header>
     {state.error ? <div role="alert" className="po-list-feedback po-list-feedback--error">{state.error}</div> : null}
@@ -295,6 +335,12 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
       <p>Until it is confirmed, the form stays on this variation: another variation cannot be opened or started, and the form cannot be cancelled.</p>
       {form ? <p>Any edits you have made since are kept in the form and can be saved after the original is confirmed.</p> : null}
       <button type="button" className="po-list-btn-secondary" disabled={busy} onClick={() => submit(pending)}>Retry original save</button>
+    </div> : null}
+    {certificateMode && (applicationLines.length || groupedApplicationLines.length) ? <div className="po-variation-groups__application" aria-label="Contractor application variation lines">
+      {applicationLines.length ? <><p><strong>Application lines awaiting reconciliation.</strong> A claim that spans several cost codes is resolved once into a multi-code variation; it is then not available for separate reconciliation.</p>
+        <ul>{applicationLines.map(line => <li key={line.id}><span>{line.contractorReference ? `${line.contractorReference} · ` : ''}{line.description} · {money(line.claimToDate)}</span>
+          {canCreate && state.groupingAvailable ? <button type="button" className="po-cert-workspace__link" aria-label={`Group across cost codes ${line.contractorReference || line.description}`} disabled={Boolean(pending) || busy} onClick={() => { if (pending || busy) return; setFormError(''); setForm(blankForm(null, line)); }}>Group across cost codes</button> : null}</li>)}</ul></> : null}
+      {groupedApplicationLines.length ? <ul aria-label="Application lines resolved into multi-code variations">{groupedApplicationLines.map(line => <li key={line.id}>{line.contractorReference ? `${line.contractorReference} · ` : ''}{line.description} · {money(line.claimToDate)}: resolved into <strong>{line.groupReference}</strong> (claim {line.claimSequence})</li>)}</ul> : null}
     </div> : null}
     {state.groups.length ? <div className="po-table-wrap"><table className="po-data-table po-variation-account__table po-variation-groups__table">
       <thead><tr><th>Variation</th><th>Cost codes</th><th>QS forecast</th><th>Contractor claim</th><th>Claim allocated</th><th>Certified to date</th><th>Lines</th></tr></thead>
@@ -340,7 +386,7 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
           <label><span>Cost code {(group?.lines.length || 0) + index + 1}</span><select className="input" aria-label={`Line ${(group?.lines.length || 0) + index + 1} cost code`} value={line.costCodeId} onChange={e => updateLine(line.key, { costCodeId: e.target.value })}>
             <option value="">Select cost code</option>
             <optgroup label="On this order">{state.costCodes.filter(code => code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{codeLabel.get(String(code.costCodeId))}</option>)}</optgroup>
-            <optgroup label="Other company cost codes (development onboarding required)">{state.costCodes.filter(code => !code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{codeLabel.get(String(code.costCodeId))}</option>)}</optgroup>
+            <optgroup label="Other cost codes established in this development">{state.costCodes.filter(code => !code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{codeLabel.get(String(code.costCodeId))}</option>)}</optgroup>
           </select></label>
           <label><span>QS forecast (blank = pending)</span><input className="input" type="number" step="0.01" aria-label={`Line ${(group?.lines.length || 0) + index + 1} QS forecast`} value={line.qsForecast} onChange={e => updateLine(line.key, { qsForecast: e.target.value })} /></label>
           <button type="button" className="po-cert-workspace__link" onClick={() => setForm(current => ({ ...current, newLines: current.newLines.filter(entry => entry.key !== line.key), proposal: null, proposalDecision: null }))}>Remove</button>
@@ -349,7 +395,12 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
         {group && form.newLines.length ? <label><span>Reason for adding the cost code</span><textarea rows="2" className="input" aria-label="Reason for adding cost code" value={form.reason} onChange={e => update({ reason: e.target.value })} /></label> : null}
       </fieldset>
       <fieldset><legend>Contractor claim (optional)</legend>
-        <label><span>Contractor claim for this variation</span><input className="input" type="number" step="0.01" aria-label="Contractor claim" value={form.claim} onChange={e => update({ claim: e.target.value, proposal: null, proposalDecision: null })} /></label>
+        {certificateMode && (applicationLines.length || selectedApplicationLine) ? <label><span>From the contractor's application</span><select className="input" aria-label="Application variation line" value={form.applicationLineId || ''} onChange={e => chooseApplicationLine(e.target.value)}>
+          <option value="">Not from an application line</option>
+          {applicationLines.map(line => <option key={line.id} value={line.id}>{`${line.contractorReference ? `${line.contractorReference} · ` : ''}${line.description} · ${money(line.claimToDate)}`}</option>)}
+        </select></label> : null}
+        <label><span>Contractor claim for this variation</span><input className="input" type="number" step="0.01" aria-label="Contractor claim" value={form.claim} readOnly={Boolean(selectedApplicationLine)} onChange={e => update({ claim: e.target.value, proposal: null, proposalDecision: null })} /></label>
+        {selectedApplicationLine ? <p role="note">The claim is the application line's cumulative claim, recorded once. Saving resolves the line into this variation; it is then not offered for separate reconciliation.</p> : null}
         {group ? <label><span>Contractor reference for this claim (optional)</span><input className="input" aria-label="Claim contractor reference" value={form.contractorReference} onChange={e => update({ contractorReference: e.target.value })} /></label> : null}
         {claimEntered ? <>
           <label><span>Allocate the claim by</span><select className="input" aria-label="Allocation basis" value={form.basis} onChange={e => update({ basis: e.target.value, proposal: null, proposalDecision: null })}>
@@ -372,6 +423,20 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
           {!allocationEntered && !proRata ? <p>Claim only: the claim is recorded without allocation or assessment.</p> : null}
         </> : null}
       </fieldset>
+      {certificateMode ? <fieldset className="po-variation-groups__assessment"><legend>QS assessment on certificate {certificate.certificateNumber ?? ''}</legend>
+        <p>Assess each line on its own cost code. Leave a line blank to record the claim without assessing it. Previous certification on existing lines is kept; enter this certificate's signed movement. A contractor claim, allocation or variation total confers no Payment Authority: positive certification without authority follows the certificate approval route.</p>
+        <table className="po-data-table" aria-label="Certificate assessment by line">
+          <thead><tr><th>Line</th><th>This certificate (£)</th><th>Zero means</th></tr></thead>
+          <tbody>{allocationLines.map(line => { const entry = form.assessments?.[line.ref] || { value: '', decision: '' }; const zero = entry.value !== '' && Number(entry.value) === 0;
+              // onInput as well as onChange: React suppresses onChange when a number input's value stays '' (a half-typed "5e", or clearing it), so badInput must be read on every input event.
+              const setAssessment = e => update({ assessments: { ...form.assessments, [line.ref]: { ...entry, value: e.target.value, badInput: Boolean(e.target.validity?.badInput) } } });
+            return <tr key={line.ref}><td>{line.label}</td>
+              <td><input className="input" type="number" step="0.01" aria-label={`Assessment ${line.label}`} value={entry.value} onChange={setAssessment} onInput={setAssessment} /></td>
+              <td>{zero ? <select className="input" aria-label={`Zero assessment decision ${line.label}`} value={entry.decision || ''} onChange={e => update({ assessments: { ...form.assessments, [line.ref]: { ...entry, decision: e.target.value } } })}><option value="">Choose</option><option value="no_current_draw">No draw this certificate</option><option value="rejected">Rejected (cumulative nil)</option></select> : '—'}</td></tr>; })}</tbody>
+        </table>
+        {assessed.length ? <label><span>QS assessment basis</span><textarea rows="2" className="input" aria-label="QS assessment basis" value={form.assessmentBasis || ''} onChange={e => update({ assessmentBasis: e.target.value })} /></label> : null}
+        {assessmentInvalid ? <p role="note" aria-label="Assessment incomplete">{assessmentInvalid.entry.needsDecision ? `Say whether the zero on ${assessmentInvalid.line.label} is a rejection or no draw this certificate.` : `Enter a valid signed amount for ${assessmentInvalid.line.label}.`}</p> : null}
+      </fieldset> : null}
       <div className="po-commercial-editor__actions"><button type="submit" disabled={!canSave}>{busy ? 'Saving variation' : 'Save variation'}</button><button type="button" className="po-cert-workspace__link" disabled={busy || Boolean(pending)} onClick={() => { if (pending) return; setForm(null); setFormError(''); }}>Cancel</button></div>
     </form> : null}
   </section>;

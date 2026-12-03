@@ -14,6 +14,7 @@ const request = require('supertest');
 const createApp = require('../app');
 const { pool, isDbConfigured } = require('../db');
 const { prepareIntegrationTestDatabase } = require('./integrationTestSetup');
+const { establishOrderCodes, establishCodes, removeEstablishment } = require('./helpers/developmentCodeEstablishment');
 const { SCENARIOS, ORDER_BY_CODE, BUDGET_BY_CODE } = require('./fixtures/test002ExpectedResults');
 const identity = require('../services/contractPackageIdentity');
 const { buildSubcontractOrderKey } = require('../services/packageKey');
@@ -99,6 +100,8 @@ if (!isDbConfigured()) {
 
   async function insertDraft(po) {
     await pool.query('INSERT INTO purchase_orders (po_number, payload, client_id) VALUES ($1, $2, $3)', [po.poNumber, po, clientId]);
+    // PO-001 Slice 7A: production-shaped fixture; split codes are onboarded before submission.
+    await establishOrderCodes(pool, clientId, po);
     created.pos.push(po.poNumber);
     return po;
   }
@@ -189,6 +192,7 @@ if (!isDbConfigured()) {
     await pool.query('DELETE FROM subcontract_terms_families WHERE client_id = $1 AND id = ANY($2::uuid[])', [clientId, created.families]);
     await pool.query('DELETE FROM cost_codes WHERE id = ANY($1::uuid[])', [created.costCodes]);
     await pool.query('DELETE FROM suppliers WHERE id = ANY($1::text[])', [created.suppliers]);
+    await removeEstablishment(pool, clientId, created.developments);
     await pool.query('DELETE FROM developments WHERE id = ANY($1::text[])', [created.developments]);
     await pool.end();
   });
@@ -667,6 +671,105 @@ if (!isDbConfigured()) {
       certificates: ok([]), ledger: ok([]),
     };
   }
+
+  // ------------------------------------------------------------------ Slice 7A client integration reads
+
+  test('Slice 7A: GET /api/po overlays persisted membership — governing and joined orders share one package key; a forged payload copy is stripped', async () => {
+    const fixture = await approvedGroundworks();
+    const { development, supplierId, governing } = fixture;
+    const joined = draftPo({ poNumber: nextPo(), development, supplierId, lines: [
+      { costCode: label('5580'), amount: 60000, description: 'Additional topsoil' },
+      { costCode: label('5571'), amount: 15000, description: 'Additional external works' }] });
+    const joinRes = await submitAndApprove(joined, { contractPackage: { joinPackageId: fixture.packageId, reason: 'Additional groundworks under the same subcontract' } });
+    assert.equal(joinRes.status, 200, JSON.stringify(joinRes.body));
+
+    // Forged: a draft whose stored payload claims the package, with no membership behind it.
+    const forged = draftPo({ poNumber: nextPo(), development, supplierId, lines: [{ costCode: label('5510'), amount: 1000 }] });
+    forged.contractPackage = { identityBasis: 'contract', packageId: fixture.packageId, orderKey: fixture.orderKey, role: 'joined' };
+    await insertDraft(forged);
+
+    const one = async (poNumber) => { const res = await request(app).get('/api/po/' + poNumber); assert.equal(res.status, 200, JSON.stringify(res.body)); return res.body; };
+    const gov = await one(governing.poNumber);
+    const join = await one(joined.poNumber);
+    assert.deepEqual(
+      [gov.contractPackage.authority, gov.contractPackage.identityBasis, gov.contractPackage.role, gov.contractPackage.orderKey, gov.contractPackage.governingPoNumber, gov.contractPackage.accountCostCodeCount],
+      ['membership', 'contract', 'governing', fixture.orderKey, governing.poNumber, 7]);
+    assert.deepEqual(
+      [join.contractPackage.role, join.contractPackage.packageId, join.contractPackage.orderKey, join.contractPackage.joinReason],
+      ['joined', fixture.packageId, fixture.orderKey, 'Additional groundworks under the same subcontract']);
+    assert.equal((await one(forged.poNumber)).contractPackage, undefined, 'a payload copy is never package authority');
+
+    const list = await request(app).get('/api/po');
+    assert.equal(list.status, 200);
+    const byNumber = new Map(list.body.items.map((po) => [po.poNumber, po]));
+    assert.equal(byNumber.get(governing.poNumber).contractPackage.orderKey, fixture.orderKey);
+    assert.equal(byNumber.get(joined.poNumber).contractPackage.orderKey, fixture.orderKey);
+    assert.equal(byNumber.get(forged.poNumber).contractPackage, undefined);
+  });
+
+  test('Slice 7A: a submitted join request is reported as intent only; a separate order for the same supplier opens a separate account', async () => {
+    const fixture = await approvedGroundworks();
+    const { development, supplierId } = fixture;
+    const pending = draftPo({ poNumber: nextPo(), development, supplierId, lines: [{ costCode: label('5580'), amount: 5000 }] });
+    await insertDraft(pending);
+    const submitted = await submit(pending.poNumber, { contractPackage: { joinPackageId: fixture.packageId, reason: 'Extra topsoil' } });
+    assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+    const read = (await request(app).get('/api/po/' + pending.poNumber)).body;
+    assert.equal(read.contractPackage, undefined, 'requesting a join creates no membership before approval');
+    assert.deepEqual([read.packageIntent.mode, read.packageIntent.joinPackageId, read.packageIntent.joinOrderKey, read.packageIntent.joinReason],
+      ['contract', fixture.packageId, fixture.orderKey, 'Extra topsoil']);
+
+    const separate = draftPo({ poNumber: nextPo(), development, supplierId, lines: [{ costCode: label('5590'), amount: 8000 }] });
+    const res = await submitAndApprove(separate);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.notEqual(res.body.contractPackage.packageId, fixture.packageId, 'never implicitly merged by supplier');
+    assert.equal(res.body.contractPackage.orderKey, development.id + '::' + supplierId + '::po:' + separate.poNumber);
+  });
+
+  test('Slice 7A: the package read carries the contractual account — orders, codes with descriptions and S14 ordered values', async () => {
+    const expected = expectedFor('S14');
+    const fixture = await approvedGroundworks();
+    const { development, supplierId, governing } = fixture;
+    const joined = draftPo({ poNumber: nextPo(), development, supplierId, lines: [
+      { costCode: label('5580'), amount: 60000, description: 'Additional topsoil' },
+      { costCode: label('5571'), amount: 15000, description: 'Additional external works' }] });
+    assert.equal((await submitAndApprove(joined, { contractPackage: { joinPackageId: fixture.packageId, reason: 'Additional groundworks' } })).status, 200);
+
+    const res = await request(app).get('/api/developments/' + development.id + '/packages');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const pkg = res.body.find((item) => item.id === fixture.packageId);
+    assert.ok(pkg, 'contract package listed');
+    const account = pkg.contractAccount;
+    assert.equal(account.governingPoNumber, governing.poNumber);
+    assert.deepEqual(account.orders.map((order) => [order.poNumber, order.role, order.state, order.orderNetValue]),
+      [[governing.poNumber, 'governing', 'active', 2000000], [joined.poNumber, 'joined', 'active', expected.joinedOrder]]);
+    assert.equal(account.orders[1].joinReason, 'Additional groundworks');
+    assert.equal(account.orderedValue, expected.commitment);
+    const byCode = Object.fromEntries(account.costCodes.map((code) => [code.costCode, code]));
+    assert.equal(account.costCodes.length, 7);
+    assert.equal(byCode['5580'].orderedValue, expected.commitment5580);
+    assert.equal(byCode['5571'].orderedValue, expected.commitment5571);
+    assert.equal(byCode['5580'].description, 'Topsoil');
+    assert.deepEqual(byCode['5580'].orders.sort(), [governing.poNumber, joined.poNumber].sort());
+    assert.equal(byCode['5110'].orderedValue, ORDER_BY_CODE[5110]);
+    assert.ok(account.costCodes.every((code) => code.active === true && code.description));
+    // Legacy packages carry no contractual account.
+    assert.ok(res.body.filter((item) => item.identityBasis !== 'contract').every((item) => item.contractAccount === undefined));
+  });
+
+  test('Slice 7A: GET /api/packages/contract-activation reports the tenant switch read-only', async () => {
+    await setActivation(false);
+    let res = await request(app).get('/api/packages/contract-activation');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body, { enabled: false });
+    assert.equal(res.headers['cache-control'], 'no-store');
+    await setActivation(true);
+    res = await request(app).get('/api/packages/contract-activation');
+    assert.deepEqual(res.body, { enabled: true });
+    assert.equal((await request(app).post('/api/packages/contract-activation').send({ enabled: false })).status >= 400, true, 'no activation control is exposed');
+    res = await request(app).get('/api/packages/contract-activation');
+    assert.deepEqual(res.body, { enabled: true });
+  });
 }
 
 test('contract package keys parse without a cost code, so consumers use the recorded package code', () => {

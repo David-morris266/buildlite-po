@@ -7,6 +7,9 @@ vi.mock('../auth/BuildLiteAuthProvider',()=>({useBuildLitePermission:p=>mocks.pe
 vi.mock('../api/paymentCertificates',()=>({listCumulativeVariations:mocks.read,saveCumulativeVariation:mocks.save,withdrawVariationAssessment:mocks.withdraw}));
 vi.mock('../payments/paymentCertificateServerCache',()=>({refreshCertificatesForPackage:mocks.refresh}));
 vi.mock('./LegacyCertificateVariationEvidence',()=>({LegacyVariationEvidence:()=> <p>Existing evidence recovery</p>}));
+// PO-001 Slice 7A: the multi-code variation panel is mounted inside the Draft certificate (its own suite covers its behaviour).
+const groupPanel=vi.hoisted(()=>({props:[]}));
+vi.mock('./PackageVariationGroups',()=>({default:props=>{groupPanel.props.push(props);return <p>Multi-code variation panel for certificate {props.certificate?.id}</p>;}}));
 import Workspace from './CumulativeCertificateVariations';
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 let host,root,data,changed;
@@ -94,3 +97,15 @@ it('a subsequent-period carry-forward remains easy to enter and is not labelled 
 });
 
 it('locked authority never substitutes a later reversal into the original approval position',async()=>{data.rows[2].assessmentAuthority={unapprovedAmount:6500};data.rows[2].certificatePaymentAuthority=0;data.rows[2].approvalHistory={originalApprovalKnown:true,grantedAtOriginalApproval:6500,outstandingAtOriginalApproval:0,currentVariationOutstanding:6500};await render({certificate:{id:'certificate',status:'locked',version:2},editable:false});const tr=host.querySelector('[data-variation-id="va-3"]');expect(tr.textContent).toContain('Original approval covered');expect(tr.textContent).toContain('current authority shortfall');expect(tr.textContent).not.toContain('requires approval');});
+
+it('Slice 7A: a Draft certificate mounts the multi-code variation panel with this certificate; refresh after its save reloads rows, certificate and parent',async()=>{
+ groupPanel.props.length=0;await render();
+ expect(host.textContent).toContain('Multi-code variation panel for certificate certificate');
+ const props=groupPanel.props.at(-1);expect(props.packageId).toBe('package');expect(props.certificate).toMatchObject({id:'certificate',status:'draft'});
+ const reads=mocks.read.mock.calls.length;await act(async()=>props.onChanged());
+ expect(mocks.read.mock.calls.length).toBe(reads+1);expect(mocks.refresh).toHaveBeenCalledWith('package');expect(changed).toHaveBeenCalled();
+});
+it('Slice 7A: a submitted or read-only certificate does not mount the multi-code entry panel',async()=>{
+ groupPanel.props.length=0;await render({certificate:{id:'certificate',version:3,status:'submitted'}});expect(groupPanel.props).toHaveLength(0);
+ await render({editable:false});expect(groupPanel.props).toHaveLength(0);
+});

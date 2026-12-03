@@ -34,6 +34,19 @@ export function buildSubcontractOrderKey(developmentId, supplierId, costCode) {
 export function parseSubcontractOrderKey(orderKey) {
   const parts = String(orderKey || '').split('::');
   if (parts.length >= 3) {
+    const tail = parts.slice(2).join('::');
+    // PO-001: a contractual package key ends in po:<governing PO number> and carries no cost code
+    // (mirrors server/services/packageKey.js). Callers use the package's recorded code instead.
+    if (tail.startsWith('po:')) {
+      return {
+        developmentId: parts[0],
+        supplierId: parts[1],
+        costCode: null,
+        governingPoNumber: tail.slice(3),
+        identityBasis: 'contract',
+        legacy: false,
+      };
+    }
     return {
       developmentId: parts[0],
       supplierId: parts[1],

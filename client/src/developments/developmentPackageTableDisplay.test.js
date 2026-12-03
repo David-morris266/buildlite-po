@@ -36,6 +36,27 @@ describe('developmentPackageTableDisplay', () => {
     expect(display.full).toBe('0120 — Curtain walling installation');
   });
 
+  it('Slice 7A: a multi-code subcontract account is shown as its code count, never its governing order’s first code', () => {
+    const display = buildPackageTableCostCodeDisplay({
+      identityBasis: 'contract',
+      costCode: '5110',
+      contractAccount: { costCodes: [{ costCode: '5110', description: 'Foundations' }, { costCode: '5510', description: 'Roads' }, { costCode: '5580' }] },
+    });
+    expect(display.compact).toBe('3 cost codes');
+    expect(display.multiCode).toBe(true);
+    expect(display.full).toBe('Subcontract account across 5110 — Foundations; 5510 — Roads; 5580');
+    expect(display.compact).not.toContain('5110');
+  });
+
+  it('Slice 7A: a single-code contractual account and a legacy package keep the established code display', () => {
+    const single = buildPackageTableCostCodeDisplay({ identityBasis: 'contract', costCode: '5110 — Foundations', contractAccount: { costCodes: [{ costCode: '5110' }] } });
+    expect(single.multiCode).toBeUndefined();
+    expect(single.compact).toMatch(/^5110 · Foundations/);
+    const legacy = buildPackageTableCostCodeDisplay({ identityBasis: 'legacy', costCode: '5110 — Foundations', contractCostCodeCount: 4 });
+    expect(legacy.multiCode).toBeUndefined();
+    expect(legacy.compact).toMatch(/^5110/);
+  });
+
   it('includes secondary commercial information in tooltip text', () => {
     const tooltip = buildPackageTableSecondaryTooltip(
       {

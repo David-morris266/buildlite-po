@@ -80,7 +80,11 @@ async function loadClaims(run, clientId, groupIds) {
   const sets = claimIds.length ? (await run(`SELECT * FROM package_variation_group_claim_allocation_sets WHERE client_id=$1 AND claim_id=ANY($2::uuid[]) ORDER BY claim_id,revision`, [clientId, claimIds])).rows : [];
   const setIds = sets.map((set) => set.id);
   const allocations = setIds.length ? (await run(`SELECT * FROM package_variation_group_claim_allocations WHERE client_id=$1 AND allocation_set_id=ANY($2::uuid[])`, [clientId, setIds])).rows : [];
-  return { claims, sets, allocations };
+  // PO-001 Slice 7A (migration 079): the application variation line each claim resolves.
+  const applicationLines = claimIds.length ? (await run(`SELECT l.id,l.application_id,l.variation_group_claim_id,l.contractor_reference,l.contractor_description,l.cumulative_claim,a.application_reference,a.certificate_id
+    FROM subcontract_payment_application_variation_lines l JOIN subcontract_payment_applications a ON a.client_id=l.client_id AND a.id=l.application_id
+    WHERE l.client_id=$1 AND l.variation_group_claim_id=ANY($2::uuid[])`, [clientId, claimIds])).rows : [];
+  return { claims, sets, allocations, applicationLines };
 }
 
 function presentGroup(group, lines, evidence) {
@@ -97,6 +101,7 @@ function presentGroup(group, lines, evidence) {
     return {
       id: claim.id, sequence: Number(claim.claim_sequence), contractorClaim: Number(claim.contractor_claim),
       contractorReference: claim.contractor_reference || null, sourceType: claim.source_type, sourceCertificateId: claim.source_certificate_id || null,
+      applicationLine: (() => { const row = (evidence.applicationLines || []).find((entry) => entry.variation_group_claim_id === claim.id); return row ? { id: row.id, applicationId: row.application_id, applicationReference: row.application_reference || null, certificateId: row.certificate_id, contractorReference: row.contractor_reference || null, description: row.contractor_description, cumulativeClaim: Number(row.cumulative_claim) } : null; })(),
       recordedAt: claim.created_at, recordedBy: claim.actor_display_name, allocationSets: sets,
       currentAllocation: sets.length ? sets[sets.length - 1] : null,
     };
@@ -347,6 +352,48 @@ function digestOf(body) {
   return hashCanonicalJson(JSON.parse(JSON.stringify(body ?? {})));
 }
 
+// PO-001 Slice 7A: certificate-linked group evidence (a claim sourced from a payment application
+// or a line assessment) may be recorded only against a Draft certificate of this tenant and
+// package. The certificate row is locked after the package fence (the order certificate
+// submission uses), so a concurrent submission cannot interleave: whichever commits first wins and
+// the other sees the committed status. Ordinary Variation Account administration (no certificate)
+// is unaffected; frozen certificate evidence is never touched.
+async function lockDraftCertificate(db, clientId, packageId, certificateId) {
+  if (!ANY_UUID.test(certificateId)) throw failure(400, 'Choose the Draft certificate this variation evidence belongs to.');
+  const certificate = (await db.query('SELECT id,status,certificate_number FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND id=$3 FOR UPDATE', [clientId, packageId, certificateId])).rows[0];
+  if (!certificate) throw failure(404, 'Payment certificate not found on this package.');
+  if (certificate.status !== 'draft') {
+    throw failure(409, `Certificate ${certificate.certificate_number ?? ''} is ${certificate.status}. Contractor claims and assessments can be recorded only on a Draft certificate; nothing has been saved.`.replace('Certificate  is', 'The certificate is'), { code: 'certificate-not-editable' });
+  }
+  return certificate;
+}
+
+// PO-001 Slice 7A (migration 079): the contractor's application variation line this claim
+// evidences. Locked after the package fence and the certificate (the order the ordinary reconcile
+// route uses), so a concurrent single-code reconciliation and this grouping serialise: whichever
+// commits first resolves the line and the other is refused. The line must be unresolved, on a
+// recorded application of the claim's Draft certificate, and its cumulative claim must equal the
+// group claim being recorded (the claim is the line's evidence, not a new amount).
+async function lockApplicationLine(db, clientId, packageId, lineId, certificateId) {
+  if (!ANY_UUID.test(lineId)) throw failure(400, 'Choose the application variation line this claim resolves.');
+  if (!certificateId) throw failure(400, 'An application variation line can be grouped only through a claim on its Draft certificate.');
+  const line = (await db.query(`SELECT l.*, a.certificate_id, a.status application_status, a.application_reference
+      FROM subcontract_payment_application_variation_lines l
+      JOIN subcontract_payment_applications a ON a.client_id=l.client_id AND a.id=l.application_id
+     WHERE l.client_id=$1 AND l.package_id=$2 AND l.id=$3 FOR UPDATE OF l`, [clientId, packageId, lineId])).rows[0];
+  if (!line) throw failure(404, 'Application variation line not found on this package.');
+  if (line.application_status !== 'recorded' || line.certificate_id !== certificateId) throw failure(409, 'This application variation line belongs to another or superseded application. Choose a line of the current application on this Draft certificate; nothing has been saved.', { code: 'application-line-not-current' });
+  if (line.reconciliation_state === 'grouped') {
+    const linked = (await db.query('SELECT g.group_reference, c.claim_sequence FROM package_variation_group_claims c JOIN package_variation_groups g ON g.id=c.variation_group_id WHERE c.client_id=$1 AND c.id=$2', [clientId, line.variation_group_claim_id])).rows[0];
+    throw failure(409, `This application variation line is already resolved into ${linked?.group_reference || 'a variation group'} (claim ${linked?.claim_sequence ?? '?'}). Nothing has been saved.`, { code: 'application-line-grouped' });
+  }
+  if (line.variation_account_item_id || line.reconciliation_state === 'matched') {
+    const item = (await db.query('SELECT variation_reference FROM package_variation_account_items WHERE client_id=$1 AND id=$2', [clientId, line.variation_account_item_id])).rows[0];
+    throw failure(409, `This application variation line is already reconciled to ${item?.variation_reference || 'a variation'}. Its match is kept; it cannot also be grouped. Nothing has been saved.`, { code: 'application-line-matched' });
+  }
+  return line;
+}
+
 async function saveGroup(clientId, body, auth) {
   try {
     requireActor(auth, PERMISSIONS.VARIATION_ACCOUNT_VIEW);
@@ -375,6 +422,13 @@ async function saveGroup(clientId, body, auth) {
     const description = text(body.description);
     const reason = text(body.reason);
     const newLineSpecs = Array.isArray(body.lines) ? body.lines : [];
+    const claimCertificateId = text(body?.claim?.certificateId);
+    const assessmentCertificateId = Array.isArray(body.assessments) && body.assessments.length ? text(body.certificateId) : '';
+    if (claimCertificateId && assessmentCertificateId && claimCertificateId !== assessmentCertificateId) throw failure(400, 'The claim and the assessments must belong to the same certificate.');
+    // Checked before anything is written, under the certificate row lock.
+    for (const certificateId of new Set([claimCertificateId, assessmentCertificateId].filter(Boolean))) await lockDraftCertificate(db, clientId, packageId, certificateId);
+    const applicationLineId = text(body?.claim?.applicationVariationLineId);
+    const applicationLine = applicationLineId ? await lockApplicationLine(db, clientId, packageId, applicationLineId, claimCertificateId) : null;
     const orderCodes = await governance.packageOrderCodes(db, clientId, packageId);
 
     // 1. Group: amend (version-checked) or create.
@@ -387,12 +441,12 @@ async function saveGroup(clientId, body, auth) {
       group = (await db.query('UPDATE package_variation_groups SET description=$3,contractor_reference=$4,version=version+1,updated_at=NOW() WHERE client_id=$1 AND id=$2 RETURNING *',
         [clientId, group.id, nextDescription, nextReference])).rows[0];
     } else {
-      if (!description) throw failure(400, 'Describe the contractor variation.');
+      if (!description && !applicationLine) throw failure(400, 'Describe the contractor variation.');
       const reference = await allocateGroupReference(db, clientId, packageId);
       group = (await db.query(`INSERT INTO package_variation_groups
         (client_id,development_id,package_id,group_reference,contractor_reference,description,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [clientId, pkg.development_id, packageId, reference, text(body.contractorReference) || null, description, ...actor(auth)])).rows[0];
+      [clientId, pkg.development_id, packageId, reference, text(body.contractorReference) || applicationLine?.contractor_reference || null, description || applicationLine.contractor_description, ...actor(auth)])).rows[0];
       created = true;
     }
 
@@ -447,15 +501,25 @@ async function saveGroup(clientId, body, auth) {
       const sequence = Number((await db.query('SELECT COALESCE(MAX(claim_sequence),0)+1 n FROM package_variation_group_claims WHERE client_id=$1 AND variation_group_id=$2', [clientId, group.id])).rows[0].n);
       let sourceCertificateId = null;
       if (text(body.claim.certificateId)) {
-        const certificate = (await db.query('SELECT id,status FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND id=$3', [clientId, packageId, text(body.claim.certificateId)])).rows[0];
-        if (!certificate) throw failure(404, 'Payment certificate not found on this package.');
-        sourceCertificateId = certificate.id;
+        sourceCertificateId = (await lockDraftCertificate(db, clientId, packageId, text(body.claim.certificateId))).id;
+      }
+      if (applicationLine && claimPence !== proRata.toPence(applicationLine.cumulative_claim)) {
+        throw failure(409, `The contractor claim (${money(claimPence).toFixed(2)}) must equal the application line's cumulative claim (${Number(applicationLine.cumulative_claim).toFixed(2)}). The claim is recorded once, from the application; nothing has been saved.`, { code: 'application-line-claim-mismatch' });
       }
       claim = (await db.query(`INSERT INTO package_variation_group_claims
         (client_id,variation_group_id,claim_sequence,contractor_claim,contractor_reference,source_type,source_certificate_id,request_id,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [clientId, group.id, sequence, money(claimPence), text(body.claim.contractorReference) || group.contractor_reference || null,
+      [clientId, group.id, sequence, money(claimPence), text(body.claim.contractorReference) || applicationLine?.contractor_reference || group.contractor_reference || null,
         sourceCertificateId ? 'payment_application' : 'manual', sourceCertificateId, body.requestId, ...actor(auth)])).rows[0];
+      if (applicationLine) {
+        // Resolve the application line against this claim (explicit 'grouped' state, set once).
+        await db.query("UPDATE subcontract_payment_application_variation_lines SET reconciliation_state='grouped',variation_group_id=$3,variation_group_claim_id=$4,updated_at=NOW() WHERE client_id=$1 AND id=$2",
+          [clientId, applicationLine.id, group.id, claim.id]);
+        await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,'grouped',$3,$4,$5,$6,$7)`,
+          [clientId, applicationLine.id, JSON.stringify({ variationGroupId: group.id, groupReference: group.group_reference, claimId: claim.id, claimSequence: Number(claim.claim_sequence), contractorClaim: Number(claim.contractor_claim), groupRequestId: body.requestId, priorState: applicationLine.reconciliation_state }), ...actor(auth)]);
+      }
+    } else if (applicationLine) {
+      throw failure(400, 'Record the contractor claim to resolve the application line.');
     }
     let allocationSet = null;
     if (body.allocation) {
@@ -498,6 +562,7 @@ async function saveGroup(clientId, body, auth) {
       groupId: group.id, groupReference: group.group_reference, groupVersion: Number(group.version), created,
       lines: lines.map((line) => ({ ref: newRefs.get(line.id) || line.id, variationAccountItemId: line.id, reference: line.variation_reference, line: Number(line.variation_group_line), costCode: line.cost_code, costCodeId: line.cost_code_id })),
       claimId: claim?.id || null, allocationSetId: allocationSet?.id || null, assessments: assessed,
+      applicationVariationLineId: applicationLine?.id || null,
     };
     await db.query(`INSERT INTO package_variation_group_requests
       (client_id,request_id,package_id,operation,request_digest,variation_group_id,result,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
@@ -506,6 +571,7 @@ async function saveGroup(clientId, body, auth) {
     return { ok: true, status: created ? 201 : 200, ...result };
   } catch (error) {
     await db.query('ROLLBACK').catch(() => {});
+    if (error.code === '23505' && ['uq_application_variation_group_claim', 'uq_application_variation_group_per_application'].includes(error.constraint)) return fail(409, 'This application already resolves a line into this variation. Nothing has been saved.', { code: 'application-line-grouped' });
     if (error.code === '23505' && error.constraint === 'package_variation_group_requests_pkey') return fail(409, 'This request was recorded by another operation. Retry to load its result.', { code: 'request-in-flight' });
     if (error.status) return fail(error.status, error.message, error.code ? { code: error.code } : {});
     throw error;

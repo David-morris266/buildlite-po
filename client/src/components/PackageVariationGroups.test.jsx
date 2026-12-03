@@ -894,4 +894,162 @@ describe('multi-code variation grouping panel', () => {
     expect(host.textContent).toContain('CV-0028 saved (already recorded)');
   });
 
+  // ---------------------------------------------------------------- PO-001 Slice 7A: certificate mode
+  const draftCertificate = { id: 'cert-7', certificateNumber: 7, status: 'draft' };
+
+  it('Slice 7A: outside a Draft certificate there is no assessment entry', async () => {
+    await render({ certificate: { id: 'cert-6', certificateNumber: 6, status: 'locked' } });
+    await newVariation();
+    expect(el('Certificate assessment by line')).toBeNull();
+    expect(host.textContent).not.toContain('QS assessment on certificate');
+  });
+
+  it('Slice 7A S11: inside the Draft certificate the variation is entered once — claim £18,500 from this application, QS assessment £15,500 on each line’s own code', async () => {
+    mocks.save.mockResolvedValue({ groupId: 'grp-2', groupReference: 'CV-0028', created: true });
+    await render({ certificate: draftCertificate });
+    expect(host.textContent).toContain('Multi-code contractor variations on this certificate');
+    await newVariation();
+    await setValue('Contractor claim', '18500');
+    await setValue('Allocated claim New line 1 · 5510 — Roads', '6500');
+    await setValue('Allocated claim New line 2 · 5530 — Plot drainage', '12000');
+    expect(host.textContent).toContain('QS assessment on certificate 7');
+    await setValue('Assessment New line 1 · 5510 — Roads', '6500');
+    await setValue('Assessment New line 2 · 5530 — Plot drainage', '9000');
+    expect(button('Save variation').disabled).toBe(true); // an assessment needs its basis
+    await setValue('QS assessment basis', 'Drainage diversion measured at 75% of the claimed length');
+    expect(button('Save variation').disabled).toBe(false);
+    await click(button('Save variation'));
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    const payload = mocks.save.mock.calls[0][0];
+    expect(payload.claim).toEqual({ contractorClaim: 18500, certificateId: 'cert-7' });
+    expect(payload.certificateId).toBe('cert-7');
+    expect(payload.allocation.lines.map(line => line.value)).toEqual([6500, 12000]);
+    const refs = payload.lines.map(line => `new:${line.key}`);
+    expect(payload.assessments).toEqual([
+      { ref: refs[0], currentAssessment: 6500, decision: 'assessed', basis: 'Drainage diversion measured at 75% of the claimed length' },
+      { ref: refs[1], currentAssessment: 9000, decision: 'assessed', basis: 'Drainage diversion measured at 75% of the claimed length' },
+    ]);
+    expect(payload.assessments.reduce((sum, item) => sum + Math.round(item.currentAssessment * 100), 0)).toBe(1550000);
+    expect(host.textContent).toContain('CV-0028 saved');
+  });
+
+  it('Slice 7A S28: on a Draft certificate a claim-only save carries the certificate but no allocation and no assessment', async () => {
+    mocks.save.mockResolvedValue({ groupId: 'grp-2', groupReference: 'CV-0031', created: true });
+    await render({ certificate: draftCertificate });
+    await click(button('New multi-code variation'));
+    await setValue('Variation description', 'Contractor variation 31');
+    await setValue('Variation reason', 'Forecast pending review');
+    await setValue('Line 1 cost code', 'cc-5510');
+    await setValue('Line 2 cost code', 'cc-5530');
+    await setValue('Contractor claim', '18500');
+    await click(button('Save variation'));
+    const payload = mocks.save.mock.calls[0][0];
+    expect(payload.claim).toEqual({ contractorClaim: 18500, certificateId: 'cert-7' });
+    expect(payload.allocation).toBeUndefined();
+    expect(payload.assessments).toBeUndefined();
+    expect(payload.certificateId).toBeUndefined();
+  });
+
+  it('Slice 7A: a zero assessment needs an explicit rejection or no-draw decision; an unparseable amount blocks the save', async () => {
+    mocks.save.mockResolvedValue({ groupId: 'grp-2', groupReference: 'CV-0028', created: true });
+    await render({ certificate: draftCertificate });
+    await newVariation();
+    await setValue('Assessment New line 1 · 5510 — Roads', '0');
+    await setValue('QS assessment basis', 'Not instructed');
+    expect(el('Assessment incomplete').textContent).toContain('rejection or no draw');
+    expect(button('Save variation').disabled).toBe(true);
+    await setValue('Zero assessment decision New line 1 · 5510 — Roads', 'rejected');
+    expect(el('Assessment incomplete')).toBeNull();
+    expect(button('Save variation').disabled).toBe(false);
+    // A browser number input reports a half-typed amount ("5e") as '' with validity.badInput.
+    await setValue('Assessment New line 2 · 5530 — Plot drainage', '5');
+    Object.defineProperty(el('Assessment New line 2 · 5530 — Plot drainage'), 'validity', { configurable: true, get: () => ({ badInput: true }) });
+    await setValue('Assessment New line 2 · 5530 — Plot drainage', '');
+    expect(el('Assessment incomplete').textContent).toContain('Enter a valid signed amount for New line 2');
+    expect(button('Save variation').disabled).toBe(true);
+    await click(button('Save variation'));
+    expect(mocks.save).toHaveBeenCalledTimes(0);
+    delete el('Assessment New line 2 · 5530 — Plot drainage').validity;
+    await setValue('Assessment New line 2 · 5530 — Plot drainage', '');
+    await click(button('Save variation'));
+    const payload = mocks.save.mock.calls[0][0];
+    expect(payload.assessments).toHaveLength(1);
+    expect(payload.assessments[0]).toMatchObject({ currentAssessment: 0, decision: 'rejected', basis: 'Not instructed' });
+  });
+
+  it('Slice 7A: an existing variation is assessed on the certificate without a new claim; an uncertain outcome retries the original operation', async () => {
+    mocks.save.mockRejectedValueOnce(Object.assign(new Error('Gateway timeout'), { status: 504 }));
+    mocks.save.mockResolvedValueOnce({ groupId: 'grp-1', groupReference: 'CV-0027', created: false, replayed: true });
+    await render({ certificate: draftCertificate });
+    await click(el('Record claim or add cost code CV-0027'));
+    await setValue('Assessment VA-0031 · 5510', '6500');
+    await setValue('QS assessment basis', 'Roads complete');
+    expect(button('Save variation').disabled).toBe(false);
+    await click(button('Save variation'));
+    const first = mocks.save.mock.calls[0][0];
+    expect(first.claim).toBeUndefined();
+    expect(first.allocation).toBeUndefined();
+    expect(first.certificateId).toBe('cert-7');
+    expect(first.assessments).toEqual([{ ref: 'va-31', currentAssessment: 6500, decision: 'assessed', basis: 'Roads complete' }]);
+    expect(host.querySelector('.po-variation-groups__recovery').textContent).toContain('may already have been recorded');
+    await click(button('Retry original save'));
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(mocks.save.mock.calls[1][0]).toEqual(first);
+    expect(host.textContent).toContain('CV-0027 saved (already recorded)');
+  });
+
+  // PO-001 Slice 7A linkage correction (migration 079): the application line is resolved once.
+  const cv27Line = { id: 'line-27', description: 'Road and drainage diversion', contractorReference: 'CV27', claimToDate: 18500 };
+  it('Slice 7A linkage: an application line is grouped once — the claim is its cumulative claim and the save carries the line', async () => {
+    mocks.save.mockResolvedValue({ groupId: 'grp-2', groupReference: 'CV-0028', created: true });
+    await render({ certificate: draftCertificate, applicationLines: [cv27Line] });
+    expect(host.textContent).toContain('Application lines awaiting reconciliation');
+    await click(el('Group across cost codes CV27'));
+    expect(el('Variation description').value).toBe('Road and drainage diversion');
+    expect(el('Contractor variation reference').value).toBe('CV27');
+    expect(el('Application variation line').value).toBe('line-27');
+    expect(el('Contractor claim').value).toBe('18500');
+    expect(el('Contractor claim').readOnly).toBe(true);
+    await setValue('Variation reason', 'QS assessment of contractor variation 27');
+    await setValue('Line 1 cost code', 'cc-5510');
+    await setValue('Line 1 QS forecast', '6500');
+    await setValue('Line 2 cost code', 'cc-5530');
+    await setValue('Line 2 QS forecast', '12000');
+    await setValue('Allocated claim New line 1 · 5510 — Roads', '6500');
+    await setValue('Allocated claim New line 2 · 5530 — Plot drainage', '12000');
+    await setValue('Assessment New line 1 · 5510 — Roads', '6500');
+    await setValue('Assessment New line 2 · 5530 — Plot drainage', '9000');
+    await setValue('QS assessment basis', 'Drainage diversion measured at 75%');
+    await click(button('Save variation'));
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    const payload = mocks.save.mock.calls[0][0];
+    expect(payload.claim).toEqual({ contractorClaim: 18500, certificateId: 'cert-7', applicationVariationLineId: 'line-27' });
+    expect(payload.description).toBe('Road and drainage diversion');
+    expect(payload.contractorReference).toBe('CV27');
+    expect(payload.allocation.lines.map(line => line.value)).toEqual([6500, 12000]);
+    expect(payload.assessments.map(item => item.currentAssessment)).toEqual([6500, 9000]);
+  });
+
+  it('Slice 7A linkage: the application line can be chosen or cleared inside the form; grouped lines are shown against their variation and are not offered', async () => {
+    await render({ certificate: draftCertificate, applicationLines: [cv27Line], groupedApplicationLines: [{ id: 'line-26', description: 'Kerb realignment', contractorReference: 'CV26', claimToDate: 4000, groupReference: 'CV-0026', claimSequence: 1 }] });
+    expect(el('Application lines resolved into multi-code variations').textContent).toContain('resolved into CV-0026 (claim 1)');
+    expect(el('Group across cost codes CV26')).toBeNull();
+    await newVariation();
+    const options = [...el('Application variation line').options].map(option => option.value);
+    expect(options).toEqual(['', 'line-27']);
+    await setValue('Application variation line', 'line-27');
+    expect(el('Contractor claim').value).toBe('18500');
+    expect(el('Variation description').value).toBe('Contractor variation 27: road and drainage diversion'); // typed entry kept
+    await setValue('Application variation line', '');
+    expect(el('Contractor claim').value).toBe('');
+    expect(el('Contractor claim').readOnly).toBe(false);
+  });
+
+  it('Slice 7A linkage: outside a Draft certificate no application line is offered', async () => {
+    await render({ applicationLines: [cv27Line] });
+    expect(host.textContent).not.toContain('Application lines awaiting reconciliation');
+    await newVariation();
+    expect(el('Application variation line')).toBeNull();
+  });
+
 });

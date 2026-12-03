@@ -31,6 +31,42 @@ export function getSubcontractOrderKey(developmentId, supplierId, costCode) {
   return buildSubcontractOrderKey(developmentId, supplierId, costCode);
 }
 
+/**
+ * PO-001 Slice 7A — contractual package identity of an approved order, as attached by the server
+ * from persisted membership (GET /api/po). An order belongs to exactly the package its membership
+ * names; it is never regrouped by supplier, cost code or description. Orders without a membership
+ * keep the established legacy key.
+ */
+export function getContractPackage(po) {
+  const contract = po?.contractPackage;
+  if (!contract || contract.identityBasis !== 'contract') return null;
+  if (!contract.orderKey || !contract.packageId) return null;
+  return contract;
+}
+
+function orderKeyForPo(po, developmentId) {
+  const contract = getContractPackage(po);
+  if (contract) return contract.orderKey;
+  return getSubcontractOrderKey(developmentId, po.supplierId, getPoCostCode(po));
+}
+
+function contractIdentityFields(po) {
+  const contract = getContractPackage(po);
+  if (!contract) return { identityBasis: 'legacy_cost_code' };
+  return {
+    identityBasis: 'contract',
+    packageId: contract.packageId,
+    governingPoNumber: contract.governingPoNumber || null,
+    contractAccountState: contract.accountState || 'open',
+    contractCostCodeCount: Number(contract.accountCostCodeCount) || 0,
+  };
+}
+
+/** A contractual account whose frozen order lines span more than one canonical cost code. */
+export function isMultiCodeContractOrder(order) {
+  return order?.identityBasis === 'contract' && Number(order.contractCostCodeCount) > 1;
+}
+
 export { parseSubcontractOrderKey };
 
 export function isApprovedSubcontractPo(po) {
@@ -102,11 +138,7 @@ export function getSubcontractOrderKeyFromPo(po) {
   const developmentId = getPoOrderScopeId(enriched);
   const supplierId = enriched?.supplierId;
   if (!developmentId || !supplierId) return null;
-  return getSubcontractOrderKey(
-    developmentId,
-    supplierId,
-    getPoCostCode(enriched)
-  );
+  return orderKeyForPo(enriched, developmentId);
 }
 
 export function buildSubcontractOrderRecordFromPo(po) {
@@ -115,14 +147,11 @@ export function buildSubcontractOrderRecordFromPo(po) {
   const supplierId = enriched?.supplierId;
   if (!developmentId || !supplierId) return null;
 
-  const orderKey = getSubcontractOrderKey(
-    developmentId,
-    supplierId,
-    getPoCostCode(enriched)
-  );
+  const orderKey = orderKeyForPo(enriched, developmentId);
   const developmentFields = getPoDevelopmentFields(enriched);
 
   return {
+    ...contractIdentityFields(enriched),
     orderKey,
     scopeId: String(developmentId),
     jobId: String(developmentId),
@@ -159,13 +188,10 @@ export function buildSubcontractOrdersFromPos(pos) {
     const supplierId = po.supplierId;
     if (!developmentId || !supplierId) continue;
 
-    const orderKey = getSubcontractOrderKey(
-      developmentId,
-      supplierId,
-      getPoCostCode(po)
-    );
+    const orderKey = orderKeyForPo(po, developmentId);
     const developmentFields = getPoDevelopmentFields(po);
     const existing = groups.get(orderKey) || {
+      ...contractIdentityFields(po),
       orderKey,
       scopeId: String(developmentId),
       jobId: String(developmentId),
@@ -182,6 +208,10 @@ export function buildSubcontractOrdersFromPos(pos) {
     };
 
     existing.committedValue += getPoCommittedNet(po);
+    // The governing order's own code is the contractual package's display code.
+    if (existing.identityBasis === 'contract' && getContractPackage(po)?.role === 'governing') {
+      existing.costCode = getPoCostCode(po);
+    }
     if (po.poNumber && !existing.poNumbers.includes(po.poNumber)) {
       existing.poNumbers.push(po.poNumber);
     }

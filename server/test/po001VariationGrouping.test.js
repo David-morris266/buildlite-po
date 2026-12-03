@@ -16,6 +16,7 @@ const { SCENARIOS, ORDER_BY_CODE, BUDGET_BY_CODE } = require('./fixtures/test002
 const createApp = require('../app');
 const { pool, isDbConfigured } = require('../db');
 const { prepareIntegrationTestDatabase } = require('./integrationTestSetup');
+const { establishOrderCodes, establishCodes, removeEstablishment } = require('./helpers/developmentCodeEstablishment');
 const identity = require('../services/contractPackageIdentity');
 const { PERMISSIONS } = require('../auth/permissions');
 const { createTestAuthAdapter } = require('../auth/authAdapters');
@@ -103,6 +104,8 @@ if (!isDbConfigured()) {
   }
   async function approvePo(po) {
     await pool.query('INSERT INTO purchase_orders (po_number, payload, client_id) VALUES ($1, $2, $3)', [po.poNumber, po, clientId]);
+    // PO-001 Slice 7A: production-shaped fixture; split codes are onboarded before submission.
+    await establishOrderCodes(pool, clientId, po);
     created.pos.push(po.poNumber);
     assert.equal((await request(app).post(`/api/po/${po.poNumber}/request-approval`).send({})).status, 200);
     const approved = await request(app).post(`/api/po/${po.poNumber}/approve`).send({ status: 'Approved', note: 'Slice 6 test' });
@@ -140,11 +143,10 @@ if (!isDbConfigured()) {
     return { development, packageId: pkg.id };
   }
   // Governed onboarding: the development's CVR cost-code membership (a zero-budget code).
+  // Governed onboarding of a (zero-budget) code: CVR cost-code membership on the development's open
+  // Draft period (one open period per development; reused when the fixture already opened one).
   async function onboardCode(developmentId, code) {
-    const period = (await pool.query(`INSERT INTO cvr_periods (client_id, development_id, period_key, period_label, status) VALUES ($1, $2, $3, $4, 'draft') RETURNING id`,
-      [clientId, developmentId, `S6-${++sequence}`, 'Slice 6 onboarding period'])).rows[0];
-    created.periods.push(period.id);
-    await pool.query('INSERT INTO cvr_cost_code_inputs (client_id, period_id, cost_code_key, cost_code_label, original_budget, current_budget) VALUES ($1, $2, $3, $4, 0, 0)', [clientId, period.id, code, label(code)]);
+    await establishCodes(pool, clientId, developmentId, new Map([[code, label(code)]]));
   }
 
   const vaCreate = (packageId, body) => request(vaApp()).post('/api/variation-account').send({ packageId, reason: 'QS assessment of instructed work', ...body });
@@ -320,6 +322,7 @@ if (!isDbConfigured()) {
     await pool.query('DELETE FROM subcontract_terms_families WHERE client_id = $1 AND id = ANY($2::uuid[])', [clientId, created.families]);
     await pool.query('DELETE FROM cost_codes WHERE id = ANY($1::uuid[])', [created.costCodes]);
     await pool.query('DELETE FROM suppliers WHERE id = ANY($1::text[])', [created.suppliers]);
+    await removeEstablishment(pool, clientId, created.developments);
     await pool.query('DELETE FROM developments WHERE id = ANY($1::text[])', [created.developments]);
     await pool.query('DELETE FROM cost_codes WHERE client_id = $1', [otherTenantId]);
     await pool.query('DELETE FROM clients WHERE id = $1', [otherTenantId]);
@@ -499,6 +502,87 @@ if (!isDbConfigured()) {
     assert.deepEqual({ 5510: rows['5510'].committed, 5530: rows['5530'].committed }, expected.commitmentAfterVo);
     assert.deepEqual({ 5510: rows['5510'].changeExposure, 5530: rows['5530'].changeExposure }, { 5510: 0, 5530: 0 });
     assert.deepEqual(efc(rows, ['5510', '5530']), expected.efc);
+  });
+
+  // PO-001 Slice 7A: certificate-linked group evidence is recorded only on a Draft certificate.
+  test('Slice 7A: group claims and assessments need a Draft certificate of this package; submitted/locked refuse, replay is safe, ordinary VA work continues, submission races are serialised', async () => {
+    const fixture = await groundworks();
+    const cert = await draftCertificate(fixture.packageId);
+    const roads = await codeId('5510'), drainage = await codeId('5530');
+    const valid = {
+      requestId: randomUUID(), packageId: fixture.packageId, description: 'Contractor variation 27', contractorReference: 'CV27', reason: 'QS assessment',
+      lines: [{ key: 'roads', costCodeId: roads, qsForecast: 6500 }, { key: 'drainage', costCodeId: drainage, qsForecast: 12000 }],
+      claim: { contractorClaim: 18500, certificateId: cert.id },
+      allocation: { basis: 'contractor_breakdown', lines: [{ ref: 'new:roads', value: 6500 }, { ref: 'new:drainage', value: 12000 }] },
+      certificateId: cert.id, assessments: [{ ref: 'new:roads', currentAssessment: 6500, basis: 'Roads complete' }, { ref: 'new:drainage', currentAssessment: 9000, basis: 'Drainage 75%' }],
+    };
+    const saved = await request(vaApp()).post('/api/variation-account/groups/save').send(valid);
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+    const [roadsLine, drainageLine] = saved.body.lines;
+
+    // Claim and assessments on different certificates are refused before anything is written.
+    const other = await groundworks();
+    const otherCert = await draftCertificate(other.packageId);
+    const mixed = await groupSave({ packageId: fixture.packageId, groupId: saved.body.groupId, expectedVersion: saved.body.groupVersion, claim: { contractorClaim: 18000, certificateId: cert.id }, certificateId: otherCert.id, assessments: [{ ref: roadsLine.variationAccountItemId, currentAssessment: 1, basis: 'x' }] });
+    assert.equal(mixed.status, 400, JSON.stringify(mixed.body));
+    // Package isolation: another package's Draft certificate is not found here.
+    const crossClaim = await groupSave({ packageId: fixture.packageId, description: 'Cross-package claim', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 100, certificateId: otherCert.id } });
+    assert.equal(crossClaim.status, 404, JSON.stringify(crossClaim.body));
+
+    await submitCertificate(fixture.packageId, cert.id);
+    const frozen = await counts(fixture.packageId);
+    const frozenAssessments = (await pool.query('SELECT id, signed_current_assessment, version FROM package_variation_account_certificate_assessments WHERE certificate_id=$1 ORDER BY id', [cert.id])).rows;
+
+    // Replay of the committed request returns its result and records nothing.
+    const replay = await request(vaApp()).post('/api/variation-account/groups/save').send(valid);
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.replayed, true);
+    assert.deepEqual(await counts(fixture.packageId), frozen);
+
+    // A submitted certificate acquires no new claim and no new or amended assessment.
+    const lateClaim = await groupSave({ packageId: fixture.packageId, groupId: saved.body.groupId, expectedVersion: saved.body.groupVersion, claim: { contractorClaim: 19000, certificateId: cert.id } });
+    assert.equal(lateClaim.status, 409, JSON.stringify(lateClaim.body));
+    assert.equal(lateClaim.body.code, 'certificate-not-editable');
+    const lateAssessment = await groupSave({ packageId: fixture.packageId, groupId: saved.body.groupId, expectedVersion: saved.body.groupVersion, certificateId: cert.id, assessments: [{ ref: drainageLine.variationAccountItemId, currentAssessment: 12000, basis: 'Amended after submission' }] });
+    assert.equal(lateAssessment.status, 409, JSON.stringify(lateAssessment.body));
+    const lateNewGroup = await groupSave({ packageId: fixture.packageId, description: 'Late variation', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 500, certificateId: cert.id } });
+    assert.equal(lateNewGroup.status, 409, JSON.stringify(lateNewGroup.body));
+    assert.deepEqual(await counts(fixture.packageId), frozen, 'refusals roll back completely');
+    assert.deepEqual((await pool.query('SELECT id, signed_current_assessment, version FROM package_variation_account_certificate_assessments WHERE certificate_id=$1 ORDER BY id', [cert.id])).rows, frozenAssessments);
+
+    // Ordinary Variation Account administration (no certificate) is unaffected by the historical certificate.
+    const manual = await groupSave({ packageId: fixture.packageId, groupId: saved.body.groupId, expectedVersion: saved.body.groupVersion, claim: { contractorClaim: 18500 } });
+    assert.equal(manual.status, 200, JSON.stringify(manual.body)); // amendment of an existing group
+    assert.equal(manual.body.group.currentClaim.sourceType, 'manual');
+
+    // Locked: still refused.
+    await lockCertificate(fixture.packageId, cert.id);
+    const lockedClaim = await groupSave({ packageId: fixture.packageId, description: 'After lock', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 1, certificateId: cert.id } });
+    assert.equal(lockedClaim.status, 409, JSON.stringify(lockedClaim.body));
+
+    // Race: submission holds the package fence first; the group save waits behind it and then sees
+    // the committed Submitted status. Ordering is forced through the lock queue, not timing.
+    const raceCert = otherCert; // one Draft certificate per package
+    const seed = await groupSave({ packageId: other.packageId, description: 'Race seed', reason: 'x', lines: [{ key: 'a', costCodeId: roads, qsForecast: 1000 }], certificateId: raceCert.id, assessments: [{ ref: 'new:a', currentAssessment: 1000, basis: 'Seed' }] });
+    assert.equal(seed.status, 201, JSON.stringify(seed.body));
+    const waiting = async (n) => { for (let i = 0; i < 200; i += 1) { const r = await pool.query("SELECT COUNT(*) n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'"); if (Number(r.rows[0].n) >= n) return; await new Promise((resolve) => setTimeout(resolve, 25)); } throw new Error('lock wait not reached'); };
+    const holder = await pool.connect();
+    let submitRes, saveRes;
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT id FROM packages WHERE client_id=$1 AND id=$2 FOR UPDATE', [clientId, other.packageId]);
+      const version = (await currentCert(other.packageId, raceCert.id)).version;
+      const submitting = request(app).post(`${base(other.packageId, raceCert.id)}/submit`).send({ actor: 'slice-7a', version }).then((res) => { submitRes = res; });
+      await waiting(1);
+      const saving = groupSave({ packageId: other.packageId, description: 'Raced claim', reason: 'x', lines: [{ key: 'b', costCodeId: drainage }], claim: { contractorClaim: 700, certificateId: raceCert.id } }).then((res) => { saveRes = res; });
+      await waiting(2);
+      await holder.query('COMMIT');
+      await Promise.all([submitting, saving]);
+    } finally { holder.release(); }
+    assert.equal(submitRes.status, 200, JSON.stringify(submitRes.body));
+    assert.equal(saveRes.status, 409, JSON.stringify(saveRes.body));
+    assert.equal(saveRes.body.code, 'certificate-not-editable');
+    assert.equal(Number((await pool.query("SELECT COUNT(*) n FROM package_variation_groups WHERE client_id=$1 AND package_id=$2 AND description='Raced claim'", [clientId, other.packageId])).rows[0].n), 0);
   });
 
   test('S26: any failure rolls the whole group save back; stale and concurrent saves are refused', async () => {
@@ -1103,6 +1187,523 @@ if (!isDbConfigured()) {
     const winner = [a, b].find((res) => res.status === 200).body.group;
     assert.equal(winner.totals.contractorPositions, winner.currentClaim.contractorClaim);
     assert.equal(winner.positions.reconciled, true);
+  });
+
+  // ------------------------------------------------------------------ Slice 7A linkage correction (migration 079)
+  // A contractor application variation line resolved into one multi-code group is recorded once,
+  // allocated and assessed through the group, and can never be reconciled or assessed again as a
+  // separate liability.
+  async function application(packageId, certificateId, gross = 18500, reference = 'APP-01') {
+    const res = await request(app).post(`/api/packages/${packageId}/payment-applications`).send({ certificateId, applicationReference: reference, receivedAt: '2026-11-28', applicationBasis: 'current_period_gross', currentPeriodGrossClaimed: gross, actor: 'QS' });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    return res.body;
+  }
+  async function applicationLine(packageId, applicationId, { reference = 'CV27', description = 'Road and drainage diversion', previous = 0, current = 18500 } = {}) {
+    const res = await request(app).post(`/api/packages/${packageId}/payment-applications/${applicationId}/variation-lines`).send({ contractorReference: reference, description, contractorValue: previous + current, previousClaim: previous, currentClaim: current, cumulativeClaim: previous + current });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    return res.body.line;
+  }
+  const lineRow = async (id) => (await pool.query('SELECT * FROM subcontract_payment_application_variation_lines WHERE id=$1', [id])).rows[0];
+  const reconcileLine = (packageId, certificateId, applicationId, lineId, body = {}) => request(app).post(`/api/packages/${packageId}/certificates/${certificateId}/payment-applications/${applicationId}/variation-lines/${lineId}/assess`)
+    .send({ candidateId: 'new', currentAssessment: 15500, basis: 'Assessed from the application line', ...body });
+  const certificateAssessments = async (certificateId) => (await pool.query(`SELECT v.variation_reference, v.variation_group_id, a.signed_current_assessment::numeric n, a.application_variation_line_id FROM package_variation_account_certificate_assessments a JOIN package_variation_account_items v ON v.id=a.variation_account_item_id WHERE a.certificate_id=$1 AND a.status<>'withdrawn' ORDER BY v.variation_reference`, [certificateId])).rows;
+  const groupedBody = async (packageId, cert, line, extra = {}) => ({
+    packageId, description: 'Contractor variation 27', reason: 'QS assessment of the application line',
+    lines: [{ key: 'roads', costCodeId: await codeId('5510'), qsForecast: 6500 }, { key: 'drainage', costCodeId: await codeId('5530'), qsForecast: 12000 }],
+    claim: { contractorClaim: 18500, certificateId: cert.id, applicationVariationLineId: line.id },
+    allocation: { basis: 'contractor_breakdown', lines: [{ ref: 'new:roads', value: 6500 }, { ref: 'new:drainage', value: 12000 }] },
+    certificateId: cert.id, assessments: [{ ref: 'new:roads', currentAssessment: 6500, basis: 'Road diversion complete' }, { ref: 'new:drainage', currentAssessment: 9000, basis: 'Drainage 75% complete' }],
+    ...extra,
+  });
+
+  test('Slice 7A linkage reproduction: one £18,500 application line grouped once — 6,500/12,000 allocated, 6,500/9,000 assessed, retention 775, net 14,725; no route can assess it again (never £31,000)', async () => {
+    const fixture = await groundworks();
+    const cert = await draftCertificate(fixture.packageId);
+    const app1 = await application(fixture.packageId, cert.id);
+    const line = await applicationLine(fixture.packageId, app1.id);
+    assert.equal((await lineRow(line.id)).reconciliation_state, 'unresolved');
+
+    const body = { requestId: randomUUID(), ...(await groupedBody(fixture.packageId, cert, line)) };
+    const saved = await request(vaApp()).post('/api/variation-account/groups/save').send(body);
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+    assert.equal(saved.body.applicationVariationLineId, line.id);
+    const group = saved.body.group;
+    // Persisted identities and source relationships, not just totals.
+    const row = await lineRow(line.id);
+    assert.equal(row.reconciliation_state, 'grouped');
+    assert.equal(row.variation_group_id, saved.body.groupId);
+    assert.equal(row.variation_group_claim_id, saved.body.claimId);
+    assert.equal(row.variation_account_item_id, null);
+    assert.equal(Number(row.cumulative_claim), 18500);
+    const claim = (await pool.query('SELECT * FROM package_variation_group_claims WHERE id=$1', [saved.body.claimId])).rows[0];
+    assert.deepEqual([Number(claim.contractor_claim), claim.source_type, claim.source_certificate_id, claim.variation_group_id, claim.contractor_reference], [18500, 'payment_application', cert.id, saved.body.groupId, 'CV27']);
+    const allocated = (await pool.query('SELECT v.variation_reference, a.allocated_value::numeric n FROM package_variation_group_claim_allocations a JOIN package_variation_group_claim_allocation_sets s ON s.id=a.allocation_set_id JOIN package_variation_account_items v ON v.id=a.variation_account_item_id WHERE s.claim_id=$1 ORDER BY v.variation_group_line', [claim.id])).rows;
+    assert.deepEqual(allocated.map((entry) => [entry.variation_reference, Number(entry.n)]), [['VA-0001', 6500], ['VA-0002', 12000]]);
+    assert.equal(group.claims[0].applicationLine.id, line.id);
+    assert.equal(group.claims[0].applicationLine.applicationId, app1.id);
+    const audit = (await pool.query('SELECT action, detail FROM subcontract_payment_application_variation_audit WHERE line_id=$1 ORDER BY created_at, id', [line.id])).rows;
+    assert.deepEqual(audit.map((entry) => entry.action), ['recorded', 'grouped']);
+    assert.equal(audit[1].detail.claimId, saved.body.claimId);
+    assert.equal(audit[1].detail.groupReference, 'CV-0001');
+    let assessed = await certificateAssessments(cert.id);
+    assert.deepEqual(assessed.map((entry) => [entry.variation_reference, Number(entry.n)]), [['VA-0001', 6500], ['VA-0002', 9000]]);
+
+    // The register no longer lists the line as unmatched; it is shown against its group claim.
+    const register = await request(vaApp()).get(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`);
+    assert.equal(register.status, 200, JSON.stringify(register.body));
+    assert.deepEqual(register.body.unmatchedClaims, []);
+    assert.deepEqual(register.body.groupedClaims.map((entry) => [entry.id, entry.groupReference, entry.claimSequence, entry.claimToDate]), [[line.id, 'CV-0001', 1, 18500]]);
+
+    // Every alternative route is refused and nothing is written.
+    const before = await counts(fixture.packageId);
+    const second = await reconcileLine(fixture.packageId, cert.id, app1.id, line.id, { costCodeId: await codeId('5510') });
+    assert.equal(second.status, 409, JSON.stringify(second.body));
+    assert.match(second.body.message, /resolved into CV-0001 \(claim 1\)/);
+    const existing = await reconcileLine(fixture.packageId, cert.id, app1.id, line.id, { candidateId: `va:${saved.body.lines[0].variationAccountItemId}`, currentAssessment: 100 });
+    assert.equal(existing.status, 409, JSON.stringify(existing.body));
+    const matched = await request(app).post(`/api/packages/${fixture.packageId}/payment-applications/${app1.id}/variation-lines/${line.id}/match`).send({ variationAccountItemId: saved.body.lines[0].variationAccountItemId });
+    assert.equal(matched.status, 409, JSON.stringify(matched.body));
+    const createdVa = await request(app).post(`/api/packages/${fixture.packageId}/payment-applications/${app1.id}/variation-lines/${line.id}/create-variation`).send({ qsForecast: 18500, reason: 'From application' });
+    assert.equal(createdVa.status, 409, JSON.stringify(createdVa.body));
+    const confirmed = await request(app).post(`/api/packages/${fixture.packageId}/payment-applications/${app1.id}/variation-lines/${line.id}/confirm-contractor-position`).send({ reason: 'x' });
+    assert.equal(confirmed.status, 409, JSON.stringify(confirmed.body));
+    const direct = await request(app).post(`/api/packages/${fixture.packageId}/certificates/${cert.id}/variation-assessments`).send({ variationAccountItemId: saved.body.lines[0].variationAccountItemId, applicationVariationLineId: line.id, currentAssessment: 6500, basis: 'x' });
+    assert.equal(direct.status, 400, JSON.stringify(direct.body));
+    const registerRow = register.body.rows.find((entry) => entry.variationAccountItemId === saved.body.lines[0].variationAccountItemId);
+    const registerSave = await request(vaApp()).post(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`).send({ requestId: randomUUID(), applicationId: app1.id, variationAccountItemId: registerRow.variationAccountItemId, expectedToken: registerRow.token, claimToDate: 6500, assessmentToDate: 6500 });
+    assert.equal(registerSave.status, 409, JSON.stringify(registerSave.body));
+    assert.match(registerSave.body.message, /through the variation group/);
+    assert.deepEqual(await counts(fixture.packageId), before);
+    assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM subcontract_payment_application_variation_lines WHERE application_id=$1', [app1.id])).rows[0].n), 1);
+    // The database refuses detachment, re-matching and claim edits of a grouped line.
+    await assert.rejects(pool.query("UPDATE subcontract_payment_application_variation_lines SET reconciliation_state='unresolved', variation_group_id=NULL, variation_group_claim_id=NULL WHERE id=$1", [line.id]), /cannot be changed, detached or reconciled separately/);
+    await assert.rejects(pool.query("UPDATE subcontract_payment_application_variation_lines SET reconciliation_state='matched', variation_group_id=NULL, variation_group_claim_id=NULL, variation_account_item_id=$2 WHERE id=$1", [line.id, saved.body.lines[0].variationAccountItemId]), /cannot be changed, detached or reconciled separately/);
+    await assert.rejects(pool.query('UPDATE subcontract_payment_application_variation_lines SET current_claim=0, cumulative_claim=0 WHERE id=$1', [line.id]), /cannot be changed/);
+
+    // Exact replay returns the original result once; a changed payload is refused.
+    const replay = await request(vaApp()).post('/api/variation-account/groups/save').send(body);
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.replayed, true);
+    assert.equal(replay.body.applicationVariationLineId, line.id);
+    assert.deepEqual(await counts(fixture.packageId), before);
+    const changed = await request(vaApp()).post('/api/variation-account/groups/save').send({ ...body, reason: 'Changed under the same identity' });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.code, 'request-conflict');
+
+    // Certificate: 15,500 of variations (never 31,000), retention 5% 775, net 14,725.
+    assessed = await certificateAssessments(cert.id);
+    assert.equal(assessed.reduce((sum, entry) => sum + Number(entry.n), 0), 15500);
+    await submitCertificate(fixture.packageId, cert.id);
+    const locked = await lockCertificate(fixture.packageId, cert.id);
+    assert.deepEqual([locked.grossValue, locked.retention, locked.netValue], [15500, 775, 14725]);
+    // EFC by code from the group lines only: 450,000 + 6,500 and 150,000 + 12,000.
+    const rows = await cvr(fixture.development);
+    assert.deepEqual(efc(rows, ['5510', '5530']), { 5510: 456500, 5530: 162000 });
+  });
+
+  test('Slice 7A linkage: claim-only, partial and explicit-zero assessment, grouping into an existing group, rollback, mismatch, matched-line, duplicate, isolation and non-editable refusals', async () => {
+    const fixture = await groundworks();
+    const cert = await draftCertificate(fixture.packageId);
+    const app1 = await application(fixture.packageId, cert.id);
+    const roads = await codeId('5510'), drainage = await codeId('5530');
+
+    // Failed transaction: an unreconciled allocation rolls everything back; the line stays unresolved.
+    const lineA = await applicationLine(fixture.packageId, app1.id, { reference: 'CV30', description: 'Kerb realignment', current: 4000 });
+    const before = await counts(fixture.packageId);
+    const failed = await groupSave({ packageId: fixture.packageId, description: 'CV30', reason: 'x', lines: [{ key: 'a', costCodeId: roads }, { key: 'b', costCodeId: drainage }], claim: { contractorClaim: 4000, certificateId: cert.id, applicationVariationLineId: lineA.id }, allocation: { basis: 'contractor_breakdown', lines: [{ ref: 'new:a', value: 1000 }, { ref: 'new:b', value: 1000 }] } });
+    assert.equal(failed.status, 400, JSON.stringify(failed.body));
+    assert.equal(failed.body.code, 'allocation-unreconciled');
+    assert.deepEqual(await counts(fixture.packageId), before);
+    const afterFail = await lineRow(lineA.id);
+    assert.deepEqual([afterFail.reconciliation_state, afterFail.variation_group_id, afterFail.variation_group_claim_id], ['unresolved', null, null]);
+    assert.equal(Number((await pool.query("SELECT COUNT(*) n FROM subcontract_payment_application_variation_audit WHERE line_id=$1 AND action='grouped'", [lineA.id])).rows[0].n), 0);
+    // The claim is the line's evidence: a different amount is refused.
+    const mismatch = await groupSave({ packageId: fixture.packageId, description: 'CV30', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 3999, certificateId: cert.id, applicationVariationLineId: lineA.id } });
+    assert.equal(mismatch.status, 409, JSON.stringify(mismatch.body));
+    assert.equal(mismatch.body.code, 'application-line-claim-mismatch');
+    // A line needs its certificate's claim.
+    const noCert = await groupSave({ packageId: fixture.packageId, description: 'CV30', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 4000, applicationVariationLineId: lineA.id } });
+    assert.equal(noCert.status, 400, JSON.stringify(noCert.body));
+
+    // Claim-only: the line is resolved against the claim; no allocation and no assessment are manufactured.
+    const claimOnly = await groupSave({ packageId: fixture.packageId, description: '', reason: 'x', lines: [{ key: 'a', costCodeId: roads, qsForecast: 2500 }, { key: 'b', costCodeId: drainage, qsForecast: 1500 }], claim: { contractorClaim: 4000, certificateId: cert.id, applicationVariationLineId: lineA.id } });
+    assert.equal(claimOnly.status, 201, JSON.stringify(claimOnly.body));
+    assert.equal(claimOnly.body.group.description, 'Kerb realignment', 'the description defaults from the application line');
+    assert.equal(claimOnly.body.group.contractorReference, 'CV30');
+    assert.equal(claimOnly.body.allocationSetId, null);
+    assert.equal((await lineRow(lineA.id)).reconciliation_state, 'grouped');
+    assert.equal((await certificateAssessments(cert.id)).length, 0);
+    // Allocation, partial assessment and explicit zero follow as ordinary group amendments.
+    const [aLine, bLine] = claimOnly.body.lines;
+    const allocate = await groupSave({ packageId: fixture.packageId, groupId: claimOnly.body.groupId, expectedVersion: claimOnly.body.groupVersion, allocation: { claimId: claimOnly.body.claimId, basis: 'contractor_breakdown', lines: [{ ref: aLine.variationAccountItemId, value: 2500 }, { ref: bLine.variationAccountItemId, value: 1500 }] }, certificateId: cert.id, assessments: [{ ref: aLine.variationAccountItemId, currentAssessment: 2000, basis: 'Part complete' }] });
+    assert.equal(allocate.status, 200, JSON.stringify(allocate.body));
+    const zero = await groupSave({ packageId: fixture.packageId, groupId: claimOnly.body.groupId, expectedVersion: allocate.body.groupVersion, certificateId: cert.id, assessments: [{ ref: bLine.variationAccountItemId, currentAssessment: 0, decision: 'rejected', basis: 'Not instructed' }] });
+    assert.equal(zero.status, 200, JSON.stringify(zero.body));
+    assert.deepEqual((await certificateAssessments(cert.id)).map((entry) => Number(entry.n)), [2000, 0]);
+
+    // Grouping a line into an EXISTING group: the next claim of that group, nothing renumbered.
+    const existing = await groupSave({ packageId: fixture.packageId, description: 'CV31 drainage', contractorReference: 'CV31', reason: 'x', lines: [{ key: 'a', costCodeId: drainage, qsForecast: 3000 }], claim: { contractorClaim: 2000 } });
+    assert.equal(existing.status, 201, JSON.stringify(existing.body));
+    const lineB = await applicationLine(fixture.packageId, app1.id, { reference: 'CV31', description: 'Drainage extension', current: 3000 });
+    const intoExisting = await groupSave({ packageId: fixture.packageId, groupId: existing.body.groupId, expectedVersion: existing.body.groupVersion, claim: { contractorClaim: 3000, certificateId: cert.id, applicationVariationLineId: lineB.id }, allocation: { basis: 'contractor_breakdown', lines: [{ ref: existing.body.lines[0].variationAccountItemId, value: 3000 }] } });
+    assert.equal(intoExisting.status, 200, JSON.stringify(intoExisting.body));
+    assert.deepEqual(intoExisting.body.group.claims.map((entry) => [entry.sequence, entry.sourceType, entry.applicationLine?.id || null]), [[1, 'manual', null], [2, 'payment_application', lineB.id]]);
+    // The same application cannot resolve a second line into the same group.
+    const lineDup = await applicationLine(fixture.packageId, app1.id, { reference: 'CV31', description: 'Drainage extension (listed twice)', current: 3000 });
+    const dup = await groupSave({ packageId: fixture.packageId, groupId: existing.body.groupId, expectedVersion: intoExisting.body.groupVersion, claim: { contractorClaim: 3000, certificateId: cert.id, applicationVariationLineId: lineDup.id } });
+    assert.equal(dup.status, 409, JSON.stringify(dup.body));
+    assert.equal(dup.body.code, 'application-line-grouped');
+    assert.equal((await lineRow(lineDup.id)).reconciliation_state, 'unresolved');
+    // A grouped line cannot be grouped again.
+    const again = await groupSave({ packageId: fixture.packageId, description: 'Again', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 3000, certificateId: cert.id, applicationVariationLineId: lineB.id } });
+    assert.equal(again.status, 409, JSON.stringify(again.body));
+    assert.equal(again.body.code, 'application-line-grouped');
+
+    // A line already reconciled to a single VA item keeps that match and cannot be grouped.
+    const lineC = await applicationLine(fixture.packageId, app1.id, { reference: 'CV32', description: 'Gully', current: 800 });
+    const single = await reconcileLine(fixture.packageId, cert.id, app1.id, lineC.id, { costCodeId: roads, currentAssessment: 800 });
+    assert.equal(single.status, 200, JSON.stringify(single.body));
+    const matchedGroup = await groupSave({ packageId: fixture.packageId, description: 'CV32', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 800, certificateId: cert.id, applicationVariationLineId: lineC.id } });
+    assert.equal(matchedGroup.status, 409, JSON.stringify(matchedGroup.body));
+    assert.equal(matchedGroup.body.code, 'application-line-matched');
+    assert.equal((await lineRow(lineC.id)).reconciliation_state, 'matched');
+    await assert.rejects(pool.query('UPDATE subcontract_payment_application_variation_lines SET reconciliation_state=$2, variation_account_item_id=NULL, variation_group_id=$3, variation_group_claim_id=$4 WHERE id=$1', [lineC.id, 'grouped', existing.body.groupId, intoExisting.body.claimId]), /cannot be regrouped|duplicate key|same company/);
+
+    // Isolation: another package's line, group or claim cannot be used here.
+    const other = await groundworks();
+    const otherCert = await draftCertificate(other.packageId);
+    const otherApp = await application(other.packageId, otherCert.id);
+    const otherLine = await applicationLine(other.packageId, otherApp.id, { reference: 'CV40', current: 500 });
+    const crossLine = await groupSave({ packageId: fixture.packageId, description: 'Cross', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 500, certificateId: cert.id, applicationVariationLineId: otherLine.id } });
+    assert.equal(crossLine.status, 404, JSON.stringify(crossLine.body));
+    const crossCert = await groupSave({ packageId: other.packageId, description: 'Cross', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 500, certificateId: cert.id, applicationVariationLineId: otherLine.id } });
+    assert.equal(crossCert.status, 404, JSON.stringify(crossCert.body));
+    await assert.rejects(pool.query("UPDATE subcontract_payment_application_variation_lines SET reconciliation_state='grouped', variation_group_id=$2, variation_group_claim_id=$3 WHERE id=$1", [otherLine.id, existing.body.groupId, intoExisting.body.claimId]), /same company, package and group|duplicate key/);
+    // (Cross-tenant requests are refused before any read by the tenant check exercised in the Boundaries test.)
+    assert.equal((await lineRow(otherLine.id)).reconciliation_state, 'unresolved');
+
+    // Non-editable certificate: once submitted, a recorded line cannot be grouped.
+    await submitCertificate(other.packageId, otherCert.id);
+    const late = await groupSave({ packageId: other.packageId, description: 'Late', reason: 'x', lines: [{ key: 'a', costCodeId: roads }], claim: { contractorClaim: 500, certificateId: otherCert.id, applicationVariationLineId: otherLine.id } });
+    assert.equal(late.status, 409, JSON.stringify(late.body));
+    assert.equal(late.body.code, 'certificate-not-editable');
+    assert.equal((await lineRow(otherLine.id)).reconciliation_state, 'unresolved');
+  });
+
+  test('Slice 7A linkage: concurrent grouped and single-code reconciliation of one line — exactly one wins, in either order', async () => {
+    const fixture = await groundworks();
+    const cert = await draftCertificate(fixture.packageId);
+    const app1 = await application(fixture.packageId, cert.id);
+    const waiting = async (n) => { for (let i = 0; i < 200; i += 1) { const r = await pool.query("SELECT COUNT(*) n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'"); if (Number(r.rows[0].n) >= n) return; await new Promise((resolve) => setTimeout(resolve, 25)); } throw new Error('lock wait not reached'); };
+    const roads = await codeId('5510');
+    const race = async (line, first) => {
+      const holder = await pool.connect();
+      const results = {};
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT id FROM packages WHERE client_id=$1 AND id=$2 FOR UPDATE', [clientId, fixture.packageId]);
+        const grouped = async () => { results.grouped = await groupSave({ packageId: fixture.packageId, description: line.description, reason: 'x', lines: [{ key: 'roads', costCodeId: roads, qsForecast: 1000 }], claim: { contractorClaim: 1000, certificateId: cert.id, applicationVariationLineId: line.id }, certificateId: cert.id, assessments: [{ ref: 'new:roads', currentAssessment: 1000, basis: 'Group' }] }); };
+        const single = async () => { results.single = await reconcileLine(fixture.packageId, cert.id, app1.id, line.id, { costCodeId: roads, currentAssessment: 1000 }); };
+        const [a, b] = first === 'grouped' ? [grouped, single] : [single, grouped];
+        const pa = a(); await waiting(1);
+        const pb = b(); await waiting(2);
+        await holder.query('COMMIT');
+        await Promise.all([pa, pb]);
+      } finally { holder.release(); }
+      return results;
+    };
+    const line1 = await applicationLine(fixture.packageId, app1.id, { reference: 'CV50', description: 'Race one', current: 1000 });
+    const r1 = await race(line1, 'grouped');
+    assert.equal(r1.grouped.status, 201, JSON.stringify(r1.grouped.body));
+    assert.equal(r1.single.status, 409, JSON.stringify(r1.single.body));
+    assert.equal((await lineRow(line1.id)).reconciliation_state, 'grouped');
+    const line2 = await applicationLine(fixture.packageId, app1.id, { reference: 'CV51', description: 'Race two', current: 1000 });
+    const r2 = await race(line2, 'single');
+    assert.equal(r2.single.status, 200, JSON.stringify(r2.single.body));
+    assert.equal(r2.grouped.status, 409, JSON.stringify(r2.grouped.body));
+    assert.equal(r2.grouped.body.code, 'application-line-matched');
+    assert.equal((await lineRow(line2.id)).reconciliation_state, 'matched');
+    // One assessment per resolved line; the losing route wrote nothing.
+    assert.deepEqual((await certificateAssessments(cert.id)).map((entry) => Number(entry.n)), [1000, 1000]);
+    assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM package_variation_groups WHERE client_id=$1 AND package_id=$2', [clientId, fixture.packageId])).rows[0].n), 1);
+  });
+
+  test('Slice 7A linkage: a later application claim revision keeps the original claim, allocation and line; certification and formalisation continue; single-code parity', async () => {
+    const fixture = await groundworks();
+    const cert1 = await draftCertificate(fixture.packageId);
+    const app1 = await application(fixture.packageId, cert1.id);
+    const line1 = await applicationLine(fixture.packageId, app1.id);
+    const first = await groupSave(await groupedBody(fixture.packageId, cert1, line1));
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const [roadsLine, drainageLine] = first.body.lines;
+    await submitCertificate(fixture.packageId, cert1.id);
+    await lockCertificate(fixture.packageId, cert1.id);
+    // The locked line and its linkage are frozen.
+    await assert.rejects(pool.query("UPDATE subcontract_payment_application_variation_lines SET contractor_description='x' WHERE id=$1", [line1.id]), /immutable|cannot be changed/);
+
+    // Certificate 2: the contractor's revised cumulative claim 20,500 (previous 18,500 + 2,000).
+    const cert2 = await draftCertificate(fixture.packageId);
+    const app2 = await application(fixture.packageId, cert2.id, 2000, 'APP-02');
+    const line2 = await applicationLine(fixture.packageId, app2.id, { previous: 18500, current: 2000 });
+    const group = (await groupList(fixture.packageId)).groups.find((entry) => entry.id === first.body.groupId);
+    const revised = await groupSave({ packageId: fixture.packageId, groupId: group.id, expectedVersion: group.version,
+      claim: { contractorClaim: 20500, certificateId: cert2.id, applicationVariationLineId: line2.id },
+      allocation: { basis: 'contractor_breakdown', lines: [{ ref: roadsLine.variationAccountItemId, value: 6500 }, { ref: drainageLine.variationAccountItemId, value: 14000 }] },
+      certificateId: cert2.id, assessments: [{ ref: drainageLine.variationAccountItemId, currentAssessment: 3000, basis: 'Drainage complete' }] });
+    assert.equal(revised.status, 200, JSON.stringify(revised.body));
+    const claims = revised.body.group.claims;
+    assert.deepEqual(claims.map((entry) => [entry.sequence, entry.contractorClaim, entry.applicationLine.id, entry.sourceCertificateId]), [[1, 18500, line1.id, cert1.id], [2, 20500, line2.id, cert2.id]]);
+    assert.deepEqual(claims[0].currentAllocation.lines.map((entry) => entry.allocated), [6500, 12000], 'the original accepted allocation stays traceable');
+    assert.deepEqual(claims[1].currentAllocation.lines.map((entry) => entry.allocated), [6500, 14000]);
+    assert.deepEqual([(await lineRow(line1.id)).variation_group_claim_id, (await lineRow(line2.id)).variation_group_claim_id], [first.body.claimId, revised.body.claimId]);
+    // Cumulative certification: drainage 9,000 + 3,000; roads unchanged at 6,500.
+    assert.deepEqual((await certificateAssessments(cert2.id)).map((entry) => [entry.variation_reference, Number(entry.n)]), [['VA-0002', 3000]]);
+    // Formalisation of a group line continues through the ordinary VO path.
+    const vo = await issuedVo(fixture, [{ code: '5510', value: 6500 }]);
+    assert.equal((await allocateVo(roadsLine.variationAccountItemId, vo.lines[0].id, 6500)).status, 201);
+
+    // Single-code parity: on a legacy package the ordinary application reconcile is unchanged.
+    const legacy = await legacyPackage();
+    const legacyCert = await draftCertificate(legacy.packageId);
+    const legacyApp = await application(legacy.packageId, legacyCert.id, 1200);
+    const legacyLine = await applicationLine(legacy.packageId, legacyApp.id, { reference: 'L1', description: 'Extra fence panel', current: 1200 });
+    const reconciled = await reconcileLine(legacy.packageId, legacyCert.id, legacyApp.id, legacyLine.id, { currentAssessment: 1200 });
+    assert.equal(reconciled.status, 200, JSON.stringify(reconciled.body));
+    const legacyRow = await lineRow(legacyLine.id);
+    assert.deepEqual([legacyRow.reconciliation_state, legacyRow.variation_group_id, legacyRow.variation_group_claim_id, legacyRow.variation_account_item_id], ['matched', null, null, reconciled.body.variationAccountItemId]);
+    const legacyGroup = await groupSave({ packageId: legacy.packageId, description: 'x', reason: 'x', lines: [], claim: { contractorClaim: 1200, certificateId: legacyCert.id, applicationVariationLineId: legacyLine.id } });
+    assert.equal(legacyGroup.status, 409, JSON.stringify(legacyGroup.body));
+  });
+
+  // PO-001 Slice 7A (Product Owner decision): multi-code order lines use codes established in the
+  // development (budget, CVR membership incl. zero-budget, approved orders); enforced on the server.
+  test('Slice 7A PO decision: split order lines are limited to development-established codes; outside codes need onboarding; single-code orders are unchanged', async () => {
+    const fixture = await groundworks();
+    const listed = await request(app).get(`/api/po/development-cost-codes?developmentId=${encodeURIComponent(fixture.development.id)}`);
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    assert.deepEqual(listed.body.costCodes.map((entry) => entry.code), ['5110', '5120', '5510', '5520', '5530', '5571', '5580'], 'the approved order codes; never every company code (5590 is not offered)');
+    assert.ok(listed.body.costCodes.every((entry) => entry.sources.includes('development_order')));
+    const order = (lines, header = label('5510')) => ({
+      type: 'S', supplierId: fixture.supplierId, supplierSnapshot: { id: fixture.supplierId, name: 'Grouping Contractor Ltd' },
+      developmentId: fixture.development.id, costRef: { developmentId: fixture.development.id, costCode: header }, title: 'Slice 7A split order',
+      items: lines.map(([code, amount]) => ({ description: `Works ${code}`, uom: 'item', qty: 1, rate: amount, amount, costCode: code })), vatRateDefault: 0,
+    });
+    const saved = [];
+    const post = async (body) => { const res = await request(app).post('/api/po').send(body); if (res.body?.poNumber) { created.pos.push(res.body.poNumber); saved.push(res.body.poNumber); } return res; };
+    // A split line on a code outside the development is refused with the onboarding route.
+    const outside = await post(order([[label('5510'), 1000], [label('5590'), 500]]));
+    assert.equal(outside.status, 409, JSON.stringify(outside.body));
+    assert.match(outside.body.message, /5590 is not yet part of this development.*CVR cost codes/);
+    // Established codes (label or bare form) are accepted.
+    const inside = await post(order([[label('5510'), 1000], ['5530', 500]]));
+    assert.equal(inside.status, 201, JSON.stringify(inside.body));
+    // Governed onboarding of a zero-budget code admits it.
+    await onboardCode(fixture.development.id, '5590');
+    const relisted = await request(app).get(`/api/po/development-cost-codes?developmentId=${encodeURIComponent(fixture.development.id)}`);
+    assert.deepEqual(relisted.body.costCodes.find((entry) => entry.code === '5590').sources, ['cvr_membership']);
+    const onboarded = await post(order([[label('5510'), 1000], [label('5590'), 500]]));
+    assert.equal(onboarded.status, 201, JSON.stringify(onboarded.body));
+    // An amendment is checked the same way.
+    const amended = await request(app).put(`/api/po/${inside.body.poNumber}`).send({ ...order([[label('5510'), 1000], ['1190', 500]]) });
+    assert.equal(amended.status, 409, JSON.stringify(amended.body));
+    // Single-code parity: an order wholly on its header code is unrestricted (initial establishment).
+    const fresh = await createDevelopment();
+    const single = await post({ ...order([[label('5520'), 750]], label('5520')), developmentId: fresh.id, costRef: { developmentId: fresh.id, costCode: label('5520') } });
+    assert.equal(single.status, 201, JSON.stringify(single.body));
+    assert.deepEqual((await request(app).get(`/api/po/development-cost-codes?developmentId=${encodeURIComponent(fresh.id)}`)).body.costCodes, [], 'a Draft order establishes nothing');
+  });
+
+  // ------------------------------------------------------------------ Slice 7A Codex P1: approval-time eligibility
+  // A new contractual multi-code commitment (new account or join) is approved only when its split
+  // codes are established in the development by evidence other than the order itself.
+  const { resolveForPo: resolveTermsForPo } = require('../services/subcontractTermsRepository');
+  const { establishedCodes: establishedFor } = require('../services/developmentEstablishedCostCodes');
+  const listedCodes = async (developmentId) => (await request(app).get(`/api/po/development-cost-codes?developmentId=${encodeURIComponent(developmentId)}`)).body.costCodes.map((entry) => entry.code);
+  // A Draft saved before the restriction existed (written directly, bypassing the save-time rule).
+  async function rawDraft(po) {
+    await pool.query('INSERT INTO purchase_orders (po_number, payload, client_id) VALUES ($1, $2, $3)', [po.poNumber, po, clientId]);
+    created.pos.push(po.poNumber);
+    return po;
+  }
+  // Exactly what request-approval did before this correction: intent recorded, order Issued / Pending.
+  async function pendingBeforeRestriction(po, body = {}) {
+    await withTransaction(async (db) => {
+      await identity.recordSubmissionIntent(db, clientId, po, { actor: 'pre-7A submission', body, resolvedTerms: await resolveTermsForPo(clientId, po.poNumber, db) });
+      await db.query(`UPDATE purchase_orders SET payload = jsonb_set(jsonb_set(payload, '{status}', '"Issued"'), '{approval,status}', '"Pending"') WHERE client_id = $1 AND po_number = $2`, [clientId, po.poNumber]);
+    });
+  }
+  const approveOrder = (poNumber) => request(app).post(`/api/po/${poNumber}/approve`).send({ status: 'Approved', note: 'Slice 7A eligibility test' });
+  async function commitmentEvidence(poNumber) {
+    const one = async (sql) => Number((await pool.query(sql, [clientId, poNumber])).rows[0].n);
+    const payload = (await pool.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, poNumber])).rows[0].payload;
+    return {
+      status: payload.status, approval: payload.approval?.status,
+      approvedHistory: (payload.approval?.history || []).filter((entry) => String(entry.action).toUpperCase() === 'APPROVED').length,
+      governedPackages: await one('SELECT COUNT(*) n FROM packages WHERE client_id = $1 AND governing_po_number = $2'),
+      memberships: await one('SELECT COUNT(*) n FROM package_contract_memberships WHERE client_id = $1 AND po_number = $2'),
+      packageOrders: await one('SELECT COUNT(*) n FROM package_purchase_orders WHERE client_id = $1 AND po_number = $2'),
+      frozenLines: await one('SELECT COUNT(*) n FROM package_order_lines WHERE client_id = $1 AND po_number = $2'),
+      termsBindings: await one('SELECT COUNT(*) n FROM purchase_order_terms_bindings WHERE client_id = $1 AND po_number = $2'),
+    };
+  }
+  const nothingCommitted = { status: 'Issued', approval: 'Pending', approvedHistory: 0, governedPackages: 0, memberships: 0, packageOrders: 0, frozenLines: 0, termsBindings: 0 };
+
+  test('Slice 7A Codex P1 reproduction: a pre-existing multi-code Draft with unestablished 5590 cannot become an approved contractual commitment; onboarding then approves it', async () => {
+    const fixture = await groundworks(); // seven established codes (TEST-002 governing order), 5590 excluded
+    assert.deepEqual(await listedCodes(fixture.development.id), ['5110', '5120', '5510', '5520', '5530', '5571', '5580']);
+    const po = await rawDraft(draftPo({ development: fixture.development, supplierId: fixture.supplierId, lines: [{ costCode: label('5510'), amount: 20000, description: 'Roads extension' }, { costCode: label('5590'), amount: 8000, description: 'Attenuation tank' }] }));
+    // Other unapproved evidence cannot establish 5590: a Draft and a pending order wholly on 5590.
+    await rawDraft(draftPo({ development: fixture.development, supplierId: fixture.supplierId, lines: [{ costCode: label('5590'), amount: 500 }] }));
+    const otherPending = await rawDraft(draftPo({ development: fixture.development, supplierId: fixture.supplierId, lines: [{ costCode: label('5590'), amount: 700 }] }));
+    await pendingBeforeRestriction(otherPending);
+
+    // Codex path 1: the order already pending approval when the restriction arrived.
+    await pendingBeforeRestriction(po);
+    const refused = await approveOrder(po.poNumber);
+    const after = await commitmentEvidence(po.poNumber);
+    const listedAfter = await listedCodes(fixture.development.id);
+    console.log('S7A-P1 reproduction', JSON.stringify({ approveStatus: refused.status, reason: refused.body.reason, contractPackage: refused.body.contractPackage || null, evidence: after, established5590: listedAfter.includes('5590') }));
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.reason, 'cost-code-onboarding-required');
+    assert.deepEqual(refused.body.detail, { costCodes: ['5590'] });
+    assert.match(refused.body.message, /5590 is not yet part of this development\. Add it to the development's CVR cost codes \(governed onboarding\).*has not been approved: no package, membership or commitment was recorded/);
+    assert.deepEqual(after, nothingCommitted, 'no approved PO, package, membership, frozen lines, terms binding or approval history');
+    assert.equal(listedAfter.includes('5590'), false, '5590 remains unestablished');
+
+    // The candidate cannot satisfy its own check: marked Approved inside a transaction, it would
+    // list 5590 as established; the approval check excludes its own evidence.
+    await withTransaction(async (db) => {
+      await db.query(`UPDATE purchase_orders SET payload = jsonb_set(jsonb_set(payload, '{status}', '"Approved"'), '{approval,status}', '"Approved"') WHERE client_id = $1 AND po_number = $2`, [clientId, po.poNumber]);
+      assert.ok((await establishedFor(db, clientId, fixture.development.id)).some((entry) => entry.code === '5590'), 'its own approved evidence would establish 5590');
+      assert.equal((await establishedFor(db, clientId, fixture.development.id, { excludePoNumber: po.poNumber })).some((entry) => entry.code === '5590'), false);
+      const record = await db.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, po.poNumber]);
+      const intent = await identity.loadIntent(db, clientId, po.poNumber);
+      await assert.rejects(identity.approveContractPackage(db, clientId, record.rows[0].payload, { actor: 'slice-7a', intent }), (error) => error.status === 409 && error.reason === 'cost-code-onboarding-required');
+      throw Object.assign(new Error('rollback'), { rollback: true });
+    }).catch((error) => { if (!error.rollback) throw error; });
+    assert.deepEqual(await commitmentEvidence(po.poNumber), nothingCommitted);
+
+    // Codex path 2: a fresh submission of an ineligible order is refused early and stays Draft.
+    const draft = await rawDraft(draftPo({ development: fixture.development, supplierId: fixture.supplierId, lines: [{ costCode: label('5520'), amount: 1000 }, { costCode: label('5590'), amount: 300 }] }));
+    const early = await request(app).post(`/api/po/${draft.poNumber}/request-approval`).send({});
+    assert.equal(early.status, 409, JSON.stringify(early.body));
+    assert.equal(early.body.reason, 'cost-code-onboarding-required');
+    assert.match(early.body.message, /5590 .*governed onboarding.*has not been sent for approval/);
+    const draftRow = (await pool.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, draft.poNumber])).rows[0].payload;
+    assert.equal(draftRow.status, 'Draft');
+    assert.equal((await identity.loadIntent(pool, clientId, draft.poNumber)), null, 'no submission intent left behind');
+
+    // Governed onboarding of the zero-budget code, then the same pending order approves.
+    await onboardCode(fixture.development.id, '5590');
+    const approved = await approveOrder(po.poNumber);
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    created.packages.push(approved.body.contractPackage.packageId);
+    assert.equal(approved.body.contractPackage.role, 'governing');
+    assert.notEqual(approved.body.contractPackage.packageId, fixture.packageId, 'an unjoined order forms its own account');
+    // Replay of the completed approval returns it unchanged and records nothing further.
+    const replay = await approveOrder(po.poNumber);
+    assert.equal(replay.status, 200);
+    const once = await commitmentEvidence(po.poNumber);
+    assert.deepEqual({ status: once.status, approvedHistory: once.approvedHistory, governedPackages: once.governedPackages, memberships: once.memberships }, { status: 'Approved', approvedHistory: 1, governedPackages: 1, memberships: 1 });
+    // The pre-existing ineligible pending order elsewhere is unaffected (still pending, not approved).
+    assert.equal((await commitmentEvidence(otherPending.poNumber)).status, 'Issued');
+  });
+
+  test('Slice 7A Codex P1: joins, eligibility changes, single-code establishment, legacy, history and isolation', async () => {
+    const fixture = await groundworks();
+    const dev = fixture.development;
+    const joinBody = { contractPackage: { joinPackageId: fixture.packageId, reason: 'Additional groundworks scope' } };
+    const membershipCount = async () => Number((await pool.query('SELECT COUNT(*) n FROM package_contract_memberships WHERE client_id = $1 AND package_id = $2', [clientId, fixture.packageId])).rows[0].n);
+    assert.equal(await membershipCount(), 1);
+
+    // Joining with an unestablished code: refused at submission; a pre-restriction pending join is
+    // refused at approval with no membership added.
+    const badJoin = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5580'), amount: 4000 }, { costCode: label('5590'), amount: 1000 }] }));
+    const badSubmit = await request(app).post(`/api/po/${badJoin.poNumber}/request-approval`).send(joinBody);
+    assert.equal(badSubmit.status, 409, JSON.stringify(badSubmit.body));
+    assert.equal(badSubmit.body.reason, 'cost-code-onboarding-required');
+    await pendingBeforeRestriction(badJoin, joinBody);
+    const badApprove = await approveOrder(badJoin.poNumber);
+    assert.equal(badApprove.status, 409, JSON.stringify(badApprove.body));
+    assert.equal(badApprove.body.reason, 'cost-code-onboarding-required');
+    assert.deepEqual(await commitmentEvidence(badJoin.poNumber), nothingCommitted);
+    assert.equal(await membershipCount(), 1, 'no membership was added to the account');
+
+    // Joining with established codes is unchanged.
+    const goodJoin = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5580'), amount: 60000 }, { costCode: label('5571'), amount: 15000 }] }));
+    assert.equal((await request(app).post(`/api/po/${goodJoin.poNumber}/request-approval`).send(joinBody)).status, 200);
+    const joined = await approveOrder(goodJoin.poNumber);
+    assert.equal(joined.status, 200, JSON.stringify(joined.body));
+    assert.equal(joined.body.contractPackage.role, 'joined');
+    assert.equal(joined.body.contractPackage.packageId, fixture.packageId);
+    assert.equal(await membershipCount(), 2);
+
+    // A new contractual account on established codes is unchanged.
+    const fresh = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5110'), amount: 9000 }, { costCode: '5120', amount: 1000 }] }));
+    assert.equal((await request(app).post(`/api/po/${fresh.poNumber}/request-approval`).send({})).status, 200);
+    const freshApproved = await approveOrder(fresh.poNumber);
+    assert.equal(freshApproved.status, 200, JSON.stringify(freshApproved.body));
+    created.packages.push(freshApproved.body.contractPackage.packageId);
+
+    // Eligibility withdrawn between submission and approval: approval revalidates.
+    await onboardCode(dev.id, '5590');
+    const changing = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5530'), amount: 2000 }, { costCode: label('5590'), amount: 2500 }] }));
+    assert.equal((await request(app).post(`/api/po/${changing.poNumber}/request-approval`).send({})).status, 200, 'eligible at submission');
+    await pool.query(`DELETE FROM cvr_cost_code_inputs WHERE client_id = $1 AND cost_code_key = '5590' AND period_id IN (SELECT id FROM cvr_periods WHERE client_id = $1 AND development_id = $2)`, [clientId, dev.id]);
+    const withdrawn = await approveOrder(changing.poNumber);
+    assert.equal(withdrawn.status, 409, JSON.stringify(withdrawn.body));
+    assert.deepEqual(await commitmentEvidence(changing.poNumber), nothingCommitted);
+
+    // Development and tenant isolation: 5590 established in another development, or an approved
+    // order of another tenant naming this development, does not establish it here.
+    const elsewhere = await createDevelopment();
+    await onboardCode(elsewhere.id, '5590');
+    const foreign = { ...draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5590'), amount: 100 }] }), status: 'Approved', approval: { status: 'Approved', history: [] } };
+    await pool.query('INSERT INTO purchase_orders (po_number, payload, client_id) VALUES ($1, $2, $3)', [foreign.poNumber, foreign, otherTenantId]);
+    try {
+      assert.equal((await listedCodes(dev.id)).includes('5590'), false);
+      const isolated = await approveOrder(changing.poNumber);
+      assert.equal(isolated.status, 409, JSON.stringify(isolated.body));
+    } finally {
+      await pool.query('DELETE FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [otherTenantId, foreign.poNumber]);
+    }
+
+    // Ordinary single-code initial establishment (new development, nothing established) is unchanged.
+    const blank = await createDevelopment();
+    await bindDefaultTerms(blank.id);
+    const single = await rawDraft(draftPo({ development: blank, supplierId: fixture.supplierId, lines: [{ costCode: label('5520'), amount: 12000 }] }));
+    assert.equal((await request(app).post(`/api/po/${single.poNumber}/request-approval`).send({})).status, 200);
+    const singleApproved = await approveOrder(single.poNumber);
+    assert.equal(singleApproved.status, 200, JSON.stringify(singleApproved.body));
+    created.packages.push(singleApproved.body.contractPackage.packageId);
+    assert.deepEqual(await listedCodes(blank.id), ['5520'], 'the approved single-code order establishes its code');
+
+    // Historical approved evidence is unchanged: an order approved before the rule keeps its status,
+    // payload and evidential effect, and a replayed approval returns it unchanged.
+    const historicDev = await createDevelopment();
+    const historic = { ...draftPo({ development: historicDev, supplierId: fixture.supplierId, lines: [{ costCode: label('5510'), amount: 3000 }, { costCode: label('5590'), amount: 900 }] }), status: 'Approved', approval: { status: 'Approved', history: [{ action: 'APPROVED', by: 'pre-7A', at: '2026-11-01T00:00:00.000Z' }] } };
+    await rawDraft(historic);
+    const historicReplay = await approveOrder(historic.poNumber);
+    assert.equal(historicReplay.status, 200, JSON.stringify(historicReplay.body));
+    const stored = (await pool.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, historic.poNumber])).rows[0].payload;
+    assert.deepEqual(stored.items.map((item) => item.costCode), [label('5510'), label('5590')]);
+    assert.equal(stored.status, 'Approved');
+    assert.deepEqual(await listedCodes(historicDev.id), ['5510', '5590'], 'historical approved evidence is not invalidated');
+
+    // Legacy approval compatibility: with activation off a multi-code subcontract order keeps the
+    // existing legacy route (no contractual commitment is formed), as before this correction.
+    await setActivation(false);
+    const legacyDev = await createDevelopment();
+    const legacy = await rawDraft(draftPo({ development: legacyDev, supplierId: fixture.supplierId, lines: [{ costCode: label('5510'), amount: 1000 }, { costCode: label('5590'), amount: 500 }] }));
+    assert.equal((await request(app).post(`/api/po/${legacy.poNumber}/request-approval`).send({})).status, 200);
+    const legacyApproved = await approveOrder(legacy.poNumber);
+    assert.equal(legacyApproved.status, 200, JSON.stringify(legacyApproved.body));
+    assert.equal(legacyApproved.body.contractPackage, undefined);
+    const legacyPackages = (await pool.query('SELECT p.id, p.identity_basis FROM package_purchase_orders m JOIN packages p ON p.id = m.package_id WHERE m.client_id = $1 AND m.po_number = $2', [clientId, legacy.poNumber])).rows;
+    created.packages.push(...legacyPackages.map((row) => row.id));
+    assert.ok(legacyPackages.length >= 1);
+    assert.ok(legacyPackages.every((row) => row.identity_basis === 'legacy_cost_code'));
+    await setActivation(true);
   });
 
 }

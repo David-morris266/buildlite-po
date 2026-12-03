@@ -11,8 +11,11 @@ import { subscribeMasterDataChanged } from '../admin/masterDataEvents';
  *  - value: string (full label) e.g. "1190 — Consultant — Archaeology"
  *  - onChange: (fullLabel, fullObj) => void
  *  - showLabel: boolean
+ *  - options: optional restricted list (same row shape). When given, only these codes are
+ *    offered and the company master is not loaded (PO-001 Slice 7A multi-code order lines).
  */
-export default function CostCodeSelect({ value, onChange, showLabel = true }) {
+export default function CostCodeSelect({ value, onChange, showLabel = true, options = null }) {
+  const restricted = Array.isArray(options);
   const [codes, setCodes] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -29,6 +32,7 @@ export default function CostCodeSelect({ value, onChange, showLabel = true }) {
   }, [value]);
 
   useEffect(() => {
+    if (restricted) { setLoading(false); return undefined; }
     let cancelled = false;
 
     async function loadCodes() {
@@ -54,11 +58,11 @@ export default function CostCodeSelect({ value, onChange, showLabel = true }) {
       cancelled = true;
       unsubscribe();
     };
-  }, []);
+  }, [restricted]);
 
   // Normalise each row to a consistent shape
   const normalised = useMemo(() => {
-    return (codes || [])
+    return ((restricted ? options : codes) || [])
       .map((c) => {
         const code = String(c.code ?? c['Cost Code'] ?? c.CostCode ?? '').trim();
         const subHeading = String(c.subHeading ?? c['Sub-Heading'] ?? c['Sub Heading'] ?? '').trim();
@@ -74,7 +78,7 @@ export default function CostCodeSelect({ value, onChange, showLabel = true }) {
       })
       // drop header-ish row + blanks
       .filter((x) => x.code && x.code.toLowerCase() !== 'cost code');
-  }, [codes]);
+  }, [codes, options, restricted]);
 
 const filtered = useMemo(() => {
   const q = (query || "").trim().toLowerCase();

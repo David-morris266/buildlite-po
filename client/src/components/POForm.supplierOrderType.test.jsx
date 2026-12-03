@@ -14,6 +14,20 @@ const mocks = vi.hoisted(() => ({
   savePO: vi.fn(),
   requestApproval: vi.fn(),
   supplier: null,
+  activation: { enabled: false },
+  packages: [],
+  developmentCodes: vi.fn(async () => [
+    { costCodeId: 'cc-5590', code: '5590', label: '5590 — Attenuation', sources: ['cvr_membership'] },
+    { costCodeId: 'cc-5571', code: '5571', label: '5571 — Groundworks — Drainage', sources: ['development_budget'] },
+    { costCodeId: 'cc-1100', code: '1100', label: '1100 — Prelims', sources: ['development_order'] },
+  ]),
+}));
+
+// PO-001 Slice 7A: contractual account choice (activation off by default, as in hosted operation).
+vi.mock('../api/packages', () => ({
+  getContractActivation: vi.fn(async () => mocks.activation),
+  listPackagesForDevelopment: vi.fn(async () => mocks.packages),
+  getDevelopmentEstablishedCostCodes: (...args) => mocks.developmentCodes(...args),
 }));
 
 vi.mock('../api', () => ({
@@ -37,7 +51,10 @@ vi.mock('./DevelopmentSelect', () => ({
 vi.mock('./DevelopmentSummaryCard', () => ({ default: () => <div>Development selected</div> }));
 
 vi.mock('./CostCodeSelect', () => ({
-  default: ({ onChange }) => <button type="button" onClick={() => onChange('1100')}>Choose Cost Code</button>,
+  // Header picker (showLabel default) chooses 1100; a per-line picker chooses a label-form code.
+  default: ({ onChange, showLabel = true, options = null }) => (showLabel
+    ? <button type="button" onClick={() => onChange('1100')}>Choose Cost Code</button>
+    : <button type="button" data-options={JSON.stringify(Array.isArray(options) ? options.map((option) => option.code) : null)} onClick={() => onChange('5571 — Groundworks — Drainage')}>Choose line code</button>),
 }));
 
 vi.mock('./SupplierSelect', async () => {
@@ -92,6 +109,8 @@ describe('PO supplier classification and order type', () => {
   beforeEach(async () => {
     mocks.savePO.mockReset().mockResolvedValue({ poNumber: 'M-TEST-1' });
     mocks.requestApproval.mockReset().mockResolvedValue({ poNumber: 'M-TEST-1' });
+    mocks.activation = { enabled: false };
+    mocks.packages = [];
     mocks.supplier = {
       id: 'supplier-consultant',
       name: 'Test Architects Ltd',
@@ -194,5 +213,136 @@ describe('PO supplier classification and order type', () => {
     expect(poFormCss).toContain('.po-form-container .po-form-action--send:focus-visible');
     expect(poFormCss).toContain('.po-form-container .po-form-action--send:active:not(:disabled)');
     expect(poFormCss).toContain('.po-form-container .po-form-action--send:disabled');
+  });
+  // ---------------------------------------------------------------- PO-001 Slice 7A account choice
+  const account = (overrides = {}) => ({
+    id: 'pkg-gw', identityBasis: 'contract', supplierId: 'supplier-consultant', contractAccountState: 'open', governingPoNumber: 'S0042',
+    contractAccount: { orderedValue: 2000000, costCodes: [{ costCode: '5510' }, { costCode: '5580' }] },
+    governingTerms: { version: { familyName: 'Groundworks terms', revisionNumber: 3 } }, ...overrides,
+  });
+  const choose = (label) => [...container.querySelectorAll('label')].find((item) => item.textContent.includes(label)).querySelector('input');
+  async function sendSubcontract() {
+    await act(async () => {
+      button('Save & Send for Approval').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  it('Slice 7A: with contractual packages not activated, a subcontract order shows no account choice and sends no join', async () => {
+    await completeRequiredFields('S');
+    await settle();
+    expect(container.querySelector('[aria-label="Subcontract account"]')).toBeNull();
+    await sendSubcontract();
+    expect(mocks.requestApproval).toHaveBeenCalledTimes(1);
+    expect(mocks.requestApproval.mock.calls[0][1].contractPackage).toBeUndefined();
+  });
+
+  it('Slice 7A: a new subcontract account is the default; joining is a deliberate choice of account and reason sent to the server for decision at approval', async () => {
+    mocks.activation = { enabled: true };
+    mocks.packages = [account(), account({ id: 'pkg-other-supplier', supplierId: 'someone-else' }), account({ id: 'pkg-closed', contractAccountState: 'closed' })];
+    await completeRequiredFields('S');
+    await settle();
+    const fieldset = container.querySelector('[aria-label="Subcontract account"]');
+    expect(fieldset).not.toBeNull();
+    expect(choose('Establish a new subcontract account').checked).toBe(true);
+    await act(async () => choose('Add this order to an existing subcontract account').click());
+    const select = container.querySelector('[aria-label="Subcontract account to join"]');
+    expect([...select.options].map((option) => option.value)).toEqual(['', 'pkg-gw']);
+    expect(select.options[1].textContent).toContain('S0042 · 5510, 5580');
+
+    // Incomplete join: nothing is sent.
+    await sendSubcontract();
+    expect(mocks.requestApproval).not.toHaveBeenCalled();
+
+    await act(async () => setValue(select, 'pkg-gw'));
+    expect(container.textContent).toContain('governed by S0042 on Groundworks terms — revision 3');
+    const reason = container.querySelector('[aria-label="Reason for joining the subcontract account"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(reason, 'Additional groundworks under the same subcontract');
+      reason.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await sendSubcontract();
+    expect(mocks.requestApproval).toHaveBeenCalledTimes(1);
+    expect(mocks.requestApproval.mock.calls[0][1].contractPackage).toEqual({ joinPackageId: 'pkg-gw', reason: 'Additional groundworks under the same subcontract' });
+  });
+
+  it('Slice 7A: an order stays single-code by default — every line carries the header code', async () => {
+    await completeRequiredFields('S');
+    expect(container.querySelector('.po-line-code')).toBeNull();
+    await act(async () => {
+      button('Save Draft').click();
+      await Promise.resolve();
+    });
+    expect(mocks.savePO.mock.calls[0][0].items.map((item) => item.costCode)).toEqual(['1100']);
+  });
+
+  it('Slice 7A: "Split across cost codes" gives each line its own code with live subtotals; a line without one keeps the header code', async () => {
+    await completeRequiredFields('S');
+    const amounts = (idx, qty, rate) => {
+      const row = container.querySelectorAll('.po-lines-table tbody tr')[idx];
+      const inputs = row.querySelectorAll('input[inputmode="decimal"]');
+      setValue(inputs[0], qty);
+      setValue(inputs[1], rate);
+    };
+    await act(async () => amounts(0, '1', '60000'));
+    await act(async () => button('+ Add Line').click());
+    await act(async () => setValue(container.querySelectorAll('input[placeholder="e.g. C30 concrete"]')[1], 'Drainage runs'));
+    await act(async () => amounts(1, '1', '15000'));
+    await act(async () => button('Split across cost codes').click());
+    expect(container.querySelectorAll('.po-line-code')).toHaveLength(2);
+    expect(container.querySelector('[data-testid="po-line-cost-code-0"]').textContent).toContain('Uses header code 1100');
+    await act(async () => container.querySelector('[data-testid="po-line-cost-code-1"] button').click());
+
+    const subtotals = container.querySelector('[aria-label="Subtotals by cost code"]');
+    expect(subtotals.textContent).toContain('1100£60,000.00');
+    expect(subtotals.textContent).toContain('5571 — Groundworks — Drainage£15,000.00');
+    expect(subtotals.textContent).toContain('Total£75,000.00');
+
+    await act(async () => {
+      button('Save Draft').click();
+      await Promise.resolve();
+    });
+    const body = mocks.savePO.mock.calls[0][0];
+    expect(body.costRef.costCode).toBe('1100');
+    expect(body.items.map((item) => [item.costCode, item.amount])).toEqual([['1100', 60000], ['5571 — Groundworks — Drainage', 15000]]);
+    expect(body.amount).toBe(75000);
+  });
+
+  it('Slice 7A PO decision: split lines offer only codes established in the development, codes on this order first — never every company code', async () => {
+    await completeRequiredFields('S');
+    await act(async () => button('Split across cost codes').click());
+    await settle();
+    expect(mocks.developmentCodes).toHaveBeenCalledWith('dev-consultant-test');
+    const picker = container.querySelector('[data-testid="po-line-cost-code-0"] button');
+    expect(JSON.parse(picker.getAttribute('data-options'))).toEqual(['1100', '5590', '5571']);
+    expect(container.querySelector('[data-testid="po-split-hint"]').textContent).toContain('established in this development');
+    await act(async () => picker.click());
+    // The line's own code is now on this order and is listed first.
+    expect(JSON.parse(container.querySelector('[data-testid="po-line-cost-code-0"] button').getAttribute('data-options'))).toEqual(['5571', '1100', '5590']);
+    mocks.developmentCodes.mockClear();
+  });
+
+  it('Slice 7A: switching back to one cost code sends the header code on every line', async () => {
+    await completeRequiredFields('S');
+    await act(async () => button('Split across cost codes').click());
+    await act(async () => container.querySelector('[data-testid="po-line-cost-code-0"] button').click());
+    await act(async () => button('Use one cost code').click());
+    expect(container.querySelector('.po-line-code')).toBeNull();
+    await act(async () => {
+      button('Save Draft').click();
+      await Promise.resolve();
+    });
+    expect(mocks.savePO.mock.calls[0][0].items.map((item) => item.costCode)).toEqual(['1100']);
+  });
+
+  it('Slice 7A: a materials order never offers or sends a subcontract account choice', async () => {
+    mocks.activation = { enabled: true };
+    mocks.packages = [account()];
+    await completeRequiredFields('M');
+    await settle();
+    expect(container.querySelector('[aria-label="Subcontract account"]')).toBeNull();
+    await sendSubcontract();
+    expect(mocks.requestApproval.mock.calls[0][1].contractPackage).toBeUndefined();
   });
 });

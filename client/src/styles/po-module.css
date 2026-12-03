@@ -13914,6 +13914,66 @@
   gap: .5rem;
 }
 
+/* PO-001 Slice 7A (Product Owner decision): the multi-code variation form stays usable at about
+   1,000-1,280 px. Each section takes the full form width, cost-code lines wrap their fields, and
+   wide tables scroll inside their own section rather than the page. */
+.po-variation-groups__form > fieldset,
+.po-variation-groups__form > h4,
+.po-variation-groups__form > .po-commercial-editor__actions {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.po-variation-groups__form fieldset {
+  overflow-x: auto;
+}
+
+.po-variation-groups__form fieldset .po-commercial-editor {
+  align-items: end;
+  grid-template-columns: minmax(14rem, 2fr) minmax(10rem, 1fr) auto;
+  margin-bottom: .5rem;
+}
+
+.po-variation-groups__form fieldset .po-commercial-editor select {
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .po-variation-groups__form fieldset .po-commercial-editor {
+    grid-template-columns: minmax(0, 1fr) minmax(9rem, 12rem);
+  }
+  .po-variation-groups__form fieldset .po-commercial-editor > button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
+.po-variation-groups__application {
+  border: 1px solid var(--po-border, rgba(184, 198, 213, .25));
+  border-radius: .5rem;
+  margin: 0 0 .75rem;
+  padding: .5rem .75rem;
+}
+
+.po-variation-groups__application ul {
+  margin: .25rem 0;
+  padding-left: 1.1rem;
+}
+
+.po-variation-groups__application li {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+}
+
+.po-split-hint {
+  color: var(--muted, #b8c6d5);
+  font-size: 12px;
+  margin: 4px 0 8px;
+}
+
 @media (max-width: 720px) {
   .po-variation-groups__header {
     flex-direction: column;

@@ -17,6 +17,7 @@ const { resolveCanonicalCostCode } = require('./costCodeIdentity');
 const { getPoCommittedNet } = require('./purchaseOrderAuthority');
 const { buildEligiblePoRecord } = require('./packageMaterialisation');
 const { isSubcontractPoType } = require('./packagePoExtract');
+const { assertOrderCodesEligible } = require('./developmentEstablishedCostCodes');
 
 const PACKAGE_MODES = Object.freeze({ legacy: 'legacy_cost_code', contract: 'contract' });
 const WRITE_MARKER = 'buildlite.contract_package_write';
@@ -251,6 +252,13 @@ async function approveContractPackage(db, clientId, po, { actor, intent }) {
   if (existing.rows.length) throw contractError(409, 'This order already belongs to a contractual package.', 'already-member');
 
   const { lines, committedPence } = await freezeOrderLines(db, clientId, po);
+  // PO-001 Slice 7A (Codex P1): authoritative approval-time eligibility for a new contractual
+  // multi-code commitment, whether it forms a new account or joins one. It runs after the canonical
+  // line freeze (so existing refusal reasons keep precedence) and before any package, membership or
+  // frozen-line write. The order is already marked Approved inside this transaction, so its own
+  // evidence is excluded: it can never establish the codes it is checked for. A refusal rolls back
+  // the whole approval (order stays pending, nothing recorded).
+  await assertOrderCodesEligible(db, clientId, po, { stage: 'approve' });
   const termsVersionId = (await bindingTermsVersion(db, clientId, po.poNumber)) || null;
 
   let pkg;
@@ -366,6 +374,64 @@ async function loadContractFacts(db, clientId, { developmentId = null } = {}) {
   return byPo;
 }
 
+// PO-001 Slice 7A: the authoritative contractual-package view of purchase orders for API readers.
+// A stored order document may carry a contractPackage object written at approval; readers never
+// rely on it. The persisted membership is the only authority: it is attached here (overwriting any
+// stored value) and an order without a membership carries none, so a client can group orders by
+// governing order without reconstructing identity from supplier or cost code. The submission
+// intent (new account or a deliberate join request) is attached for orders not yet approved.
+async function attachContractPackageAuthority(db, clientId, pos = []) {
+  if (!Array.isArray(pos) || !pos.length) return pos;
+  const numbers = pos.map((po) => String(po?.poNumber || '')).filter(Boolean);
+  if (!numbers.length) return pos;
+  const [memberships, intents] = await Promise.all([
+    db.query(
+      `SELECT m.po_number, m.role, m.state, m.package_id, m.join_reason, p.order_key, p.governing_po_number, p.contract_account_state,
+              (SELECT COUNT(DISTINCT l.cost_code_id) FROM package_order_lines l
+                 JOIN package_contract_memberships am ON am.client_id = l.client_id AND am.po_number = l.po_number AND am.state = 'active'
+                WHERE l.client_id = m.client_id AND l.package_id = m.package_id AND l.line_kind = 'financial') account_cost_code_count
+         FROM package_contract_memberships m JOIN packages p ON p.id = m.package_id AND p.client_id = m.client_id
+        WHERE m.client_id = $1 AND m.po_number = ANY($2::text[])`,
+      [clientId, numbers]
+    ),
+    db.query(
+      `SELECT i.po_number, i.intended_mode, i.join_package_id, i.join_reason, p.order_key join_order_key, p.governing_po_number join_governing_po_number
+         FROM purchase_order_package_intents i
+         LEFT JOIN packages p ON p.client_id = i.client_id AND p.id = i.join_package_id
+        WHERE i.client_id = $1 AND i.po_number = ANY($2::text[])`,
+      [clientId, numbers]
+    ),
+  ]);
+  const byPo = new Map(memberships.rows.map((row) => [row.po_number, row]));
+  const intentByPo = new Map(intents.rows.map((row) => [row.po_number, row]));
+  for (const po of pos) {
+    if (!po || typeof po !== 'object') continue;
+    const row = byPo.get(String(po.poNumber || ''));
+    if (row) {
+      po.contractPackage = {
+        authority: 'membership', identityBasis: PACKAGE_MODES.contract, packageId: row.package_id, orderKey: row.order_key,
+        role: row.role, state: row.state, governingPoNumber: row.governing_po_number, accountState: row.contract_account_state,
+        joinReason: row.join_reason || null, accountCostCodeCount: Number(row.account_cost_code_count) || 0,
+      };
+    } else {
+      delete po.contractPackage;
+    }
+    const intent = intentByPo.get(String(po.poNumber || ''));
+    if (intent) {
+      po.packageIntent = {
+        mode: intent.intended_mode,
+        joinPackageId: intent.join_package_id || null,
+        joinOrderKey: intent.join_order_key || null,
+        joinGoverningPoNumber: intent.join_governing_po_number || null,
+        joinReason: intent.join_reason || null,
+      };
+    } else {
+      delete po.packageIntent;
+    }
+  }
+  return pos;
+}
+
 async function hasContractPackageRecord(db, clientId, poNumber) {
   const { rows } = await db.query(
     `SELECT 1 FROM package_contract_memberships WHERE client_id = $1 AND po_number = $2
@@ -390,5 +456,6 @@ module.exports = {
   cancelContractMembership,
   loadContractFacts,
   hasContractPackageRecord,
+  attachContractPackageAuthority,
   freezeOrderLines,
 };

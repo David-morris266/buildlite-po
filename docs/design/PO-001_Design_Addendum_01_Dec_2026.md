@@ -1824,3 +1824,482 @@ The client-side limitations of §17.11–§17.13 also stand:
 CE-003 (proactive responsibility and contra-charge recovery) remains a commercial launch requirement, with focused discovery after PO-001.
 
 **Next assignment:** PO-001 **Slice 7A**, under its separate implementation prompt. It has **not started**.
+
+
+## 18. Slice 7A implementation record: client contractual identity and parity, certificate-status safeguard, application-line linkage and local browser acceptance (3 December 2026; uncommitted in main; awaiting Codex review)
+
+Baseline `f94337a389eb752946378d8d532aa4f066722084`. The hosted application stays `068a935` at frontier **075**. The development frontier moves to **079**: the linkage correction (§18.8) adds migration 079, which the Product Owner authorised on 3 December 2026 for **local implementation and testing only**. It has not been run against any hosted system. Nothing is committed, pushed or deployed, and contractual activation is off (the local test database was returned to off after acceptance). §18.1–§18.5 record the first Slice 7A pass; §18.8 records the linkage correction and supersedes §18.3's proposal and the open items in §18.4, §18.6 and §18.7.
+
+### 18.1 What Slice 7A delivers
+
+**Server**
+- `GET /api/packages/contract-activation`: a read-only, tenant-scoped report of the activation switch, with `Cache-Control: no-store`. There is no write route. Approval still re-reads activation inside its own transaction, whatever the client was shown.
+- `GET /api/po` and the PO detail read overlay contractual package identity from **persisted membership only** (`attachContractPackageAuthority`). Governing and joined orders share one package key; a forged payload copy is stripped. A submitted join request is reported as intent only.
+- The package read carries the contractual account: its orders, its canonical codes with descriptions, the ordered value per code, the governing order and the bound terms (`loadContractAccounts`).
+- The dormant VO payment-discovered regularisation branch now enforces canonical cost-code compatibility before exposure. A VO can regularise an item only through a line on the item's own Cost Code Master record. Label variants of one record are the same code; the same printed code under a different record is not. This closes the item retained in §17.14.
+- The certificate-status safeguard for group routes (§18.2).
+
+**Client**
+- **PO form, subcontract account choice.** Shown only when activation is on and the order is a subcontract order. A new account is the default. Joining is deliberate: the QS chooses an open account of the same supplier and development and gives a reason. The server records the request at submission and decides it at approval.
+- **PO form, "Split across cost codes".** This element of approved design §3 had never been implemented; browser acceptance found the gap (§18.4). A per-line cost code sits under each line's description, with live net subtotals by code and in total. It is off by default, so a single-code order is unchanged and every line carries the header code. A line without its own code keeps the header code. Loading an existing order restores the per-line codes. The server already persisted per-line codes, so no server change was needed.
+- **Package overview.** A Subcontract account summary lists each code, the orders on it and its ordered value, the account total and the governing terms.
+- **Labels.** A multi-code account is never labelled with its governing order's first code in the packages table, the open-package label or the Variation Account context line ("Subcontract account across N cost codes"). A single-code or legacy package keeps its established code display.
+- **Client CVR parity.** For a contractual multi-code account, `cvrEngine` marks every account code unavailable to the client-side commitment and certified fallback. The client shows the authoritative server figures and withholds the unavailable fallback.
+- **Grouping keys.** The client package grouping keys (`subcontractOrders`, `packageKeyMigration`) group joined orders under the contractual account key.
+- **Draft certificate.** The multi-code variation panel is mounted in certificate mode inside the Draft certificate (claim, allocation and line assessments on each line's own code). It keeps the invalid-number guard: a browser-sanitised entry is refused, never read as zero.
+
+### 18.2 Certificate-status safeguard (Product Owner requirement)
+
+**Defect, reproduced first.** On the certificate-linked group claim path, `saveGroup` only checked that the certificate existed: it read `id, status` with no status test and no lock. A submitted, approved or locked certificate could therefore acquire new claim evidence through the group route. With the f94337a `variationGroupRepository.js` temporarily restored, the new test failed (exit 1). The corrected file was then restored and verified byte-identical.
+
+**Correction (bounded, existing mechanisms).** `lockDraftCertificate(db, clientId, packageId, certificateId)`:
+- reads the certificate `FOR UPDATE`, scoped to the same tenant **and** package; a missing or foreign certificate returns 404;
+- refuses anything but `draft` with 409 `certificate-not-editable` ("nothing has been saved");
+- runs **after** the receipt replay, so a replay of an accepted request still returns its original result;
+- runs **before** any write, for every distinct certificate the request names;
+- refuses a request whose claim and assessments name different certificates (400).
+
+The lock order matches certificate submission (package, then certificate), so a concurrent submission is serialised rather than bypassed. `saveAssessmentInTransaction` already locked the certificate and refused non-Draft, and is unchanged. Ordinary Variation Account administration that names no certificate (for example a manual claim amendment) is unaffected. No frozen evidence is touched, and the certificate lifecycle is not redesigned.
+
+**DB-backed test** (`po001VariationGrouping.test.js`, "Slice 7A: group claims and assessments need a Draft certificate…"):
+- a valid Draft save with claim, allocation and assessments of £6,500 / £9,000;
+- a mixed-certificate request is refused (400);
+- a cross-package certificate is refused (404);
+- after submission, a replay returns 200 `replayed` with unchanged counts;
+- a late claim, a late assessment and a late new group are each refused (409 `certificate-not-editable`), and counts and assessments are unchanged;
+- a manual claim naming no certificate still succeeds (200, amendment);
+- after Lock, the request is refused (409);
+- **race:** a holder transaction locks the package, submission waits, the group save waits behind it (observed through `pg_stat_activity` lock waits), then the holder commits. Result: submit 200, save 409, and no raced group exists.
+
+### 18.3 Application variation line ↔ variation group linkage: original defect (corrected by migration 079, §18.8)
+
+**Reproduction** (guarded local database):
+1. A Draft certificate's payment application carries variation line CV27 for £18,500.
+2. The QS records CV27 as multi-code group CV-0001 with assessments of £6,500 (5510) and £9,000 (5520).
+3. The application line stays `unresolved`, and the cumulative register still lists it as an unmatched claim.
+4. The existing reconcile route (`…/variation-lines/:line/assess`, candidate `new`) accepts it and creates a second governed VA, VA-0003, with a £15,500 assessment.
+5. The certificate then carries **£31,000 assessed for one £18,500 claim**, and submission succeeds.
+
+**Missing relationship.** An application variation line (migration 034) can link to exactly one Variation Account item (`variation_account_item_id`). It has no link to a variation group or a group claim. The group claim records only `source_type` and `source_certificate_id`.
+
+**Why existing provenance is insufficient.**
+- A line-to-one-item link cannot express one claim allocated across several codes.
+- Certificate-level provenance cannot say which application line a group claim settles.
+- Matching on value or text would be inference, not fact.
+
+**Commercial failure.** The same contractor claim can be assessed twice, inflating certification and the CVR change exposure. Nothing marks the line as dealt with.
+
+**Smallest safe solution (proposed, not implemented).** Migration 079 (Category B, additive):
+- add a nullable `variation_group_claim_id` on `subcontract_payment_application_variation_lines`, restricted to the same tenant and package;
+- add a `grouped` state, where grouped means the claim is set and the item is null;
+- in certificate mode, `saveGroup` accepts `applicationVariationLineId` and atomically marks the line grouped, with the group claim reconciled to the line's claimed value;
+- `matchLine`, `createVariation` and `reconcileAndAssess` refuse a grouped line;
+- `unmatchedClaims` excludes grouped lines and shows the group reference;
+- later applications' lines are grouped the same way.
+
+**Possible interim alternative (Product Owner decision, not implemented):** a validation block on submitting a certificate that has unresolved application variation lines while multi-code groups exist on it.
+
+At the time of the first pass, the duplicate route was retained as an explicit blocker. **Resolved:** the Product Owner authorised migration 079 and declined the submission-only blocker as a substitute; the corrected relationship, its atomic grouping and the closed routes are in §18.8.
+
+### 18.4 Local application acceptance (actual client and API)
+
+**Environment**
+- The real client, Vite from the main checkout.
+- The real local API, running worktree code against the guarded `buildlite_test` database, with SMTP blanked and no notice runners.
+- A local sign-in stub; the test-auth principal was bound to the seeded active tenant so the tenant-scoped routes resolve.
+- No package-opening shim and no simulated financial responses.
+- Fixtures were created through the real routes (development, budget authority, order request and approval, matrix and group save), with production-shaped label-form cost codes ("5510 — Roads").
+- Navigation was by the application's own menus and links.
+
+**Evidence.** Figures were compared on screen, against the server response and against the independent TEST-002 literals.
+
+| Check | Expected (independent) | Screen | Server |
+|---|---|---|---|
+| **Joined order raised in the New PO form**<br>S0001; header 5580; split lines 5580 £60,000 + 5571 £15,000; "Add this order to an existing subcontract account" S7ASK35-8 with a reason | live subtotals £60,000 / £15,000 / £75,000 | as expected | stored lines `5580 — Topsoil` £60,000 and `5571 — External works` £15,000; join intent recorded with its reason and terms revision |
+| **Approval in Purchase Orders** | one package, two orders | S0001 Approved; one package with two linked orders | `package_purchase_orders`: S7ASK35-8 and S0001 on one package; one package on the development |
+| **Account summary (S14)** | 5571 £115,000; 5580 £110,000; total £2,075,000; 7 codes across 2 orders | as expected; headline Original order and Current contract £2,075,000 | — |
+| **Packages table, open label, VA context** | never "5110" for the account | "7 cost codes"; "Open package for … 7 cost codes"; "Subcontract account across …" | — |
+| **Order Matrix** | mixed methods | plot × stage, measured (5,000 m² × £50) and % complete shown with "Valued by" | — |
+| **Matrix against order** | 5571 −£15,000 and 5580 −£60,000 unreconciled | shown as variances that **block certification of those two codes** until the matrix is extended or the variance is accepted | — |
+| **Variation Account** | CV31 grouped claim | CV-0001 (CV31) on 5510 / 5520, claim £4,200, forecast pending | — |
+| **Draft Certificate 1, new multi-code variation CV27**<br>claim £18,500; allocation £6,500 / £12,000; assessment £6,500 + £9,000; with basis | gross £15,500; retention 5% £775; net £14,725 | CV-0002 saved; assessment £15,500; retention £775; net £14,725 | — |
+| **Certificate cost-code breakdown** | 5510 £6,500; 5520 £9,000; total £15,500 | as expected | — |
+| **CVR P01 (December 2026) worksheet** | committed £2,075,000 (5571 £115,000, 5580 £110,000); uncommitted £20,000 (5110); System Forecast £2,095,000 | as expected; change exposure 5510 £6,500 and 5520 £9,000 on their own codes; EFC £2,110,500 | live evidence: `committed` 2,075,000; `uncommittedForecast` 20,000; `systemForecast` 2,095,000; `changeExposure` 15,500; `finalForecast` 2,110,500; `currentBudget` 2,010,000 |
+| **Legacy single-code regression** | unchanged | "Open package for … cost code 5110 — foundations"; no account section; no multi-code panel; VA "Package cost code 5110 — foundations" | — |
+
+In the Draft certificate row, Save was correctly withheld while the allocation did not reconcile.
+
+**Defects found and corrected during acceptance (client only):**
+- the missing per-line cost codes in the PO form (above);
+- the per-line picker dropdown was clipped by the lines card;
+- the account-choice radios rendered as large stacked circles under the form's global input styles;
+- the Variation Account context line read "Package cost code 5110" on a seven-code account.
+
+Each correction has a focused test.
+
+**Harness artefact, not a product defect.** One ref-targeted click landed on a number input's spin button (step 0.01), producing "−0.01" before typing. It was corrected by selecting and retyping.
+
+**Not exercised or limited in the browser (disclosed):**
+- Submission, approval and lock of the groundworks certificate. These are covered by the DB-backed safeguard test, not the browser.
+- Recording a payment application with a variation line. This was the §18.3 blocker route; it is now exercised in §18.8.
+- Extending the matrix for the joined order.
+- A pro-rata allocation.
+- The per-line PO cost-code picker listed all active company codes. **Resolved by Product Owner decision (§18.8):** development-established codes only, server-enforced.
+- Below about 1,000 px the multi-code variation form's two columns left narrow numeric inputs. **Resolved by Product Owner decision (§18.8)** for about 1,000–1,280 px.
+- The Developments list shows "Packages: Unavailable" for every row, legacy included. This is pre-existing and not Slice 7A.
+
+**Restoration.** The servers were stopped. The local Vite configuration, sign-in stub and launch configuration were removed. Activation was returned to off. All S7A local fixtures were removed in one guarded transaction (developments `dev-s7a-%` with their packages, orders, suppliers, terms, budget authority, CVR period, certificates, variation records and audit rows, plus the eight seeded cost codes). Afterwards the 078 markers were true and no triggers were disabled.
+
+### 18.5 Verification (sequential, guarded `buildlite_test`)
+
+**Server**
+- PO-001 suites (10 files): 139/139 passed, exit 0, no unhandled errors. This includes the certificate safeguard test; the grouping suite is 18/18.
+- TEST-002: 16 tests, 13 passed, 0 failed, 3 todo, exit 0.
+- PO-001 plus TEST-002 together: 155 tests, 152 passed, 3 todo. The earlier figure was 151 + 3 todo; the difference is the new safeguard test.
+- Related route and Variation Account suites (`packageRoutes`, `poApprovalPackage`, `purchaseOrderTenantNumbering`, `paymentCertificateRoutes`, `variationOnlyCertificate`, four `variationAccount*`, `criticalApplicationContainment`): 123 tests, 122 passed, 1 failed (exit 1).
+  - The failure is `paymentCertificateRoutes` test 27 ("A reason is required to change an already recorded contractual valuation date"). It fails identically on a clean f94337a checkout, so it is pre-existing and not repaired here.
+  - That run re-applies older migration SQL and leaves three guards disabled, as before. The 078 state was restored and re-verified afterwards.
+- An earlier PO-001 run in this session failed at fixture cleanup because the S7A local fixtures (contract packages, a submitted certificate's immutable deadline snapshot, and Variation Account items) were still present. The suites passed once those fixtures were removed. Results from the polluted run are not evidence.
+
+**Client**
+- Focused suites (16 files): 139/139 passed, exit 0. They include `POForm.supplierOrderType` 13/13, `PackageVariationsWorkspace` 21/21, `developmentPackageTableDisplay` 6/6, `PackageVariationGroups`, `CumulativeCertificateVariations`, `ContractAccountSummary`, `cvrEngine.contractAccount`, `contractPackageGrouping`, `SubcontractPackage*` and `cvrEngine*`.
+- Full client run in main: 336 files and 2,631 tests; 8 tests failed in 6 files.
+  - Seven of the failures, in five files, fail identically on a clean f94337a checkout.
+  - The eighth (`hawthornRecoveryFixture`) belongs to untracked, unrelated material in main and fails on a stale manifest.
+  - None relates to Slice 7A.
+
+### 18.6 Migration implications
+
+Slice 7A adds migration **079** (`server/migrations/079_application_variation_grouping.sql`), Category B (routine additive), authorised for local implementation and testing only (§18.8). It has not been run against any hosted system. The hosted frontier stays 075, and a future release would carry 076–079 together under the Technical Operations Manual section 8 procedure, after separate release approval. No further migration may be added without separate approval.
+
+### 18.7 Blockers, retained requirements and next steps
+
+**Blocker resolved:** the application variation line ↔ group linkage (§18.3) is corrected by migration 079 and atomic grouping (§18.8). Slice 7A carries no open blocker; it awaits independent Codex review.
+
+**Retained for Slice 7B and release:**
+- TEST-002 S25, the remaining S4 combined-credit workflow, and S24 activation / API-bypass completion;
+- direct multi-code payment-application allocation;
+- a Draft-certificate UI control to record a free-standing contractor application variation line (§18.8 limitation);
+- governed recovery attribution;
+- capability-aware rollback, now including 079 (§18.8);
+- the mandatory guarded read-only hosted inventory of historical certificate evidence and of contradictory CE/VA linkages;
+- integrated browser acceptance, including certificate submission and approval, the matrix extension for a joined order, and the remaining Slice 4 / 5 disclosures not yet exercised;
+- full hosted Valhalla UAT.
+
+**Product Owner choices: decided (3 December 2026) and implemented in §18.8:**
+- the per-line PO code picker offers development-established codes only (including zero-budget CVR codes), with server enforcement and governed onboarding for other codes;
+- the multi-code variation form must be usable at about 1,000–1,280 px, without a wider redesign.
+
+The Developments list's "Packages: Unavailable" is recorded against existing evidence as pre-existing; it is not a Slice 7A defect.
+
+CE-003 remains a commercial launch requirement, with discovery after PO-001. Hosted activation stays off, both notice dispatch suspensions stay enabled, Wave C3 stays paused, and contractual notice Slice 4 stays outside scope.
+
+### 18.8 Linkage correction: migration 079 and atomic application-line grouping (3 December 2026)
+
+The Product Owner confirmed that the duplicate assessment in §18.3 is material and authorised migration **079** for **local implementation and testing only** (not hosted). The underlying relationship is fixed; there is no submission-only blocker in its place. §18.3 records the original defect; this section supersedes its proposal and the interim alternative.
+
+**Relationship design (`server/migrations/079_application_variation_grouping.sql`)**
+- `subcontract_payment_application_variation_lines` gains two nullable foreign keys: `variation_group_claim_id` (the specific append-only group claim the line evidences) and `variation_group_id` (its permanent group). Existing rows stay NULL.
+- **Why the claim and the group.**
+  - The claim reference fixes which claim revision the line settles. The claim's allocation sets and allocations stay reachable through it, so the original claim and its accepted allocation remain traceable after later revisions.
+  - The group reference makes "one grouped line per application per group" enforceable and lets the database prove claim–group consistency.
+  - Neither moves money: the group stays non-financial and there is no parallel ledger.
+- **Explicit state.** A fourth reconciliation state, `grouped`, is added. The two 034 CHECK constraints are widened, NOT VALID then VALIDATE (every existing row satisfies them):
+  - `grouped` requires the group and claim and **no** Variation Account item;
+  - `matched` / `unresolved` / `new` require no group linkage.
+
+  A line is single-code matched or grouped, never both.
+- **Exclusivity.** A partial unique index on the claim (one line per claim) and a partial unique index on (tenant, application, group).
+- **Integrity trigger** `guard_application_variation_group_linkage()`. This is a new trigger; the 034/043 guard is not redefined. It enforces:
+  - the claim belongs to the same tenant, its group to the same tenant and package, and the claim to the stated group;
+  - the claim's source is this line's recorded application's certificate (`payment_application`);
+  - the claim equals the line's cumulative claim;
+  - a matched line can never become grouped, so no Variation Account match is silently detached;
+  - once grouped, the line's state, linkage and claim values cannot be changed, cleared or re-matched. Correction is a later governed claim, never an unlink.
+
+  The 043 guard still confines changes to a recorded application on a Draft certificate.
+- **Classification: Category B (routine additive), confirmed from the DDL.**
+  - Two nullable columns are added without defaults.
+  - Two CHECKs are widened; existing rows already satisfy them.
+  - Two partial unique indexes are built over all-NULL columns.
+  - One new trigger is added.
+  - There is no backfill, conversion or rewriting of locked evidence, and the migration is transactional.
+  - Applied twice to the guarded test database (idempotent); both CHECKs validated, and 078 markers true before and after.
+- **Capability-aware rollback.**
+  - A pre-079 API never writes the new columns or state, so rolling the API back is schema-compatible.
+  - Once grouped lines exist, a pre-079 API would show them as unmatched again (it filters only on the item). Any attempt to reconcile them is refused by the 079 trigger, so no duplicate liability can arise, but the grouped view is lost until re-release.
+  - Removing 079 itself would discard linkage evidence and is not a routine rollback.
+  - The test setup re-applies 079 when its marker, trigger or widened CHECK is missing or the trigger is disabled. One existing suite's teardown disables all user triggers on the lines table and re-enables only its own guard by name.
+
+**Atomic operation (`variationGroupRepository.saveGroup`).** In certificate mode, `claim.applicationVariationLineId` makes one governed transaction under one durable request ID do all of the following:
+1. establish or amend the group;
+2. record the claim from the line (contractor reference and, for a new group, description default from the line);
+3. allocate it;
+4. assess the lines on the Draft certificate;
+5. resolve the line as `grouped` against that claim, with an append-only `grouped` audit row.
+
+This is not a client-side loop.
+- **Lock order:** package fence, then the Draft certificate, then the line `FOR UPDATE`. This is the same order the ordinary reconcile route uses, so a concurrent single-code reconciliation and the grouping serialise: one wins and the other is refused.
+- The line must be unresolved, on the recorded application of the claim's Draft certificate, and of this package.
+- The claim must equal the line's cumulative claim (409 `application-line-claim-mismatch`).
+- Any failure rolls everything back, leaving the line unresolved with no audit and no group.
+- Exact replay returns the original result; a changed payload under the same ID is refused (409 `request-conflict`). Stale group versions are refused as before.
+
+**Alternative routes inspected and closed:**
+
+| Route | Result for a grouped line |
+|---|---|
+| `…/variation-lines/:line/assess` (new VA, existing VA, formal source) | 409 "resolved into CV-xxxx (claim n)", nothing written |
+| `…/variation-lines/:line/match`, `/create-variation` | 409 |
+| `…/confirm-contractor-position` | 409 |
+| Draft certificate "Existing claim recovery" panel (calls the assess route) | the server refuses with 409; the panel no longer offers a grouped line (client filter, found in browser acceptance) |
+| `POST …/variation-assessments` with the line | 400: the line has no VA item |
+| cumulative register save on a group line whose application claim is grouped | 409 "record its claim and assessment through the variation group", so no second claim line is created |
+| direct SQL detach, re-match or claim edit | refused by the 079 trigger |
+| payment-discovered conversion | no route takes an application line, and none was found |
+
+- The cumulative register lists grouped lines under `groupedClaims` with their group reference and claim sequence, not under `unmatchedClaims`.
+- Legitimate later claims are unaffected: a later application's line is grouped as the next claim of the same group.
+- There is no fuzzy matching on description or amount.
+
+**Reproduction and corrected outcome** (DB test "Slice 7A linkage reproduction…"):
+- **Setup.** One application line CV27 of £18,500. The QS groups it into CV-0001:
+  - lines VA-0001 (5510) and VA-0002 (5530);
+  - allocation £6,500 / £12,000;
+  - assessments £6,500 / £9,000 = £15,500.
+- **Persisted relationships.** The line is `grouped`, references the group and claim 1, and has no VA item. Claim 1 is £18,500, `payment_application`, from the certificate, CV27. The allocation rows are VA-0001 £6,500 and VA-0002 £12,000. The audit reads `recorded` then `grouped`.
+- **Alternative routes.** Every route above is refused, with unchanged counts and one application line.
+- **Certificate and CVR.** Locked certificate gross £15,500, retention £775, net £14,725. EFC is 5510 £456,500 and 5530 £162,000. **Never £31,000.**
+
+**Scenarios covered by DB tests:**
+- grouping into an existing group (claim 2, with the manual claim 1 kept);
+- claim-only (no allocation or assessment manufactured; description and reference default from the line);
+- later allocation with a partial assessment (£2,000) and an explicit zero (rejected);
+- failed-transaction rollback;
+- claim mismatch;
+- a line without its certificate's claim (400);
+- the same application's second line into the same group (409);
+- regrouping a grouped line (409);
+- a matched line (409, match kept; trigger refuses regrouping);
+- cross-package line or certificate (404; trigger refuses cross-package linkage);
+- a submitted certificate (409 `certificate-not-editable`);
+- **concurrency** in both orders, forced through a held package lock: grouped first gives 201 / 409, single first gives 200 / 409, with one assessment per line;
+- a later certificate's revised cumulative claim of £20,500:
+  - line 2 is grouped as claim 2, allocated £6,500 / £14,000;
+  - claim 1 keeps line 1 and its original £6,500 / £12,000 allocation;
+  - the locked line 1 is immutable;
+  - certificate 2 assesses drainage +£3,000;
+  - VO formalisation of the roads line continues;
+- **single-code parity:** on a legacy package the ordinary reconcile still matches the line, and grouping is refused.
+
+**Lifecycle and authority semantics preserved.** Draft-only, the submitted and locked protections, isolation, the package fence, replay, ordinary VA administration, claim vs assessment, explicit zero and rejection, signed cumulative assessment, formal and exceptional Payment Authority, Additional vs Replaces, credit retirement, frozen attribution and the separate gross and recovery schedules are all unchanged. A claim or allocation confers no authority to certify.
+
+**Product Owner decision: multi-code order and variation pickers.**
+- New `GET /api/po/development-cost-codes?developmentId=` lists the codes established in the development:
+  - its budget authority lines;
+  - its CVR cost-code members, including zero-budget codes;
+  - codes on its approved orders.
+
+  Never every company code. A printed code shared by two active records is not offered.
+- The PO form's per-line picker ("Split across cost codes") offers only these codes, with codes already on the order first. A note directs other codes to the development's CVR cost codes (governed onboarding).
+- **Server enforcement** on `POST /api/po` and `PUT /api/po/:n`. An order is split when its header and lines carry two or more distinct codes. Each line code other than the header must then be established, otherwise 409 `cost-code-onboarding-required`, and nothing is saved.
+- **Unaffected:**
+  - single-code orders and the header code (initial development code establishment);
+  - orders without a development (job-based);
+  - draft orders created before this rule (approval is unchanged).
+- The variation allocation picker already offered only development codes (`availableCodes`, server-enforced by `resolveGovernedCode`). Its second group was mislabelled "Other company cost codes…" and now reads "Other cost codes established in this development".
+
+**Product Owner decision: multi-code variation form at about 1,000–1,280 px.**
+- Each section spans the full form width.
+- Cost-code rows wrap their fields (and below 1,100 px place Remove on its own row).
+- Wide tables scroll inside their own section, never the page.
+- There is no wider responsive redesign.
+
+**Client.**
+- In a Draft certificate the panel lists "Application lines awaiting reconciliation", each with "Group across cost codes".
+- The form offers "From the contractor's application". The claim is then the line's cumulative claim (read-only), with a note that saving resolves the line.
+- Lines already grouped are shown "resolved into CV-xxxx (claim n)" and are not offered.
+- The register's unmatched notice points to this route.
+- The "Existing claim recovery" panel (`LegacyCertificateVariationEvidence`) excludes grouped lines from its unresolved list.
+
+**Browser acceptance (§11)**: real client (Vite from main) and real local API (worktree code) against the guarded `buildlite_test` database, local sign-in stub only, no shims or simulated responses; fresh fixture run QH24 created through the real routes (seven-code groundworks order S7AQH24-4 £2,000,000 with label-form codes, opening budget, matrix, Draft Certificate 1); activation on for the run and returned to off.
+
+| Step (actual navigation) | Result |
+|---|---|
+| **§9** New Purchase Order → supplier and development S7A-QH24-1 → "Split across cost codes" → line picker | Offers only 5110, 5120, 5510, 5520, 5530, 5571, 5580 (the development's established codes); 5590 and other company codes absent; the onboarding note is shown |
+| Developments → S7A Linkage Groundworks → Packages → Open package → Certificates → Certificate 1 → Stage 1 | Application APP-S7A-01 recorded, current-period gross £18,500 (Saved · Revision 1) |
+| Application variation line CV27 £18,500 | Recorded through the real `POST …/variation-lines` API on the running server. The Draft certificate has **no UI control that records a free-standing unmatched line** (the register's "Add variation" matches immediately; the legacy capture form is reachable only in recovery mode); disclosed as a limitation |
+| Stage 3 Variations | "Application lines awaiting reconciliation: CV27 · Additional drainage and road works · £18,500.00 — Group across cost codes"; register notice "1 existing claim(s) need matching" |
+| **§10** Group across cost codes at **1,280 px** and **1,000 px** | Description and contractor reference prefilled from the line; claim read-only £18,500 with the resolution note; at 1,000 px the form is 616 px wide, its scroll width equals its width, the page has no horizontal overflow and Remove wraps to its own row |
+| Group: 5510 / 5530, forecast £6,500 / £12,000, allocation £6,500 / £12,000, assessment £6,500 / £9,000, basis → Save variation | "CV-0001 saved"; "CV27 … resolved into CV-0001 (claim 1)"; VA-0001 5510 £6,500 and VA-0002 5530 £12,000 allocated; the awaiting list and the "need matching" notice are gone |
+| Persisted (guarded read) | One line, CV27, `grouped`, group and claim set, no VA item; claim 1 £18,500 `payment_application` from this certificate, reference CV27; audit `recorded` → `grouped`; exactly two Draft assessments |
+| **Alternative route 1:** register row VA-0001, claim to date £6,500 → Save row | Refused: "VA-0001 is a line of a variation group whose application claim is resolved against the group. Record its claim and assessment through the variation group; nothing has been saved." |
+| **Alternative route 2:** Existing claim recovery → CV27 → New / unapproved, £15,500 → Save QS assessment | Refused by the server: "This application variation line is resolved into CV-0001 (claim 1)… Nothing has been saved." Assessment stays £15,500. **Defect found:** the recovery panel still offered the grouped line; corrected (client filter excludes grouped lines, with a focused test) and re-verified after reload: "No unmatched application evidence." |
+| Stage 4 Reconcile (certificate breakdown) | Application £18,500; variation assessments +£15,500; gross £15,500; retention (5%) −£775; net £14,725; difference −£3,000; "£15,500 requires commercial approval". **Never £31,000** |
+| CVR → Create P01 → Worksheet | 5510 budget £450,000, committed £450,000, change exposure £6,500, **EFC £456,500**; 5530 £150,000 / £150,000, exposure £12,000, **EFC £162,000**; totals committed £2,000,000, uncommitted £30,000, change exposure £18,500 (counted once), EFC £2,048,500 |
+
+**Restoration:** servers stopped; local Vite configuration, sign-in stub and launch configuration removed; activation off; the QH24 fixtures (development, package, order, supplier, terms, budget authority, CVR period, certificate, application, line, group, claims, allocations, assessments, audits and the eight seeded cost codes) removed in one guarded transaction; afterwards 078 markers true, no disabled triggers, and every 079 marker true. The viewport was reset.
+
+**Verification (sequential, guarded `buildlite_test`)**
+- **Server.** PO-001 suites (10 files) plus TEST-002: 160 tests, 157 passed, 0 failed, 3 todo, exit 0, with no unhandled errors. The grouping suite is 24/24, including the linkage reproduction, the scenario test, concurrency in both orders, later revision and legacy parity, and the picker decision.
+- **Related suites** (`packageRoutes`, `poApprovalPackage`, `purchaseOrderTenantNumbering`, `paymentCertificateRoutes`, `variationOnlyCertificate`, four `variationAccount*`, `criticalApplicationContainment`): 123 tests, 122 passed, 1 failed (exit 1). The failure is the pre-existing `paymentCertificateRoutes` test 27, unchanged from §18.5.
+  - During this work the picker rule first failed six `purchaseOrderTenantNumbering` tests (a blank header was read as a split). It was refined (≤ 1 distinct code, or no development, is outside the rule) before the recorded run.
+- **Migration state.** 078 markers and the 079 function, enabled trigger, widened CHECKs and both indexes were verified before and after each run. One related suite's teardown disables every user trigger on the lines table, and `paymentCertificateRoutes` re-applies pre-078 bodies, so the 078 state was restored and 079 re-applied after the related run. Afterwards no trigger was disabled.
+- **Client.**
+  - Focused set (17 files, including `PackageVariationGroups`, `CumulativeCertificateVariations`, `POForm.supplierOrderType`, `PaymentCertificateVariationsWorkspace` and `PackageVariationsWorkspace`): 177/177, exit 0.
+  - Full run in main: 336 files and 2,636 tests; 8 failed in 6 files (exit 1). These are the seven baseline failures confirmed on f94337a in §18.5, plus the untracked `hawthornRecoveryFixture`.
+- **Tooling.** No run overlapped another: database suites ran with `--test-concurrency=1`, and browser acceptance and fixture cleanup ran only after the suites finished.
+
+**Limitations.**
+- The Draft certificate has no UI control to record a free-standing contractor application variation line (§18.8 browser acceptance), so CV27 was recorded through the real API. A control is retained for Slice 7B.
+- The certificate was not submitted or locked in the browser; the locked outcome is covered by the DB-backed reproduction.
+- The picker rule checks codes as established at save time. A draft order created before the rule is not re-validated at approval.
+- The hosted frontier is unchanged (075), and 076–079 await a separate release decision.
+
+**Changed-file inventory (Slice 7A complete, uncommitted in main).**
+- New: `server/migrations/079_application_variation_grouping.sql`, `server/services/developmentEstablishedCostCodes.js`, `server/test/po001VoRegularisationCostCode.test.js`, `client/src/components/ContractAccountSummary.jsx` (+ test), `client/src/components/ContractPackageJoinChoice.jsx`, `client/src/cvr/cvrEngine.contractAccount.test.js`, `client/src/payments/contractPackageGrouping.test.js`.
+- Server: `routes/packageRoutes.js`, `routes/poRoutes.js`, `services/applicationVariationRepository.js`, `services/certificateVariationWorkflow.js`, `services/contractPackageIdentity.js`, `services/cumulativeCertificateVariations.js`, `services/packageRepository.js`, `services/paymentDiscoveredRepository.js`, `services/variationGroupRepository.js`, `test/integrationTestSetup.js`, `test/po001ContractPackageIdentity.test.js`, `test/po001VariationGrouping.test.js`.
+- Client: `api/packages.js`, `components/CostCodeSelect.jsx`, `components/CumulativeCertificateVariations.jsx` (+ test), `components/DevelopmentOverview.jsx`, `components/LegacyCertificateVariationEvidence.jsx`, `components/POForm.css`, `components/POForm.jsx`, `components/POForm.supplierOrderType.test.jsx`, `components/PackageVariationGroups.jsx` (+ test), `components/PackageVariationsWorkspace.jsx` (+ test), `components/PaymentCertificateVariationsWorkspace.test.jsx`, `components/SubcontractPackageOverview.jsx`, `cvr/cvrEngine.js`, `developments/developmentPackageTableDisplay.js` (+ test), `payments/packageKeyMigration.js`, `payments/subcontractOrders.js`, `styles/po-module.css`.
+- Documentation: this addendum, `CURRENT_STATE.md`, `PROJECT_SPINE.md` and the dated UAT supplement. Master Improvement Register v1.1 is unchanged.
+
+### 18.9 Codex review: STOP for one P1, and the approval-time eligibility correction (3 December 2026)
+
+**Accepted by Codex (not reopened):**
+- persisted contractual membership, separate contractual accounts, pending join intent, joining and exact terms identity, and frozen membership;
+- client multi-code fallback safeguards;
+- 079's additive Category B classification, grouped-line exclusivity and immutable linkage;
+- atomic rollback, concurrent reconciliation and replay;
+- Draft-only certificate writes, certificate submission locking and historical replay;
+- client operation and retry ownership.
+
+Codex reproduced the duplicate-assessment correction independently: claim £18,500, gross £15,500, retention £775, net £14,725; a later reconciliation returns 409, and an identical replay creates nothing. It confirmed S14 (commitment £2,075,000; 5571 £115,000; 5580 £110,000; System Forecast £2,095,000). Its own runs: 16 maintained server tests and 145 client tests, both exit 0; 079 executed twice in a rolled-back transaction; 078/079 markers and enabled triggers verified; diff check passed.
+
+**P1 (Codex): development cost-code eligibility bypassed at approval.**
+- The §18.8 picker rule ran only when an order was saved.
+- A multi-code Draft saved before the rule, with established 5510 and unestablished 5590, could be submitted and approved into a new contractual package.
+- 5590 then appeared established through the newly approved order: the approval established the code that should have refused it.
+
+**Reproduction, run first on the pre-correction code** (the three corrected source files were temporarily replaced by the pre-correction copies in main, then restored byte-identical):
+- **Setup:** the TEST-002 groundworks development with seven established codes, 5590 not established; the order pending approval as the pre-correction request-approval left it.
+- **Pre-correction result:** approve **200**; a new governing contractual package; one membership; two frozen order lines; a terms binding; one APPROVED history entry; 5590 listed as established. The test failed (exit 1).
+
+**Product Owner decision.**
+- New contractual multi-code commitments must meet governed development cost-code eligibility at approval.
+- An approval must not establish an otherwise ineligible code and so satisfy its own check.
+- Single-code establishment, legitimate legacy workflows, historical approved evidence, frozen evidence, zero-budget established codes and governed onboarding are preserved.
+
+**Correction (no migration).** It reuses the existing canonical eligibility service (`developmentEstablishedCostCodes`).
+- **Self-exclusion.** `establishedCodes(..., { excludePoNumber })` removes one order's own evidence. `assertOrderCodesEligible` applies it to the candidate order, so the order can never count toward its own eligibility.
+- **Authoritative check.** It is inside `approveContractPackage`, the only contractual approval path, and covers both a new account and a join. It runs after the existing canonical line freeze (so existing refusal reasons keep precedence) and before any package, membership, frozen-line or package-order write.
+  - The order is already marked Approved inside the approval transaction at that point, so the self-exclusion is what stops it satisfying its own check.
+  - A refusal is a 409 with reason `cost-code-onboarding-required` and `detail.costCodes`.
+  - The whole approval transaction rolls back. The order stays Issued / Pending, with no APPROVED history, package, membership, frozen lines, terms binding or newly established code.
+- **Early check at request-approval**, for contractual submissions only. It refuses before the order leaves Draft, and the recorded intent rolls back with the transaction.
+  - It leaves a code with no unique active Company Cost Code to the existing canonical gate at approval, so that gate's actionable reason is unchanged.
+  - Approval-time revalidation remains mandatory.
+- **What counts as established** is unchanged and authoritative: posted budget authority lines, CVR cost-code membership (zero-budget included), and other approved orders of the same tenant and development.
+  - Drafts and pending orders never count, and nor does the candidate itself.
+  - The queries are tenant- and development-scoped.
+- **Unchanged:** the save-time rule, PO numbering and the approval architecture. Locking, joining, terms identity, exclusivity and replay safeguards are untouched, and an already completed approval still replays as 200 with nothing further recorded.
+- **Messages name the codes and the route.** Example at approval: "Cost code 5590 is not yet part of this development. Add it to the development's CVR cost codes (governed onboarding), or reject the order and amend those lines onto its header code. The order has not been approved: no package, membership or commitment was recorded."
+
+**Independent expected versus actual (corrected code)**
+
+| Scenario | Expected | Actual |
+|---|---|---|
+| Codex reproduction (pending, 5510 + 5590) | refused; nothing committed; 5590 unestablished; actionable message | 409 `cost-code-onboarding-required`, `costCodes: ['5590']`; Issued / Pending; 0 APPROVED history, packages, memberships, package orders, frozen lines, terms bindings; 5590 not listed |
+| Candidate satisfying its own check | impossible | inside a rolled-back transaction with the order marked Approved: unexcluded evidence lists 5590; excluded evidence does not; `approveContractPackage` refuses (409) |
+| Other unapproved orders on 5590 (a Draft and a pending order) | do not establish | not counted; the order is still refused |
+| Fresh submission of an ineligible order | refused early | 409 at request-approval; stays Draft; no intent recorded |
+| Governed onboarding of zero-budget 5590, then approval | approves | 200, a new governing account; a replay returns 200 with one APPROVED history entry, one package and one membership |
+| Join with an unestablished code | refused at submission and approval | 409 at both; no membership added to the account |
+| Join with established codes | unchanged | 200, role `joined`, same account |
+| New account with established codes | unchanged | 200 |
+| Eligibility withdrawn between submission and approval | approval revalidates | submission 200; approval 409; nothing committed |
+| Development and tenant isolation | no cross-establishment | 5590 onboarded in another development, and an approved order of another tenant naming this development, establish nothing here (409) |
+| Single-code initial establishment (empty development) | unchanged | 200; the approved order establishes 5520 |
+| Historical approved order with 5590 | not invalidated | stays Approved with its lines; replay 200; its codes still count as approved evidence in its development |
+| Legacy approval (activation off), multi-code | legacy route unchanged | 200; legacy package; no contractual commitment |
+| S14 joined-order commitment (`po001ContractPackageIdentity`) | unchanged | passes (£2,075,000; 5571 £115,000; 5580 £110,000) |
+
+**Production-shaped fixtures.** The PO-001 suites previously approved seven-code contractual orders in empty developments, which the save-time rule already prevents in production. A shared helper (`server/test/helpers/developmentCodeEstablishment.js`) now establishes a multi-code fixture order's codes through governed CVR cost-code membership on one open Draft period before submission, and removes it at teardown.
+- It is wired into the draft-insertion helpers of `po001VariationGrouping`, `po001ContractPackageIdentity`, `po001CertificateAttribution` and `po001MixedValuation`.
+- The grouping suite's `onboardCode` now reuses the development's open period.
+- No expected value changed.
+
+**Verification (sequential, guarded `buildlite_test`):**
+- Targeted run: all ten PO-001 suites, TEST-002, `poApprovalPackage`, `purchaseOrderTenantNumbering`, `criticalApplicationContainment` and `rbacIdentityFoundation`. Result: 216 tests, 213 passed, 0 failed, 3 todo; exit 0; no unhandled errors. The grouping suite is 26/26, including the two new P1 tests.
+- An intermediate probe that also applied the check to legacy multi-code approvals failed S24 and the unestablished fixtures (64 of 154). The check was confined to contractual approvals, and the fixtures were made production-shaped, before the recorded run.
+- 078 markers and every 079 marker were true before and after, with no disabled triggers.
+- No onboarding periods were left behind. 38 `C6` orders created on 2–3 December before this work remain in the test database, untouched.
+- Full server and client regression programmes were not repeated (client code is unchanged by this correction).
+
+**P2 (Codex), dormant VO payment-discovered regularisation: a pre-exposure requirement, not a Slice 7A blocker.**
+- `linkPaymentDiscoveredRegularisation()` enforces canonical cost-code compatibility, and different canonical identities are rejected. It does not establish a specific formalisation relationship, a corresponding amount or a direction.
+- The branch has no production caller and is not exposed. Before any future exposure it must require:
+  - reliable source-line identity;
+  - a formalisation relationship;
+  - amount and direction compatibility;
+  - appropriate authority and substitution safeguards.
+- No wider regularisation workflow was implemented.
+
+**Limitations**
+- With activation off, a multi-code order keeps the legacy approval route unchanged (S24 legacy compatibility). It forms no contractual commitment, but its approved line codes count as approved-order evidence for that development, as before this correction. Restricting legacy approvals is a Product Owner decision; it was not made here.
+- Eligibility is read inside the approval transaction. A concurrent governed onboarding that commits first legitimately makes a code eligible. Withdrawal of membership between submission and approval is caught by the revalidation.
+
+**Slice 7B requirements retained (mandatory):**
+- a Draft-certificate application variation entry UI;
+- a complete payment-application workflow without manual API intervention;
+- TEST-002 S25, the remaining S4 and S24;
+- governed recovery attribution;
+- capability-aware rollback through migration 079;
+- the remaining integrated browser acceptance;
+- the mandatory guarded read-only hosted certificate-history inventory before the new rounding methodology is deployed;
+- a hosted inventory of contradictory CE/VA cost-code linkages;
+- full independent hosted Valhalla UAT.
+
+CE-003 (proactive responsibility and contra-charge recovery) remains a commercial launch requirement, with focused discovery after PO-001.
+
+**Files changed by this correction (all within the existing Slice 7A set, plus one new test helper):**
+- `server/services/developmentEstablishedCostCodes.js`;
+- `server/services/contractPackageIdentity.js`;
+- `server/routes/poRoutes.js`;
+- `server/test/po001VariationGrouping.test.js`, `po001ContractPackageIdentity.test.js`, `po001CertificateAttribution.test.js`, `po001MixedValuation.test.js`;
+- new `server/test/helpers/developmentCodeEstablishment.js`;
+- this addendum, `CURRENT_STATE.md`, `PROJECT_SPINE.md` and the dated UAT supplement.
+
+No migration was added.
+
+### 18.10 Codex final GO, commit and closeout (3 December 2026)
+
+Codex issued final GO for Slice 7A. All material findings are resolved.
+
+**Final P1 verification (independent):**
+- approval returns 409 `cost-code-onboarding-required`;
+- 5590 remains unestablished and the order remains Issued/Pending;
+- rollback is complete: no successful approval history, terms binding, package, membership, package-order link or frozen lines survive the refusal;
+- the candidate order cannot establish its own eligibility;
+- new accounts and joins with established codes succeed;
+- eligibility withdrawn after submission is detected;
+- governed zero-budget onboarding permits a later approval;
+- tenant and development isolation hold;
+- ordinary single-code establishment, historical approved evidence and replay are preserved;
+- contractual submissions cannot fall back to legacy when activation is suspended;
+- genuine legacy compatibility is preserved.
+
+**Independent evidence:** 13/13 focused maintained tests and 1/1 separate independent reproduction, both exit 0, with no unhandled errors. The relevant 078/079 markers and triggers are intact, no user triggers are disabled, and the diff check passed. S14 is independently preserved: commitment £2,075,000; 5571 £115,000; 5580 £110,000; System Forecast £2,095,000. All earlier accepted Slice 7A findings remain accepted (integration, migration 079, application-line linkage, duplicate assessment, certificate lifecycle, financial parity, client recovery).
+
+**Committed and pushed** on `buildlite-V1-1` (48 files: implementation, migration 079, tests and documentation). It is not deployed: hosted `068a935`, hosted frontier 075, development frontier 079. Migration 079 remains Category B. Activation is off.
+
+**Next development assignment: Slice 7B (not started).** Mandatory scope:
+- the Draft-certificate application variation entry UI;
+- a complete multi-code payment-application workflow without manual API intervention;
+- governed recovery attribution;
+- TEST-002 remaining S4 combined-credit workflow;
+- TEST-002 S24 activation / API-bypass acceptance, including legacy-to-contract transitions;
+- TEST-002 S25 capability-aware rollback through migration 079;
+- remaining integrated browser acceptance: valuation-basis disclosures, matrix extension, certificate breakdown, pro-rata allocation, and certificate submission and locking.
+
+**Retained release requirements:** a guarded read-only hosted certificate-history inventory before deploying the new rounding methodology; a hosted inventory of contradictory CE/VA cost-code linkages; controlled migration and deployment; full independent hosted Valhalla UAT.
+
+The dormant VO / payment-discovered regularisation branch stays unexposed pending source-line identity, a formalisation relationship, amount and direction compatibility, and authority and substitution safeguards. The accepted genuine legacy compatibility decision is preserved, subject to complete S24 acceptance. CE-003 (proactive responsibility and contra-charge recovery) remains a commercial launch requirement, with focused discovery after PO-001.

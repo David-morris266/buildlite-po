@@ -424,6 +424,7 @@ const request = require('supertest');
 const createApp = require('../app');
 const { pool, isDbConfigured } = require('../db');
 const { prepareIntegrationTestDatabase } = require('./integrationTestSetup');
+const { establishOrderCodes, establishCodes, removeEstablishment } = require('./helpers/developmentCodeEstablishment');
 const identity = require('../services/contractPackageIdentity');
 const { buildCellId } = require('../services/paymentCertificateCellIdentity');
 const { buildCertifiedByCostCode, buildCommitmentsByCostCode, buildCvrCloseCandidate } = require('../services/cvrCloseEngine');
@@ -506,6 +507,8 @@ if (!isDbConfigured()) {
   }
   async function approvePo(po, submission = {}) {
     await pool.query('INSERT INTO purchase_orders (po_number, payload, client_id) VALUES ($1, $2, $3)', [po.poNumber, po, clientId]);
+    // PO-001 Slice 7A: production-shaped fixture; split codes are onboarded before submission.
+    await establishOrderCodes(pool, clientId, po);
     created.pos.push(po.poNumber);
     const submitted = await request(app).post(`/api/po/${po.poNumber}/request-approval`).send(submission);
     assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
@@ -661,6 +664,7 @@ if (!isDbConfigured()) {
     await pool.query('DELETE FROM subcontract_terms_families WHERE client_id = $1 AND id = ANY($2::uuid[])', [clientId, created.families]);
     await pool.query('DELETE FROM cost_codes WHERE id = ANY($1::uuid[])', [created.costCodes]);
     await pool.query('DELETE FROM suppliers WHERE id = ANY($1::text[])', [created.suppliers]);
+    await removeEstablishment(pool, clientId, created.developments);
     await pool.query('DELETE FROM developments WHERE id = ANY($1::text[])', [created.developments]);
     await pool.query('DELETE FROM cost_codes WHERE client_id = $1', [otherTenantId]);
     await pool.query('DELETE FROM clients WHERE id = $1', [otherTenantId]);

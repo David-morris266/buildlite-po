@@ -154,6 +154,9 @@ async function reconcileAndAssessInTransaction(db,clientId, packageId, certifica
     [clientId, packageId, applicationId, lineId, certificateId])).rows[0];
     if (!pkg || !cert || !line) {  return fail(404, 'Draft application variation was not found.'); }
     if (cert.status !== 'draft') {  return fail(409, 'Variations can only be assessed on a Draft certificate.'); }
+    // PO-001 Slice 7A (migration 079): a grouped line is already resolved against its group claim.
+    const grouped = await require('./applicationVariationRepository').groupedRefusal(db, clientId, line);
+    if (grouped) return grouped;
 
     let item = null;
     let source = null;

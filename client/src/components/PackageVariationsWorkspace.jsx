@@ -17,6 +17,7 @@ import PackageVariationGroups from './PackageVariationGroups';
 import VariationOrderDrawer from './VariationOrderDrawer';
 import PODrawerShell from './PODrawerShell';
 import { buildPackageVariationRows } from '../payments/packageVariationAccountRows';
+import { buildPackageTableCostCodeDisplay } from '../developments/developmentPackageTableDisplay';
 
 const money = value => new Intl.NumberFormat('en-GB', {
   style: 'currency', currency: 'GBP', minimumFractionDigits: 2,
@@ -220,7 +221,7 @@ export default function PackageVariationsWorkspace({
       {[['Current formal contract',order.commercialPosition?.currentFormalContract??provenance.currentContract??pkg?.currentContractValue],['Additional variation certification',order.commercialPosition?.additionalVariationCertification],['Package forecast liability',order.commercialPosition?.packageForecastLiability],['Remaining forecast liability to certify',order.commercialPosition?.remainingForecastLiability]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value==null?'Unavailable':money(value)}</dd></div>)}
     </dl>
     <p className="po-variation-account__forecast-note">Package forecast is before period-specific CVR absorption and Projected Adjustments.</p>
-    <div className="po-variation-account__secondary" aria-label="Package commercial context"><span>Package unresolved exposure: <strong>{exposureAvailable?signedMoney(packageExposure.unresolvedExposure):'Unavailable'}</strong></span><span className={attention?'po-variation-attention':''}>Needs QS attention: <strong>{attention}</strong></span><span>Package cost code {pkg?.costCode||order.costCode||'Unavailable'}</span>
+    <div className="po-variation-account__secondary" aria-label="Package commercial context"><span>Package unresolved exposure: <strong>{exposureAvailable?signedMoney(packageExposure.unresolvedExposure):'Unavailable'}</strong></span><span className={attention?'po-variation-attention':''}>Needs QS attention: <strong>{attention}</strong></span>{buildPackageTableCostCodeDisplay(pkg).multiCode ? <span title={buildPackageTableCostCodeDisplay(pkg).full}>Subcontract account across {buildPackageTableCostCodeDisplay(pkg).compact}</span> : <span>Package cost code {pkg?.costCode||order.costCode||'Unavailable'}</span>}
     <details><summary>Contract and forecast evidence{order.commercialPosition?.issues?.length||order.commercialPosition?.forecastIssues?.length?' · Review required':''}</summary><p>Original subcontract: {money(provenance.originalOrder??pkg?.originalOrderValue)} · Approved, not instructed: {signedMoney(provenance.approvedUninstructedValue)} · Effective issued VOs: {signedMoney(provenance.issuedVariationOrderValue)}</p>{[...(order.commercialPosition?.issues||[]),...(order.commercialPosition?.forecastIssues||[])].map((issue,i)=><p key={i}>{issue}</p>)}</details></div>
 
     <div className="po-variation-account__filters">
@@ -263,7 +264,7 @@ export default function PackageVariationsWorkspace({
           ? <label><span>Cost code{codeRequired ? '' : ' (order code by default)'}</span><select aria-label="Independent variation cost code" className="input" value={independentVariation.costCodeId} onChange={event => setIndependentVariation(value => ({ ...value, costCodeId: event.target.value }))}>
             <option value="">{codeRequired ? 'Select cost code' : `${orderCodes[0]?.costCode || 'Order code'}`}</option>
             <optgroup label="On this order">{orderCodes.map(code => <option key={code.costCodeId} value={code.costCodeId}>{code.costCode}{code.description ? ` — ${code.description}` : ''}</option>)}</optgroup>
-            <optgroup label="Other company cost codes (development onboarding required)">{grouping.costCodes.filter(code => !code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{code.costCode}{code.description ? ` — ${code.description}` : ''}</option>)}</optgroup>
+            <optgroup label="Other cost codes established in this development">{grouping.costCodes.filter(code => !code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{code.costCode}{code.description ? ` — ${code.description}` : ''}</option>)}</optgroup>
           </select></label>
           : <label><span>Package cost code</span><input aria-label="Independent variation package cost code" className="input" value={pkg?.costCode || order?.costCode || ''} readOnly /></label>}
         <label><span>Reason / assessment basis</span><textarea rows="3" aria-label="Independent variation reason" className="input" value={independentVariation.reason} onChange={event => setIndependentVariation(value => ({ ...value, reason: event.target.value }))} /></label>

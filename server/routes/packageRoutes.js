@@ -43,6 +43,24 @@ const certificateVariations = require('../services/certificateVariationWorkflow'
 
 const router = express.Router();
 
+// PO-001 Slice 7A: read-only contractual-package activation state for the tenant, so the order
+// form can offer a deliberate join only when the server would accept one. There is no write
+// route: activation remains a governed service-level change (Slice 7B), and approval re-reads it
+// transactionally regardless of what the client was shown.
+router.get('/contract-activation', async (req, res) => {
+  try {
+    if (!isDbConfigured()) return res.status(500).json({ message: 'Database not configured' });
+    const clientId = req.buildliteAuth?.clientId || (await getActiveClient())?.id;
+    if (!clientId) return res.status(404).json({ message: 'No active client set' });
+    const { pool } = require('../db');
+    const activation = await require('../services/contractPackageIdentity').getActivation(pool, clientId);
+    res.set({ 'Cache-Control': 'no-store' });
+    return res.json({ enabled: activation.enabled === true });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to read contractual package activation.' });
+  }
+});
+
 router.post('/:packageId/certificates/:certificateId/payment-discovered',requirePermission(PERMISSIONS.CERTIFICATE_EDIT),async(req,res)=>{try{const active=await getActiveClient();if(!active)return res.status(404).json({message:'No active client set'});const result=await createPaymentDiscoveredItem(active.id,req.params.packageId,req.params.certificateId,req.body||{},req.buildliteAuth);if(!result.ok)return res.status(result.status).json({message:result.message});res.status(201).json(result.item);}catch(error){console.error('[Packages] create payment-discovered error:',error);res.status(error.status||500).json({message:error.message||'Failed to create payment-discovered item.'});}});
 router.delete('/:packageId/certificates/:certificateId/payment-discovered/:itemId',requirePermission(PERMISSIONS.CERTIFICATE_EDIT),async(req,res)=>{try{const active=await getActiveClient();if(!active)return res.status(404).json({message:'No active client set'});const result=await deletePaymentDiscoveredItem(active.id,req.params.packageId,req.params.certificateId,req.params.itemId,req.buildliteAuth);if(!result.ok)return res.status(result.status).json({message:result.message});res.status(204).end();}catch(error){res.status(error.status||500).json({message:error.message||'Failed to remove payment-discovered item.'});}});
 const assessmentResult=(res,result)=>result.ok?(result.status===204?res.status(204).end():res.status(result.status||200).json(result)):res.status(result.status).json({message:result.message});

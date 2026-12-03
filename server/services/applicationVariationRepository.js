@@ -16,6 +16,7 @@ function mapLine(row){return row&&{
   contractorReference:row.contractor_reference,description:row.contractor_description,
   contractorValue:Number(row.contractor_variation_value),previousClaim:Number(row.previous_claim),currentClaim:Number(row.current_claim),
   cumulativeClaim:Number(row.cumulative_claim),reconciliationState:row.reconciliation_state,
+  variationGroupId:row.variation_group_id||null,variationGroupClaimId:row.variation_group_claim_id||null,
   createdAt:row.created_at,createdBy:{userId:row.created_by_user_id,membershipId:row.created_by_membership_id,providerUserId:row.created_by_provider_user_id,displayName:row.created_by_display_name},
 };}
 async function loadEditableApplication(db,clientId,packageId,applicationId){
@@ -31,10 +32,11 @@ async function listLines(clientId,packageId,applicationId,auth,db=null){
   requirePermission(auth,PERMISSIONS.VARIATION_ACCOUNT_VIEW);const run=db?.query?db.query.bind(db):query;
   const app=(await run('SELECT id FROM subcontract_payment_applications WHERE client_id=$1 AND package_id=$2 AND id=$3',[clientId,packageId,applicationId])).rows[0];
   if(!app)return fail(404,'Application not found.');
-  const rows=(await run(`SELECT l.*,v.variation_reference,v.current_qs_forecast,v.current_contractor_value
+  const rows=(await run(`SELECT l.*,v.variation_reference,v.current_qs_forecast,v.current_contractor_value,g.group_reference,gc.claim_sequence
     FROM subcontract_payment_application_variation_lines l LEFT JOIN package_variation_account_items v ON v.id=l.variation_account_item_id
+    LEFT JOIN package_variation_groups g ON g.id=l.variation_group_id LEFT JOIN package_variation_group_claims gc ON gc.id=l.variation_group_claim_id
     WHERE l.client_id=$1 AND l.package_id=$2 AND l.application_id=$3 ORDER BY l.created_at,l.id`,[clientId,packageId,applicationId])).rows;
-  return {ok:true,status:200,lines:rows.map(row=>({...mapLine(row),matchedVariation:row.variation_account_item_id?{reference:row.variation_reference,qsForecast:Number(row.current_qs_forecast),confirmedContractorValue:row.current_contractor_value==null?null:Number(row.current_contractor_value)}:null}))};
+  return {ok:true,status:200,lines:rows.map(row=>({...mapLine(row),matchedVariation:row.variation_account_item_id?{reference:row.variation_reference,qsForecast:Number(row.current_qs_forecast),confirmedContractorValue:row.current_contractor_value==null?null:Number(row.current_contractor_value)}:null,groupedVariation:row.variation_group_id?{groupReference:row.group_reference,claimSequence:Number(row.claim_sequence)}:null}))};
 }
 function validateLine(body){
   const description=text(body.description),values=['contractorValue','previousClaim','currentClaim','cumulativeClaim'].map(key=>Number(body[key]));
@@ -52,7 +54,10 @@ async function addLine(clientId,packageId,applicationId,body,auth){
     await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,'recorded',$3,$4,$5,$6,$7)`,[clientId,row.id,JSON.stringify({applicationRevision:app.row.revision_number}),...actor(auth)]);await db.query('COMMIT');return {ok:true,status:201,line:mapLine(row)};
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
 }
-async function lockLine(db,clientId,packageId,applicationId,lineId){const app=await loadEditableApplication(db,clientId,packageId,applicationId);if(app.error)return app;const row=(await db.query('SELECT * FROM subcontract_payment_application_variation_lines WHERE client_id=$1 AND package_id=$2 AND application_id=$3 AND id=$4 FOR UPDATE',[clientId,packageId,applicationId,lineId])).rows[0];return row?{row,application:app.row}:{error:fail(404,'Application variation line not found.')};}
+// PO-001 Slice 7A (migration 079): a line resolved into a variation group is never matched,
+// reconciled into a separate Variation Account item or re-confirmed individually.
+async function groupedRefusal(db,clientId,row){if(row.reconciliation_state!=='grouped')return null;const g=(await db.query('SELECT g.group_reference,c.claim_sequence FROM package_variation_group_claims c JOIN package_variation_groups g ON g.id=c.variation_group_id WHERE c.client_id=$1 AND c.id=$2',[clientId,row.variation_group_claim_id])).rows[0];return {...fail(409,`This application variation line is resolved into ${g?.group_reference||'a variation group'} (claim ${g?.claim_sequence??'?'}). It cannot be matched, reconciled or assessed separately; assess it through the variation group. Nothing has been saved.`),code:'application-line-grouped'};}
+async function lockLine(db,clientId,packageId,applicationId,lineId){const app=await loadEditableApplication(db,clientId,packageId,applicationId);if(app.error)return app;const row=(await db.query('SELECT * FROM subcontract_payment_application_variation_lines WHERE client_id=$1 AND package_id=$2 AND application_id=$3 AND id=$4 FOR UPDATE',[clientId,packageId,applicationId,lineId])).rows[0];if(!row)return {error:fail(404,'Application variation line not found.')};const grouped=await groupedRefusal(db,clientId,row);return grouped?{error:grouped}:{row,application:app.row};}
 async function matchLine(clientId,packageId,applicationId,lineId,itemId,auth){
   requirePermission(auth,PERMISSIONS.VARIATION_ACCOUNT_CREATE);const db=await pool.connect();try{await db.query('BEGIN');const lock=await lockLine(db,clientId,packageId,applicationId,lineId);if(lock.error){await db.query('ROLLBACK');return lock.error;}
     const item=(await db.query('SELECT * FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3',[clientId,packageId,itemId])).rows[0];if(!item){await db.query('ROLLBACK');return fail(404,'Variation Account item not found for this package.');}
@@ -81,4 +86,4 @@ async function confirmContractorPosition(clientId,packageId,applicationId,lineId
     await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,'contractor_position_confirmed',$3,$4,$5,$6,$7)`,[clientId,lineId,JSON.stringify({variationAccountItemId:item.id,priorContractorValue:item.current_contractor_value,newContractorValue:lock.row.contractor_variation_value,itemVersion:next}),...actor(auth)]);await db.query('COMMIT');return {ok:true,status:200};
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
 }
-module.exports={listLines,addLine,matchLine,createVariation,confirmContractorPosition,mapLine};
+module.exports={listLines,addLine,matchLine,createVariation,confirmContractorPosition,mapLine,groupedRefusal};

@@ -9,6 +9,7 @@ import {
   getPoOrderScopeId,
   buildSubcontractOrdersFromPos,
   isApprovedSubcontractPo,
+  isMultiCodeContractOrder,
 } from '../payments/subcontractOrders';
 import { buildPackageCommercialDisplayFields } from '../commercialEvents/commercialEventPackageValue';
 import { listTransactions } from '../ledger/ledgerTransactionStore';
@@ -59,6 +60,17 @@ function isApprovedPo(po) {
   return approval === 'approved' || status === 'approved';
 }
 
+// PO-001 Slice 7A: every cost code a multi-code contractual account's orders name (label or bare
+// form). In this local fallback all of them are unavailable, never just the package display code.
+function contractAccountCodeKeys(order) {
+  const keys = new Set([normaliseCostCodeKey(order.costCode)]);
+  for (const po of order.pos || []) {
+    for (const item of po?.items || []) keys.add(normaliseCostCodeKey(item?.costCode));
+  }
+  keys.delete('');
+  return keys;
+}
+
 export function buildCommitmentsByCostCode(developmentId, pos = []) {
   const totals = new Map();
   const labels = new Map();
@@ -69,6 +81,14 @@ export function buildCommitmentsByCostCode(developmentId, pos = []) {
 
     const key = normaliseCostCodeKey(order.costCode);
     if (!key) continue;
+
+    // PO-001 Slice 7A: a multi-code contractual account is attributed by the server close engine
+    // from its frozen order lines and governed sources. This local fallback cannot attribute it,
+    // so all its codes are unavailable rather than placed on the package display code (or shown as 0).
+    if (isMultiCodeContractOrder(order)) {
+      for (const accountKey of contractAccountCodeKeys(order)) unavailable.add(accountKey);
+      continue;
+    }
 
     const display = buildPackageCommercialDisplayFields(order);
     if (display.commercialEventsReady === false) {
@@ -202,6 +222,10 @@ export function buildCertifiedByCostCode(developmentId, pos = []) {
     if (!key) continue;
 
     hasPackage.add(key);
+    if (isMultiCodeContractOrder(order)) {
+      for (const accountKey of contractAccountCodeKeys(order)) { hasPackage.add(accountKey); unavailable.add(accountKey); }
+      continue;
+    }
     const certifiedValue = calculatePackageCertifiedValue(order.orderKey, order);
     if (certifiedValue == null) {
       unavailable.add(key);

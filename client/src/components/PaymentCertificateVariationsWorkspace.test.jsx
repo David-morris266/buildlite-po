@@ -83,6 +83,15 @@ describe('PaymentCertificateVariationsWorkspace simplified workflow',()=>{
     expect(host.textContent).toContain('Assessment to date £550.00 exceeds current authority £500.00');
   });
 
+  it('Slice 7A: does not offer a line resolved into a multi-code variation for separate recovery',async()=>{
+    mocks.lines.mockResolvedValue([{id:'line-1',contractorReference:'CV27',description:'Additional drainage and road works',currentClaim:18500,cumulativeClaim:18500,reconciliationState:'grouped',variationGroupId:'group-1',variationGroupClaimId:'claim-1'}]);
+    host=document.createElement('div');document.body.appendChild(host);root=createRoot(host);
+    await act(async()=>root.render(<PaymentCertificateVariationsWorkspace recoveryOnly packageId="pkg-1" certificate={certificate} editable/>));await settle();
+    expect(host.textContent).toContain('No unmatched application evidence.');
+    expect(host.textContent).not.toContain('CV27');
+    expect(button('Save QS assessment')).toBeUndefined();
+  });
+
   it('submits claim assessment through the atomic reconciliation command',async()=>{
     await render();
     const select=host.querySelector('select');

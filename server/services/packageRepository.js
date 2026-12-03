@@ -57,6 +57,68 @@ async function loadOriginalOrderValues(clientId, packageIds = []) {
   return totals;
 }
 
+// PO-001 Slice 7A: the contractual account of a contract-identity package, read from its persisted
+// memberships and frozen approved order lines (Slice 3). Nothing is regrouped or re-derived: the
+// governing order, joined orders, their state and each frozen line's canonical cost code are the
+// approval-time facts. Cost-code descriptions come from the Cost Code Master record the frozen
+// line names (inactive historical records stay reportable). Legacy packages carry no account.
+async function loadContractAccounts(clientId, documents) {
+  const contract = documents.filter((document) => document.identityBasis === 'contract');
+  if (!contract.length) return new Map();
+  const ids = contract.map((document) => document.id);
+  const [memberships, lines] = await Promise.all([
+    query(`SELECT m.package_id, m.po_number, m.role, m.state, m.terms_version_id, m.order_net_value, m.join_reason, m.replaces_po_number, m.approved_by, m.approved_at
+             FROM package_contract_memberships m
+            WHERE m.client_id = $1 AND m.package_id = ANY($2::uuid[])
+            ORDER BY (m.role <> 'governing'), m.approved_at, m.po_number`, [clientId, ids]),
+    query(`SELECT l.package_id, l.po_number, l.line_number, l.line_kind, l.cost_code_id, l.cost_code_snapshot,
+                  l.description, l.net_value, COALESCE(c.description, c.element, '') master_description, c.is_active
+             FROM package_order_lines l
+             LEFT JOIN cost_codes c ON c.client_id = l.client_id AND c.id = l.cost_code_id
+            WHERE l.client_id = $1 AND l.package_id = ANY($2::uuid[])
+            ORDER BY l.po_number, l.line_number`, [clientId, ids]),
+  ]);
+  const pence = (value) => Math.round(Number(value || 0) * 100);
+  const accounts = new Map(contract.map((document) => [document.id, {
+    governingPoNumber: document.governingPoNumber, accountState: document.contractAccountState, orders: [], costCodes: [],
+  }]));
+  const orderOf = new Map();
+  for (const row of memberships.rows) {
+    const order = { poNumber: row.po_number, role: row.role, state: row.state, termsVersionId: row.terms_version_id,
+      orderNetValue: Number(row.order_net_value), joinReason: row.join_reason || null, replacesPoNumber: row.replaces_po_number || null,
+      approvedBy: row.approved_by, approvedAt: row.approved_at, lines: [], descriptiveLines: [] };
+    accounts.get(row.package_id).orders.push(order);
+    orderOf.set(`${row.package_id}|${row.po_number}`, order);
+  }
+  const codeTotals = new Map();
+  for (const row of lines.rows) {
+    const order = orderOf.get(`${row.package_id}|${row.po_number}`);
+    if (!order) continue;
+    const line = { lineNumber: row.line_number, lineKind: row.line_kind, costCodeId: row.cost_code_id, costCode: row.cost_code_snapshot,
+      costCodeDescription: row.master_description || null, description: row.description, netValue: Number(row.net_value) };
+    if (row.line_kind === 'descriptive') { order.descriptiveLines.push(line); continue; }
+    order.lines.push(line);
+    // Ordered value by code counts active memberships only; a cancelled order's lines stay history.
+    if (order.state !== 'active') continue;
+    const key = `${row.package_id}|${row.cost_code_id}`;
+    const entry = codeTotals.get(key) || { packageId: row.package_id, costCodeId: row.cost_code_id, costCode: row.cost_code_snapshot,
+      description: row.master_description || null, active: row.is_active !== false, orderedPence: 0, orders: new Set() };
+    entry.orderedPence += pence(row.net_value);
+    entry.orders.add(row.po_number);
+    codeTotals.set(key, entry);
+  }
+  for (const entry of codeTotals.values()) {
+    accounts.get(entry.packageId).costCodes.push({ costCodeId: entry.costCodeId, costCode: entry.costCode, description: entry.description,
+      active: entry.active, orderedValue: entry.orderedPence / 100, orders: [...entry.orders] });
+  }
+  for (const account of accounts.values()) {
+    account.costCodes.sort((left, right) => String(left.costCode).localeCompare(String(right.costCode), undefined, { numeric: true }));
+    account.orderedValue = account.orders.filter((order) => order.state === 'active')
+      .reduce((sum, order) => sum + order.lines.reduce((total, line) => total + pence(line.netValue), 0), 0) / 100;
+  }
+  return accounts;
+}
+
 async function enrichContractAuthority(clientId, documents, { developmentId = null } = {}) {
   if (!documents.length) return documents;
   const context={developmentId,packageIds:documents.map(item=>item.id)};
@@ -80,8 +142,10 @@ async function enrichContractAuthority(clientId, documents, { developmentId = nu
   })]));
   const projection=require('./packageCommercialPosition');
   const positions=forecastEvidenceUnavailable?new Map(documents.map(d=>[d.id,projection.unavailableScopePosition(contracts.get(d.id))])):await projection.loadScopePositions({query},clientId,documents,contracts,{preloadedEvents:events});
+  const contractAccounts=await loadContractAccounts(clientId,documents);
   return Promise.all(documents.map(async document=>({...document,
     governingTerms:await resolveForPackage(clientId,document.id),
+    ...(contractAccounts.has(document.id)?{contractAccount:contractAccounts.get(document.id)}:{}),
     currentContractProvenance:contracts.get(document.id),commercialPosition:positions.get(document.id),
   })));
 }

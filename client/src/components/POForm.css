@@ -723,3 +723,22 @@
 
 
 
+
+/* PO-001 Slice 7A: deliberate contractual account choice on subcontract orders. */
+.po-contract-join { border: 1px solid var(--border, #d0d7de); border-radius: 8px; padding: 12px 16px; margin: 0 0 16px; }
+.po-contract-join legend { font-weight: 600; padding: 0 4px; }
+.po-contract-join__option { display: flex; gap: 8px; align-items: center; margin: 4px 0; font-weight: 400; }
+.po-form-container .po-contract-join .po-contract-join__option { display: flex; flex-direction: row; align-items: center; }
+.po-form-container .po-contract-join .po-contract-join__option input[type="radio"] { width: auto; height: auto; min-height: 0; margin: 0; padding: 0; flex: 0 0 auto; }
+.po-contract-join__detail { display: grid; gap: 8px; margin-top: 8px; }
+.po-contract-join__detail label { display: grid; gap: 4px; }
+.po-contract-join__note { margin: 4px 0 0; font-size: 13px; color: var(--muted, #57606a); }
+
+/* PO-001 Slice 7A: "Split across cost codes" per-line picker must not be clipped by the card. */
+.po-lines-card.po-lines-card--split {
+  overflow: visible;
+}
+
+.po-lines-table .po-line-code {
+  margin-top: 6px;
+}

@@ -140,6 +140,15 @@ describe('unified package Variation Account', () => {
     expect(host.querySelector('[aria-label="Package variation account summary"]').textContent).toContain('Current formal contract£1,200.00');
   });
 
+  it('Slice 7A: a multi-code subcontract account is never labelled with the first code of its governing order; a single-code package keeps its code',async()=>{
+    await render({pkg:{...pkg,identityBasis:'contract',costCode:'5110',contractAccount:{costCodes:[{costCode:'5110',description:'Foundations'},{costCode:'5510',description:'Roads'}]}}});
+    const context=host.querySelector('[aria-label="Package commercial context"]');
+    expect(context.textContent).toContain('Subcontract account across 2 cost codes');
+    expect(context.textContent).not.toContain('Package cost code 5110');
+    await render();
+    expect(host.querySelector('[aria-label="Package commercial context"]').textContent).toContain('Package cost code 5470');
+  });
+
   it('uses the four authoritative commercial headlines, retaining secondary exposure separately',async()=>{
     await render({order:{...order,commercialPosition:{currentFormalContract:10000,additionalVariationCertification:11000,packageForecastLiability:21000,remainingForecastLiability:10000}}});
     const summary=host.querySelector('[aria-label="Package variation account summary"]');expect(summary.querySelectorAll('dt')).toHaveLength(4);expect(summary.textContent).toContain('Additional variation certification£11,000.00');expect(summary.textContent).toContain('Package forecast liability£21,000.00');expect(summary.textContent).toContain('Remaining forecast liability to certify£10,000.00');expect(summary.textContent).not.toContain('Needs QS attention');expect(host.textContent).toContain('before period-specific CVR absorption');

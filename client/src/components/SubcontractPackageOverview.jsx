@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { confirmApprovedPoSubcontractTerms, listSubcontractTerms } from '../api/subcontractTerms';
 import { useBuildLitePermission } from '../auth/BuildLiteAuthProvider';
+import ContractAccountSummary from './ContractAccountSummary';
 import { formatDisplayMoney, formatExactDisplayMoney, formatSignedExactDisplayMoney, formatPoDate, formatPoDateTime } from './poDrawerHelpers';
 
 function StatusBadge({ status }) {
@@ -103,6 +104,8 @@ export default function SubcontractPackageOverview({
       )}
 
       <PackageRecoveryPosition summary={pkg.recoverySummary} />
+
+      <ContractAccountSummary account={pkg.contractAccount} />
 
       <section className="po-module-card">
         <h2 className="po-matrix-section__title">Contract terms</h2>
