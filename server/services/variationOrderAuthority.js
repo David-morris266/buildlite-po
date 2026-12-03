@@ -102,7 +102,11 @@ async function listVariationOrderAuthorityFacts(db, clientId, { developmentId = 
             COALESCE((SELECT SUM(lines.net_value) FROM variation_order_lines lines
                        WHERE lines.client_id=vo.client_id AND lines.variation_order_id=vo.id),0)::float AS signed_value,
             COALESCE((SELECT array_agg(links.commercial_event_id) FROM variation_order_commercial_events links
-                       WHERE links.client_id=vo.client_id AND links.variation_order_id=vo.id), '{}') AS source_event_ids
+                       WHERE links.client_id=vo.client_id AND links.variation_order_id=vo.id), '{}') AS source_event_ids,
+            COALESCE((SELECT json_agg(json_build_object('id',lines.id,'lineNumber',lines.line_number,'costCodeId',lines.cost_code_id,
+                       'costCode',lines.cost_code,'description',lines.description,'netValue',lines.net_value) ORDER BY lines.line_number)
+                        FROM variation_order_lines lines
+                       WHERE lines.client_id=vo.client_id AND lines.variation_order_id=vo.id), '[]'::json) AS line_facts
        FROM variation_orders vo
       WHERE ${clauses.join(" AND ")}`, params
   );
@@ -117,6 +121,9 @@ async function listVariationOrderAuthorityFacts(db, clientId, { developmentId = 
     createdAt: row.created_at, createdBy: row.created_by,
     signedValue: money(row.signed_value),
     sourceCommercialEvents: (row.source_event_ids || []).map((id) => ({ commercialEventId: id })),
+    // PO-001 Slice 6: each VO line with its canonical code identity, so commitment on a
+    // contractual package is attributed by line (costCodeAttribution) rather than unattributed.
+    lines: (row.line_facts || []).map((line) => ({ ...line, netValue: money(line.netValue) })),
   }));
 }
 

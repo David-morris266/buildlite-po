@@ -46,6 +46,7 @@ function unique(values) {
 function calculateVariationExposure({
   item,
   packageCostCode,
+  packageIdentityBasis = null,
   allocations = [],
   substitutions = [],
   lockedAssessments = [],
@@ -57,7 +58,11 @@ function calculateVariationExposure({
   if(historicalCreditExceptions.length)exceptions.push(EXCEPTIONS.INCOMPLETE_SOURCE_PROVENANCE);
   const itemCostCode = String(item?.costCode || '').trim();
   const canonicalPackageCostCode = String(packageCostCode || '').trim();
-  if (!itemCostCode || !canonicalPackageCostCode || itemCostCode.toLowerCase() !== canonicalPackageCostCode.toLowerCase()) {
+  // PO-001 Slice 6: an item on a contractual package carrying a governed canonical code (an
+  // allocation line or a governed single item) is attributed to its own code; legacy items keep
+  // the package-code identity rule.
+  const governedCode = packageIdentityBasis === 'contract' && Boolean(item?.costCodeId) && Boolean(itemCostCode);
+  if (!governedCode && (!itemCostCode || !canonicalPackageCostCode || itemCostCode.toLowerCase() !== canonicalPackageCostCode.toLowerCase())) {
     exceptions.push(EXCEPTIONS.COST_CODE_MAPPING_AMBIGUOUS);
   }
 
@@ -154,6 +159,7 @@ function calculateVariationExposure({
     developmentId: item?.developmentId || null,
     packageId: item?.packageId || null,
     costCode: itemCostCode || null,
+    costCodeId: item?.costCodeId || null,
     contractorValue: item?.contractorValue == null ? null : fromPence(toPence(item.contractorValue)),
     contractorClaim: item?.contractorClaim == null ? null : fromPence(toPence(item.contractorClaim)),
     qsForecast: forecastPending ? null : fromPence(forecastPence),
@@ -196,7 +202,7 @@ function calculateVariationExposure({
 
 async function loadVariationExposureFacts(db, clientId, developmentId) {
   const { rows: itemRows } = await db.query(`
-    SELECT va.*, p.cost_code AS package_cost_code
+    SELECT va.*, p.cost_code AS package_cost_code, p.identity_basis AS package_identity_basis
       FROM package_variation_account_items va
       JOIN packages p ON p.id=va.package_id AND p.client_id=va.client_id
      WHERE va.client_id=$1 AND va.development_id=$2 AND va.status<>'withdrawn'
@@ -263,6 +269,8 @@ async function loadVariationExposureFacts(db, clientId, developmentId) {
       developmentId: row.development_id,
       packageId: row.package_id,
       costCode: row.cost_code,
+      costCodeId: row.cost_code_id || null,
+      variationGroupId: row.variation_group_id || null,
       sourceCommercialEventId: row.source_commercial_event_id || null,
       contractorValue: row.current_contractor_value,
       contractorClaim: claims.get(row.id) ?? null,
@@ -284,6 +292,7 @@ async function loadVariationExposureFacts(db, clientId, developmentId) {
       })),
     },
     packageCostCode: row.package_cost_code,
+    packageIdentityBasis: row.package_identity_basis,
     allocations: (allocationsByItem.get(row.id) || []).map((allocationRow) => ({
       ...mapAllocation(allocationRow),
       sourceStatus: allocationRow.live_source_status || allocationRow.source_status_snapshot,

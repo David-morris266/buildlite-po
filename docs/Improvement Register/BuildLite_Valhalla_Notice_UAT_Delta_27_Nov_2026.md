@@ -1592,3 +1592,127 @@ Register item PO-001 (commercial launch requirement), under existing Register ID
   - the MANDATORY guarded read-only hosted certificate-history inventory;
   - the remaining pre-activation requirements in addendum §16.8.
 - Master Improvement Register v1.1 is unchanged. CE-003 discovery is scheduled after PO-001.
+
+## 3 December 2026: PO-001 Slice 6 multi-cost-code variation grouping (local, uncommitted, awaiting Codex review)
+
+Register item PO-001 (commercial launch requirement), under existing Register IDs. Detailed evidence is in [PO-001 Design Addendum §17](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Delivered:**
+  - one contractor variation entered once, as a permanent group of permanent Variation Account lines on explicit canonical codes;
+  - governed claim allocation (contractor breakdown, QS allocation, or a pro-rata proposal accepted or amended);
+  - governed onboarding of development codes;
+  - governed payment-discovered codes;
+  - atomic, idempotent group saves;
+  - item-level certificate attribution evidence (v2);
+  - per-VO-line commitment attribution on contractual packages;
+  - the QS "Multi-code variations" panel.
+- **Migration 078** is Category B (additive). It ran on the guarded local test database only; no hosted migration is authorised.
+- **Verification:** targeted sequential regression (32 files: VA, PA, CVR close and exposure, certificate VO lines, all PO-001 suites, TEST-002) 437 tests, 434 passed, 0 failed, 3 later-slice todos; Slice 6 grouping suite 11/11, pro-rata 8/8; client 43/43 for the grouping panel and VA workspace (4 further client failures in two untouched suites reproduce identically on the baseline code and are pre-existing TEST-003)
+- **TEST-002:** S5–S8, S11 and S26–S29 are executable and passing. S25 remains Slice 7.
+- **Browser:** local-only harness, disclosed in addendum §17.5. Real-application acceptance is a pre-activation requirement.
+- **Findings recorded:**
+  - pre-existing suites re-apply migration 033 and leave three triggers disabled on the test database (addendum §17.6);
+  - the Product Owner decisions in addendum §17.8 (since resolved A–D).
+- Not committed, not deployed, activation off. Master Improvement Register v1.1 is unchanged.
+
+## 3 December 2026: PO-001 Slice 6 Codex STOP corrections (local, uncommitted, awaiting Codex re-review)
+
+Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §17.9–17.10](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **P1 (cross-code CE linkage transferred exposure).**
+  - **Reproduced through the API:** a VA on 5510 for £2,000, linked to a submitted £8,000 CE on 5520, returned 201.
+  - **Now refused:** 409 `linked-cost-code-conflict`, with nothing saved; the CE stays +£8,000 on 5520.
+  - **Coverage:** canonical-id compatibility on every linking route, plus CVR containment of persisted contradictory links (a blocker; nothing is moved).
+  - **Origin:** the mechanism predates Slice 6 by inspection (baseline `6fa9cb8`).
+- **P2a (stale contractor positions).**
+  - **Reproduced:** 10,000 → 6,000/4,000, then revised 5,000 to line 1 only, left positions of 9,000.
+  - **Now:** complete instructions are required (an explicit 0 is allowed), giving 5,000 / 0 = £5,000, with history kept. Forecasts, assessments, certification and PA are unaffected.
+- **P2b (client retry rebuilt from edited state).** The exact payload and request ID are now retried unchanged, and later edits are kept as a new operation at the current revision.
+- **Verification:** Server: targeted sequential regression (26 files: VA, CE routes, CVR change and variation exposure, certificate workflow and assessments, PD, all PO-001 suites, TEST-002): 324 tests, 320 passed, 1 failed, 3 Slice 7 todos. The failure was S27's zero-basis refusal: the new P2a completeness check ran before `pro-rata-unavailable`. The check now runs after the pro-rata checks, and the grouping, linked-attribution and pro-rata suites were rerun: 31/31. After the targeted run, `cvrVariationExposureLifecycleDb.test.js` had re-applied the pre-078 function bodies and three triggers were left disabled (the pre-existing hygiene finding in §17.6). Both were restored and re-verified before and after the rerun. Client 48/48. Local-only harness disclosed (addendum §17.9); this is not application acceptance.
+- **Migration:** no change. 078 remains Category B, local test database only.
+- **Outstanding TEST-002 (Slice 7):** S25, S4, S24.
+- **Mandatory pre-activation requirement:** a direct payment-application multi-code allocation interface.
+- **PO decisions A–D:** resolved.
+- Not committed, not deployed, activation off. Master Improvement Register v1.1 is unchanged.
+
+## 3 December 2026: PO-001 Slice 6 final uncertain-save correction (local, uncommitted, awaiting Codex final verification)
+
+Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §17.11](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Accepted by Codex:** P1 (cross-code CE linkage) and P2a (revised allocations). Codex's runs: grouping, linked attribution and pro-rata 31/31; client 34/34.
+- **Remaining P2: switching forms during recovery.**
+  - **Reproduced:** after A's 504, the QS could start B; recovering A then sent B as an amendment of A.
+  - **Corrected:** recovery is bound to its originating form and package, and switching and cancelling are blocked until it is confirmed. Edits to the same form are kept, and late responses cannot touch another form.
+  - **Navigation protection:** the existing unsaved-change protection and `beforeunload` are used, plus per-package session-storage recovery after a reload.
+  - **Client tests:** 19/19 (55/55 with neighbouring suites). No server or migration change.
+- **Mandatory release requirements:**
+  - Canonical cost-code compatibility on the dormant VO payment-discovered regularisation branch before it is exposed.
+  - The hosted inventory includes contradictory CE/VA linkages.
+  - TEST-002 S25, S4 and S24 remain outstanding.
+  - Direct multi-code payment-application allocation is mandatory for Slice 7, before activation.
+- Not committed, not deployed, activation off. Master Improvement Register v1.1 is unchanged.
+
+## 3 December 2026: PO-001 Slice 6 asynchronous operation ownership correction (local, uncommitted, awaiting Codex final verification)
+
+Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §17.12](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Accepted by Codex:** the form-switching correction (`PackageVariationGroups` 19/19; five client suites 44/44).
+- **Remaining P2: an older operation cleared a newer one.**
+  - **Reproduced:** A was left pending, then the QS navigated away and back, recovered A by an identical retry, and left B pending. A's delayed success then removed B's stored recovery, re-enabled Save during B, and a reload lost B.
+  - **Invariant:** an asynchronous operation may only modify or clear recovery state it still owns (durable request ID with package and form identity).
+  - **Corrected:** storage writes and removal are conditional on the stored request ID. On-screen pending, busy, form rebasing and navigation protection change only for the owning operation, and busy and pending only for its latest attempt.
+  - **Client tests:** `PackageVariationGroups` 28/28 (9 new deterministic race tests; 7 fail against the pre-correction component); 64/64 with the neighbouring suites. No server or migration change.
+- **Mandatory release requirements (retained):**
+  - Canonical cost-code compatibility on the dormant VO payment-discovered regularisation branch before exposure.
+  - The hosted inventory includes contradictory CE/VA linkages.
+  - TEST-002 S25, S4 and S24 remain outstanding.
+  - Direct multi-code payment-application allocation is mandatory before activation.
+- Not committed, not deployed, activation off. Master Improvement Register v1.1 is unchanged.
+
+## 3 December 2026: PO-001 Slice 6 retry-attempt ownership correction (local, uncommitted, awaiting Codex final verification)
+
+Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §17.13](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Accepted by Codex:** the A/B late-response correction (§17.12).
+- **Remaining defect: a delayed 409 from the original attempt ended the operation while a newer identical retry was in flight.**
+  - **Reproduced:** storage was cleared, protection removed, and a fresh submission with a new ID was possible while the retry was pending.
+  - **Corrected:** a definite refusal ends the operation only for the latest attempt. Recorded or replayed evidence from any attempt remains authoritative. Stale refusals change nothing, and the operation stays recoverable by identical retry.
+- **Tests:**
+  - `PackageVariationGroups` 37/37, including 9 new deterministic attempt-race tests (3 fail on the pre-correction path).
+  - Five focused client suites 73/73, **exit code 0, no unhandled errors**.
+  - The earlier 64/64 report (§17.12) had exited with code 1 because of an unconfigured save mock in the P2b test. That is now fixed in the test.
+  - No server or migration change.
+- **Release requirements retained:**
+  - 078 Category B.
+  - The dormant VO / payment-discovered compatibility safeguard.
+  - The hosted inventory (historical certificate evidence and contradictory CE/VA links).
+  - Direct multi-code payment-application allocation.
+  - TEST-002 S25, S4 and S24.
+  - Client contractual identity and parity.
+  - Governed recovery attribution.
+  - Capability-aware rollback.
+  - Integrated browser acceptance and hosted UAT.
+  - CE-003 discovery after PO-001.
+- Not committed, not deployed, activation off. Master Improvement Register v1.1 is unchanged.
+
+## 3 December 2026: PO-001 Slice 6 final independent acceptance and commit
+
+Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §17.14](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Codex final GO.** All findings are resolved:
+  - cross-code CE linkage;
+  - revised allocation reconciliation;
+  - uncertain-save payload preservation;
+  - form identity;
+  - asynchronous operation ownership;
+  - retry-attempt ownership.
+- **Codex's verification:**
+  - five focused client suites 73/73;
+  - `PackageVariationGroups` 37/37;
+  - the delayed-refusal reproduction 1/1;
+  - both processes exited 0 with no unhandled errors, and the diff check passed.
+- **Commit:** Slice 6 (33 files, migration 078) was committed on `buildlite-V1-1` and pushed. It is not deployed: the hosted application is `068a935` at frontier 075, the development frontier is 078 (Category B), and activation is off.
+- **Retained release requirements:** all are retained (addendum §17.14).
+- **CE-003:** discovery takes place after PO-001.
+- **Next:** Slice 7A, not started.
+- Master Improvement Register v1.1 is unchanged.

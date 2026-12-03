@@ -28,6 +28,20 @@ function incrementalBeyondAbsorbed(current, absorbed) {
   return money(Math.min(0, difference));
 }
 
+// PO-001 Slice 6 correction (Codex P1): the canonical identity of a linked pair. An explicit
+// server-owned CE selection and a governed VA id are compared by id; otherwise by normalised key
+// (label variants of one code are one code).
+function explicitCeCodeId(ce) {
+  const selection = ce?.costCodeSelection ?? ce?.payload?.costCodeSelection;
+  return selection?.provenance === 'explicit' && selection.costCodeId ? String(selection.costCodeId) : null;
+}
+function linkedAttributionConflict(ce, va) {
+  const ceKey = normaliseCostCodeKey(ce?.costCode), vaKey = normaliseCostCodeKey(va?.costCode);
+  if (!ceKey) return false;
+  const ceId = explicitCeCodeId(ce), vaId = va?.costCodeId ? String(va.costCodeId) : null;
+  return ceId && vaId ? ceId !== vaId : ceKey !== vaKey;
+}
+
 function buildChangeExposureByCostCode(events = [], variationItems = [], absorbedItems = []) {
   const submitted = new Map((events || []).filter(event => event.status === 'submitted')
     .map(event => [String(event.id), event]));
@@ -47,6 +61,16 @@ function buildChangeExposureByCostCode(events = [], variationItems = [], absorbe
     const ce = ceId ? submitted.get(ceId) : null;
     if (!ce) {
       add(key, (va.vaExposureUplift??va.knownMinimumUplift), { linked: false, va, resultingExposure: roundMoney((va.vaExposureUplift??va.knownMinimumUplift)) ?? 0 });
+      continue;
+    }
+    if (linkedAttributionConflict(ce, va)) {
+      // Contradictory persisted linkage (recorded before this control, or written outside the
+      // governed routes) is contained, never adopted: the event's exposure stays on its own code,
+      // the contradictory variation contributes nothing, and CVR adoption is blocked until a QS
+      // resolves the link. Exposure is never moved to make totals reconcile.
+      blockers.push({ source: 'changeExposure', reason: 'linked_exposure_cost_code_conflict', commercialEventId: ceId, variationAccountItemId: va.variationAccountItemId || va.id || null, commercialEventCostCode: normaliseCostCodeKey(ce.costCode), variationCostCode: key });
+      evidence.set(key, [...(evidence.get(key) || []), { linked: true, conflict: 'linked_exposure_cost_code_conflict', commercialEvent: ce, va, resultingExposure: 0 }]);
+      if (!totals.has(key)) totals.set(key, 0);
       continue;
     }
     consumed.add(ceId);
@@ -88,4 +112,4 @@ function buildChangeExposureByCostCode(events = [], variationItems = [], absorbe
   return { totals, evidence, blockers };
 }
 
-module.exports = { directionalEnvelope, exposureIdentity, incrementalBeyondAbsorbed, buildChangeExposureByCostCode };
+module.exports = { directionalEnvelope, exposureIdentity, incrementalBeyondAbsorbed, buildChangeExposureByCostCode, linkedAttributionConflict };

@@ -325,3 +325,36 @@ Release order:
 - Mixed valuation is dormant until contractual packages are activated (PO-001 Slice 7).
 
 No hosted migration or release is authorised by the Slice 4 implementation.
+
+### 078 — Variation grouping and governed Variation Account / payment-discovered attribution (PO-001 Slice 6)
+
+`078_variation_grouping.sql` is additive. No existing row is converted, re-attributed or rewritten. See PO-001 design addendum §17.
+
+- `package_variation_groups` (+ `package_variation_group_sequences`): a permanent group reference (`CV-0001`), contractor reference and description. It carries no money, forecast, commitment or authority. A trigger allows groups only on a contractual (`identity_basis = 'contract'`) package of the same tenant and development, keeps identity permanent and forbids deletion.
+- `package_variation_account_items` gains `variation_group_id`, `variation_group_line` and `cost_code_id` (all nullable; existing rows stay NULL and keep legacy package-code attribution). Allocation lines are ordinary Variation Account items with their own forecast, claims, assessments, authority, formalisation and retirement.
+  - CHECK `chk_pvai_group_line` (added `NOT VALID`, then validated): a grouped line carries a line number and a canonical code.
+  - Partial unique index on (`variation_group_id`, `variation_group_line`).
+  - `protect_variation_account_identity()` is **replaced**. Every 033/043 protection is retained unchanged. The three new columns may each be set once (NULL → value) and are never changed or cleared. A grouped item is never disposable.
+  - `guard_variation_account_allocation_identity()`: the code must be a Cost Code Master record of the same tenant; the group must be of the same tenant, development and package.
+- Append-only claim evidence: `package_variation_group_claims`, `package_variation_group_claim_allocation_sets` (basis `contractor_breakdown`, `qs_allocation`, `pro_rata_accepted` or `pro_rata_amended`, with frozen provenance) and `package_variation_group_claim_allocations`. Deferred constraint triggers prove at commit that every allocation set has lines, reconciles exactly to its claim, and allocates only to lines of the same group.
+- `package_variation_group_requests`: durable request identity (client, request id) with a sha256 payload digest and the original result, for uncertain-response replay. Append-only.
+- `package_payment_discovered_items.cost_code_id` (nullable): governed canonical attribution, fixed at creation. `protect_payment_discovered_locked_fact()` is **replaced** with every 032/043 protection retained and `cost_code_id` added to the immutable fields. A tenant guard trigger runs on insert.
+
+Category B (routine additive), confirmed by review of constraints, triggers and data effects:
+
+- No backfill, conversion or destructive change. Existing rows satisfy every new constraint (all new columns NULL).
+- The two replaced functions keep every prior check. Their only behavioural additions apply to the new columns, which the pre-078 application never writes, so rolling back to the pre-078 API stays schema-compatible.
+
+Locks are brief:
+
+- `CREATE TABLE` locks only the new tables, plus SHARE ROW EXCLUSIVE locks on referenced tables for the foreign keys.
+- `ADD COLUMN` without a default is metadata-only.
+- The CHECK is validated under SHARE UPDATE EXCLUSIVE; the partial unique index is built over all-NULL rows.
+- Replacing functions and triggers takes brief locks on the owning tables.
+
+Release order:
+
+- Run migration 078 before selecting the matching API commit.
+- Grouping is dormant until contractual packages are activated (PO-001 Slice 7).
+
+No hosted migration or release is authorised by the Slice 6 implementation.

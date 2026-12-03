@@ -1226,3 +1226,601 @@ The final reporting-identity challenge gives an API verification of `ok: false`,
   - full end-to-end independent hosted UAT.
 
 CE-003 (proactive responsibility and contra-charge recovery) remains an outstanding commercial launch requirement. Its focused discovery review is scheduled after PO-001.
+
+## 17. Slice 6 implementation record: multi-cost-code variation grouping and governed VA / payment-discovered attribution (3 December 2026; Codex final GO; committed and pushed on buildlite-V1-1 (§17.14); not deployed)
+
+Implemented from baseline `6fa9cb8` (Slice 5). Accepted by Codex final GO, then committed and pushed on 3 December 2026 (§17.14). It is not deployed, no hosted system was accessed, migration 078 has run only on the guarded local `buildlite_test` database, and activation remains off.
+
+### 17.1 What Slice 6 delivers
+
+- **One contractor variation, entered once.** A *variation group* (`CV-0001`, …, per package) carries one contractor reference and description. It appears as one package-level Variation Account entry and expands to its lines.
+- **Permanent allocation lines.** Each line is an ordinary Variation Account item (`VA-xxxx`) with an explicit canonical `cost_code_id`, its group and its line number. All three are immutable once set (database trigger). A line is never re-attributed; a grouped line is never a disposable draft.
+- **The group is presentation only.** Every amount the group shows is the sum of its lines' own facts. It adds no exposure, authority or certification. CVR, certificates and authority continue to read the lines.
+- **Distinct facts kept distinct.** These are kept apart:
+  - the contractor claim (append-only claims per group);
+  - the QS anticipated liability (each line's QS forecast; blank = pending, never zero);
+  - the certificate assessment (the existing per-line VA certificate assessment);
+  - formal commitment (VO lines);
+  - previous and current certification;
+  - the remaining forecast.
+
+  A claim-only save records the claim and manufactures no allocation or assessment. Zero and rejection semantics are unchanged: a zero assessment still needs an explicit decision. CEs and VOs remain optional.
+- **Claim allocation.** A claim is allocated across lines by one of four bases:
+  - contractor breakdown;
+  - QS allocation (reason required);
+  - pro-rata proposal accepted;
+  - pro-rata proposal amended (reason required).
+
+  Allocation sets are append-only revisions. A deferred database constraint guarantees each set has at least one line and sums exactly to its claim. Each allocated line receives a contractor position (`manual_reconciliation`, source `variation-group-claim-allocation:<id>`); the QS forecast is untouched.
+- **Pro-rata proposals** (`largest_remainder_pence_v1`):
+  - weights are the approved QS forecasts, shown with the proposal;
+  - integer pence, largest remainder, ties by line order;
+  - credit claims are distributed on their magnitude.
+
+  The server recomputes the proposal and compares its fingerprint, so a stale proposal is refused (`pro-rata-stale`). "Accepted" must equal the proposal exactly. The weights and line versions are frozen in the set's provenance, and a later forecast change never alters an accepted allocation. Zero, signed or unknown bases give no proposal; the QS allocates manually instead.
+- **Allowed codes.** Active tenant canonical codes that are part of the development, through one of three bases:
+  - on the package order;
+  - in the development budget;
+  - in the development's CVR cost-code membership (zero budget allowed).
+
+  A code outside the development is refused with an actionable governed-onboarding message (`cost-code-onboarding-required`). The package display code is never substituted.
+- **Single governed items.** On a contractual package, "Add Variation" and CE-sourced items carry an explicit canonical code. A single-code contract package defaults to its sole order code; a multi-code package requires a selection. Legacy packages are unchanged and refuse a code selection.
+- **Payment-discovered.** A PD item on a contractual package takes a governed code inside the certificate workflow, fixed at creation (trigger). The certificate workflow's own new-variation path does the same.
+- **Atomic save** (`POST /api/variation-account/groups/save`). One transaction does all of the following:
+  - package lock;
+  - tenant and package isolation;
+  - actor attribution;
+  - optimistic version (`stale-group`);
+  - creation or amendment, with the "add cost code" source item kept as line 1 unchanged;
+  - lines, claim, allocation and optional certificate assessments (through the existing `saveAssessmentInTransaction` and certificate integrity validation);
+  - an idempotency receipt.
+
+  An identical replay returns the recorded result once. A different payload under the same request is refused (`request-conflict`). Any failure rolls everything back, leaving no orphan groups, lines, claims, allocations, receipts or consumed references.
+- **Certificates.** Item-level source evidence (`certificate_attribution_sources_v2`) freezes each VA assessment's and PD item's governed code and amount. v1 evidence on earlier certificates remains verifiable. Verification corroborates each VA/PD fact one-to-one against its frozen item source (code and pence). Without item evidence only a single-code package's sole order code is governed. The Slice 5 multi-code blocker is therefore removed **only** where governed item evidence exists; an ungoverned item stays blocked with an actionable message. Gross and recovery remain separate schedules, with no parallel ledger.
+- **CVR.** Governed items on contractual packages are attributed to their own code; the `cost_code_mapping_ambiguous` exception applies only to ungoverned items. Issued VO facts now carry their lines (`id`, canonical code, value). Contract-mode commitment is therefore attributed per VO line rather than left unattributed, which closes a latent Slice 5 gap for contractual packages. Legacy mode is unchanged.
+- **Authority.** No new Payment Authority semantics. Groups, claims and allocation acceptance confer no authority. Formal VO authority, exceptional PA, Additional/Replaces, partial formalisation, credit retirement and signed cumulative assessments operate per line exactly as before. A VO line on another code can never formalise a line.
+- **QS UI.** A "Multi-code variations" panel in the package Variation Account, in the existing visual language, with:
+  - the variation entered once, with its cost-code lines (governed picker grouped "On this order" / "Other company cost codes (development onboarding required)");
+  - claim, allocation and certification shown together;
+  - expandable lines;
+  - a pro-rata proposal with weights, requiring explicit acceptance or an amendment reason;
+  - a live unallocated figure, with Save disabled until reconciled;
+  - a stable request identity across an uncertain retry.
+
+  "Add Variation" gains the governed code picker on contractual packages. No light-theme work was started.
+
+### 17.2 Migration 078 (Category B, additive)
+
+Classified Category B under Operations Manual §8 after inspecting the 033/043 constraints and triggers.
+
+- **New tables:**
+  - `package_variation_group_sequences`;
+  - `package_variation_groups` (identity permanent, no delete);
+  - append-only `package_variation_group_claims`, `…_claim_allocation_sets` and `…_claim_allocations`;
+  - `package_variation_group_requests` (idempotency receipts).
+- **Nullable columns:**
+  - `package_variation_account_items.variation_group_id`, `variation_group_line` and `cost_code_id`, with a CHECK added NOT VALID then validated, and a partial unique index;
+  - `package_payment_discovered_items.cost_code_id`.
+- **Redefined:** `protect_variation_account_identity()` and `protect_payment_discovered_locked_fact()`. All prior checks are retained verbatim; the new columns may only go NULL→value. Tenant/package guards prevent another tenant's code or another package's group being referenced.
+- **VA immutability triggers are not weakened.**
+- **No destructive conversion.** Existing rows are untouched.
+- **Old-API compatibility.** The old API ignores the new nullable columns, so the migration precedes the API.
+- **Release order and status:** release order and locks are in `server/migrations/README.md`. No hosted migration is authorised.
+- **Defect found and fixed in local testing:** the deferred reconciliation trigger first used one `CASE` naming both `NEW.id` and `NEW.allocation_set_id`. PL/pgSQL resolves every field in the expression, so inserts into the sets table failed. It is now split with `IF`. The local test database was reset and re-applied, and an idempotent re-run was checked.
+
+### 17.3 Verification
+
+DB-backed suites ran sequentially (`--test-concurrency=1`) on the guarded local `buildlite_test` database only. Fixtures are production-shaped:
+- a seven-code £2,000,000 groundworks package created through PO approval with label-form order-line codes;
+- complete payment terms;
+- the TEST-002 budget per code.
+
+Expected values are the independent TEST-002 literals.
+
+- `po001VariationGrouping.test.js`: **11/11 passed.**
+  - **S5/S8:** EFC 5510 £462,000 and 5520 £358,500. The package code is never assumed; another tenant's code is refused.
+  - **S6/S8:** 5590 needs governed onboarding. EFC £25,000 stays £25,000 after certifying £10,000 under exceptional PA. Totals £2,030,000 → £2,075,500, with movement 12,000 / 8,500 / 25,000. The locked certificate's v2 item evidence attributes 5590 and verifies.
+  - **S7:** partial then full formalisation by VO moves commitment by code with exposure to zero. A cross-code VO line is refused.
+  - **S11:** 6,500 + 12,000 = 18,500, assessment 6,500 + 9,000 = 15,500, EFC by code. A two-line VO gives commitment 456,500 / 162,000 with exposure 0.
+  - **S26:** see §17.4.
+  - **S27:** pro-rata 3,333.34 / 3,333.33 / 3,333.33.
+    - An "accepted" allocation that differs from the proposal is refused.
+    - Provenance is frozen, and a later forecast change leaves the accepted allocation unchanged.
+    - A stale fingerprint is refused, and an amendment becomes revision 2.
+    - Zero or signed bases give no proposal.
+  - **S28:** a claim-only save creates 0 allocations and 0 assessments. Pending forecasts are not shown as zero; manual allocation is required; zero needs an explicit decision.
+  - **S29:** CV-0027, VA-0031 by VO (VO authority 6,500) and VA-0032 by exceptional PA 9,000 then credit −2,000. Effective PA on VA-0032 is **7,000**, and the retirement affects only VA-0032.
+  - **Boundaries:**
+    - legacy parity, and legacy grouping refused;
+    - cross-tenant, cross-package and foreign-line requests refused;
+    - missing request identity refused;
+    - duplicate code refused;
+    - direct-write bypass refused by triggers.
+  - **"Add cost code":** the existing item becomes line 1 unchanged, and a source-code mismatch or stale source is refused.
+  - **PD and certificate:**
+    - governed PD code, immutable;
+    - gross by code 5510 £6,500 / 5530 £9,000 / 5571 £800, reconciled;
+    - frozen item evidence verified;
+    - recoding, revaluing or forging item evidence is refused;
+    - the CVR certified figure by code matches;
+    - an ungoverned item stays blocked.
+- `po001VariationProRata.test.js` (pure): **8/8 passed.**
+- Client (vitest, run in the main checkout): `PackageVariationGroups` 9, `PackageVariationsWorkspace`, `PackageVariationAccount` and `DevelopmentVariationAccountRegister`: **43/43 passed.**
+- Targeted regression: targeted sequential regression (32 files: VA, PA, CVR close and exposure, certificate VO lines, all PO-001 suites, TEST-002) 437 tests, 434 passed, 0 failed, 3 later-slice todos; Slice 6 grouping suite 11/11, pro-rata 8/8; client 43/43 for the grouping panel and VA workspace (4 further client failures in two untouched suites reproduce identically on the baseline code and are pre-existing TEST-003)
+- **TEST-002:** S5–S8, S11 and S26–S29 are marked executable (suite `po001VariationGrouping.test.js`; S27 also `po001VariationProRata.test.js`). S25 remains Slice 7.
+
+### 17.4 Atomicity, concurrency and replay (S26)
+
+- **Rollback:** each of the following saves nothing at all (counts of groups, items, claims, allocations, assessments, receipts and the VA sequence are unchanged):
+  - a second line on an un-onboarded code;
+  - an allocation 1p short;
+  - an assessment exceeding a line's forecast in the final step, after the first line's assessment succeeded.
+- **Database guarantees** independent of the service:
+  - an unbalanced allocation set cannot commit;
+  - claims are append-only;
+  - `cost_code_id` and group membership cannot change or be cleared;
+  - groups cannot be deleted.
+- **Concurrency:** a stale `expectedVersion` is refused. Two concurrent amendments from the same version give exactly one 200 and one 409, and only one claim is recorded.
+- **Replay:** the identical request returns `replayed: true` with the original result, and nothing is duplicated. A different payload under the same request identity is refused.
+
+### 17.5 Browser evidence and harness disclosure
+
+The client still cannot open a contractual package before the Slice 7 package grouping (§15.6), so the panel cannot yet be reached in the real application. Browser verification therefore used a **local-only harness, removed afterwards and never committed**. A Vite page mounted the real `PackageVariationGroups` component with a `window.fetch` shim. The shim implemented the four grouping endpoints in memory (sessionStorage), including simulated 409/504 responses. The application's global stylesheet other than `po-module.css` was not loaded, so button and input chrome differs from the app. The following were verified in the in-app browser:
+
+- **S11 entry:** a 1p-short allocation showed "Unallocated £0.01" with Save disabled. After correction it saved as CV-0027, expanded to VA-0031 (5510) and VA-0032 (5530).
+- **Reload:** the saved state persisted across reload.
+- **S27:** the proposal showed weights of 33.33% and 3,333.34 / 3,333.33 / 3,333.33, with Save disabled until accepted. Amending hid "accept" and required a reason; it saved as "Pro-rata proposal amended" with frozen weights.
+- **QS allocation:** on an existing group, a new claim of £19,000 needed a reason. A simulated lost response (recorded, then 504) showed "Save outcome needs verification". The retry returned "already recorded" with exactly one new claim.
+- **Onboarding:** the governed-onboarding refusal was shown without losing the entry.
+- **Phone width (375px):** no page-level horizontal scroll; the table scrolls inside its wrapper like the existing VA table.
+
+API behaviour itself is covered by the DB-backed suite, not the shim. **Actual browser acceptance in the real application remains a pre-activation requirement** (Slice 7 client grouping).
+
+### 17.6 Test-database hygiene and harness findings (local only)
+
+- **078 re-application.** `applicationVariationReconciliation.test.js` re-applies migration 033 during setup. That restores the pre-078 body of `protect_variation_account_identity()`, and similarly for the PD function, for every later suite in the same run. 078 detection in `integrationTestSetup.js` now requires the Slice 6 marker on all three functions 078 defines or redefines, and re-applies 078 (idempotent) otherwise. The immutability assertions failed in a combined run before this fix and pass after it. Hosted migration order is monotonic, so this is a test-harness gap, not a product defect.
+- **Pre-existing trigger toggling.** Several pre-existing suites disable triggers by DDL in their own teardown. After a complete targeted run, three triggers are left disabled on `buildlite_test`:
+  - `trg_va_certificate_assessment_guard`;
+  - `trg_va_certificate_assessment_audit_immutable`;
+  - `trg_application_variation_line_guard`.
+
+  They were re-enabled before each run reported here (script guarded to `buildlite_test`). This weakens evidence from any later run that does not re-enable them. It is recorded as a pre-existing test-hygiene finding and was not repaired (outside Slice 6).
+- **Residue from aborted runs.** Early aborted runs of the new suite left eight cost codes, which were removed. The new suite's teardown is now an FK-aware sweep scoped to its own packages, under a transaction-local `session_replication_role = replica`, so it cannot leave triggers disabled.
+- **No other database** was touched.
+
+### 17.7 Limitations and pre-activation requirements
+
+*As first implemented; superseded by §17.10 after the Codex corrections.*
+
+
+- Activation stays off; there are no alternative API, import or materialisation routes. Groups exist only on contractual packages, so they are dormant until Slice 7.
+- **Required before activation:**
+  - Slice 7 client package grouping and CVR parity;
+  - real-application browser acceptance of the grouping panel, the Slice 5 breakdown and the Slice 4 disclosures;
+  - S25 capability-aware rollback;
+  - the mandatory hosted certificate-history inventory;
+  - full independent hosted UAT.
+- **Not implemented here:**
+  - claim allocation from a payment application (the schema accepts `source_type = 'payment_application'`, but only manual entry is wired);
+  - an amend-description or withdraw-group action;
+  - bulk import.
+- CE-003 discovery was not started. Both notice dispatch suspensions remain enabled. Wave C3 remains paused, and contractual notice Slice 4 remains outside scope.
+
+### 17.8 Product Owner decisions (resolved 3 December 2026)
+
+1. **A. Allocation gate.** Development cost-code membership is the allocation gate. Zero-budget codes are permitted; a code outside the development needs governed onboarding. Implemented as described in §17.1.
+2. **B. Contractor position source.** `manual_reconciliation` is accepted, provided frozen provenance distinguishes the four bases. It does: each position's `source_id` names its allocation row (`variation-group-claim-allocation:<id>`), and that row's append-only allocation set records the basis:
+   - `contractor_breakdown`: contractor breakdown;
+   - `qs_allocation`: QS manual allocation, with its reason;
+   - `pro_rata_accepted`: accepted pro-rata, with frozen weights, fingerprint and line versions;
+   - `pro_rata_amended`: amended pro-rata, with frozen weights and the amendment reason.
+3. **C. Stored code form.** Canonical code `5510` is accepted. The QS UI keeps meaningful descriptions: the governed picker, the expanded line table and the allocation table show "5510 — Roads" wherever the canonical record is known.
+4. **D. VO line commitment.** Per-VO-line CVR commitment is accepted in Slice 6.
+
+### 17.9 Codex STOP: targeted commercial-integrity corrections (3 December 2026)
+
+Codex's review of the Slice 6 implementation returned STOP on one P1 and two P2 findings. All three are corrected within Slice 6. Each was reproduced on the pre-correction Slice 6 code before it was corrected: the test was run with the pre-correction files temporarily restored, then the corrected files were put back. The accepted areas listed in the review were not reopened.
+
+#### P1: cross-code Commercial Event linkage silently transferred forecast exposure
+
+- **Reproduction (API, `buildlite_test`):**
+  - A submitted £8,000 CE on 5520.
+  - `POST /api/variation-account` for a VA on 5510 with a £2,000 QS forecast, linked to that CE. Pre-correction code: **201 Created** (as Codex reported).
+- **Root cause:**
+  - No route that records a CE link compared the CE's cost code with the variation's.
+  - CVR change exposure (`cvrChangeExposure.js`) keys a linked pair's deoverlapped envelope on the VA's code.
+  - A link across codes therefore moved the CE's expected exposure to the VA's code.
+- **Origin:** by inspection, the mechanism predates Slice 6.
+  - Baseline `6fa9cb8` already links any same-package CE without a code check, and keys the linked envelope on the VA code. The VA took the package code, while a CE can carry a Slice 5 explicit selection.
+  - Slice 6's explicit VA code selection made it directly reachable.
+  - It was not separately reproduced on a baseline build.
+- **Correction:**
+  - **One compatibility rule** (`variationCostCodeGovernance.linkedCommercialEventConflict`):
+    - compare canonical Company Cost Code record ids (the CE's server-owned explicit selection; the item's governed `cost_code_id`);
+    - otherwise resolve the recorded reference to exactly one active tenant record;
+    - fall back to the normalised key only where a side cannot be resolved.
+    - Label variants of one record ("5510 — Roads" / "5510") are one code; one printed code under two records is not.
+  - **Refusal:** 409 `linked-cost-code-conflict` with an actionable explanation: which code each side is on, that the link would move exposure, and that redistribution needs a deliberate governed allocation. Nothing is saved.
+  - **Applied on every linking route:**
+    - direct VA creation;
+    - the change-identity amendment;
+    - re-coding a linked draft CE (refused while a variation retains it);
+    - adopting an existing item into a group (which freezes its canonical code);
+    - payment-discovered regularisation by a CE.
+  - **CE-to-VA creation** already takes the CE's own governed selection, so it is compatible by construction.
+  - **Concurrency:** the link routes hold `FOR SHARE` on the event row, and the CE re-code takes `FOR UPDATE` before checking links, so a concurrent link and re-code serialise.
+  - **Independent CVR containment:** a persisted contradictory link (written before this control, or outside the governed routes) is never adopted.
+    - The CE's exposure stays on its own code.
+    - The contradictory VA contributes nothing.
+    - A `linked_exposure_cost_code_conflict` blocker makes the CVR candidate not ready until a QS resolves the link.
+    - Exposure is never moved to reconcile totals.
+  - Same-code linkage and the established deoverlap envelope are unchanged. Tenant and package isolation still apply first. No CE redistribution workflow was added.
+- **Corrected outcome (exact reproduction through the API):**
+  - 409, with no VA, reference, sequence, forecast history, lifecycle or change-identity audit row.
+  - CVR 5520 keeps +£8,000 and 5510 is unchanged.
+  - The same VA saved unlinked stands at +£2,000 on 5510 beside the CE.
+- **Expected vs actual (TEST-002 budget per code):**
+
+  | Position | Expected | Actual |
+  |---|---|---|
+  | Codex reproduction, after refusal | 5510 +£0, 5520 +£8,000 | as expected |
+  | Unlinked VA alongside the CE | 5510 +£2,000, 5520 +£8,000 | as expected |
+  | Same-code link (CE £8,000 + VA £2,000 on 5510) | 5510 +£8,000 once | as expected |
+  | Unlinked same-code pair | 5510 +£10,000 | as expected |
+  | Grouped split: linked VA line 1 (5510) + governed 5520 line £3,000 | 5510 +£8,000, 5520 +£3,000 | as expected |
+  | Contradictory persisted link | CVR not ready with the blocker naming CE 5520 / VA 5510 | as expected |
+  | After the link is resolved through change identity | readiness restored, 5510 +£10,000, 5520 +£11,000 | as expected |
+
+#### P2a: revised allocations retained stale contractor positions
+
+- **Reproduction:**
+  - Claim £10,000 allocated 6,000 / 4,000.
+  - Revised claim £5,000 allocated to line 1 only. Pre-correction code: **200**, and positions then summed to 9,000.
+- **Root cause:** `recordAllocation` wrote positions only for the lines named in the instruction. Unnamed lines silently kept the previous claim's position.
+- **Correction:**
+  - **Complete instructions:** every active line of the group needs a deliberate instruction, including lines added in the same save. Otherwise the save is refused with 400 `allocation-incomplete`, naming each missing line (for example "line 2 (VA-0002, 5520)"); nothing is saved.
+  - **Explicit zero:** 0 is allowed. It records a zero contractor position and keeps the line, its identity and its history.
+  - **Explicit position status:** the group view now carries a `positions` record (`basisClaimSequence`, `current`, `allocationPending`, `supersededByClaimSequence`, `reconciled`) and `totals.contractorPositions`. After a claim-only revision, the positions still shown are explicitly labelled as from the superseded claim; they are never presented as the current breakdown.
+  - **Unaffected:** QS forecasts, assessments, commitment, certification and Payment Authority. There is no automatic QS liability reduction.
+  - **Unchanged:** atomicity, stale protection and idempotency.
+- **Corrected outcome:**
+  - **Revision 10,000 → 6,000 / 4,000 → 5,000 / 0:** current positions are 5,000 / 0 = £5,000 = claim = allocation. The historical 6,000 / 4,000 allocation and claim 1 remain. Line 2's position history is 4,000 then 0. Forecasts stay 6,500 / 4,000 and EFC is unchanged.
+  - **Repeated amendment:** £7,000 → 3,000 / 4,000.
+  - **Claim-only revision:** shown as superseded (basis claim 3, superseded by claim 4); an incomplete allocation of claim 4 is refused.
+  - **Certified line to zero:** a certified line (£4,000 certified) reduced to 0 while a 5530 line is added gives positions 6,500 / 0 / 2,500 = £9,000, reconciled. Certification stays £4,000 and the assessments are byte-identical. EFC moves only by the new line's £2,500.
+  - **Replay, concurrency and rollback:**
+    - a replay returns the original once;
+    - the same request ID with a different payload is refused;
+    - two concurrent complete revisions give one 200 and one 409, and the winner reconciles;
+    - a complete revision whose assessment step fails persists nothing.
+- **QS UI:**
+  - The allocation table lists every existing line with its current contractor position.
+  - A blank is never sent as zero.
+  - Save stays disabled, with a note naming the lines still needing a value ("including 0 where this claim no longer includes it").
+
+#### P2b: client uncertain-save recovery rebuilt the retry from edited form state
+
+- **Root cause:** after an uncertain outcome the retry reused the request ID but rebuilt the payload from the current form. Edits made in between changed the digest (a `request-conflict`), or would have been recorded under the original operation's identity.
+- **Correction (`PackageVariationGroups.jsx`):**
+  - **Capture at save start:** the exact payload, its request ID and a copy of the form are captured.
+  - **Uncertain outcomes:** no response, 5xx, or `request-in-flight`. The operation is kept as pending, and a recovery notice appears: the save "may already have been recorded"; retry the original, which "is sent exactly as submitted and cannot be recorded twice"; later edits are kept; the attempt count is shown.
+  - **Retry:** "Retry original save" resends the identical payload and ID. Save is disabled while an operation is pending, so no new request ID can be created for an unknown outcome.
+  - **Once the original is known recorded** (first time or replay):
+    - an unchanged form closes;
+    - otherwise the edits stay as a new operation on the saved group, with a new request ID and the group's current version;
+    - lines created by the original become existing lines, with allocation references remapped;
+    - a claim left exactly as sent is not resent.
+  - **Definite refusals** (4xx, for example `stale-group`) clear the pending state and keep the entry; the next save is a new operation.
+  - Server digest and replay protection are unchanged. An ordinary save is still one click.
+- **Evidence:**
+  - Client tests cover:
+    - creation and amendment recovery;
+    - repeated uncertainty (network error, then 502, then success, all three requests identical);
+    - edits retained;
+    - the next save under a new ID at the correct revision;
+    - a stale revision after recovery.
+  - Local-only harness (§17.5 disclosure applies; removed afterwards):
+    - a revised £5,000 with line 1 only showed the incomplete-allocation note with Save disabled;
+    - with 5,000 / 0, the save was committed but the response was lost (504);
+    - the QS edited the claim to £5,500;
+    - the retry sent the identical payload and ID and replayed it (claims 10,000 / 5,000, no duplicate);
+    - the edit was kept and saved under a new ID at revision 3 (claims 10,000 / 5,000 / 5,500, positions 5,500 / 0);
+    - the state persisted across reload, with line 2's £4,000 certification unchanged.
+  - This is harness evidence, not application acceptance.
+
+#### Verification of the corrections
+
+DB suites ran sequentially (`--test-concurrency=1`) on the guarded `buildlite_test` database only. The 078 function markers were verified, and no triggers were disabled, before and after the runs.
+
+- `po001VariationGrouping.test.js`: **17/17 passed** (the 11 original tests, 4 for P1 and 2 for P2a)
+- `po001LinkedAttribution.test.js` (pure CVR containment, id/label/legacy variants): 6/6.
+- `po001VariationProRata.test.js`: 8/8.
+- Targeted regression: targeted sequential regression (26 files: VA, CE routes, CVR change and variation exposure, certificate workflow and assessments, PD, all PO-001 suites, TEST-002): 324 tests, 320 passed, 1 failed, 3 Slice 7 todos. The failure was S27's zero-basis refusal: the new P2a completeness check ran before `pro-rata-unavailable`. The check now runs after the pro-rata checks, and the grouping, linked-attribution and pro-rata suites were rerun: 31/31. After the targeted run, `cvrVariationExposureLifecycleDb.test.js` had re-applied the pre-078 function bodies and three triggers were left disabled (the pre-existing hygiene finding in §17.6). Both were restored and re-verified before and after the rerun.
+- Client (vitest, main checkout): `PackageVariationGroups` 14, `PackageVariationsWorkspace`, `PackageVariationAccount` and `DevelopmentVariationAccountRegister`: **48/48 passed.**
+- **Migration implications:** none. The corrections are service, route, CVR projection and client changes only. Migration 078 is unchanged and remains Category B.
+
+#### Outstanding TEST-002 todos (Slice 7; not passing)
+
+- **S25:** capability-aware rollback.
+- **S4:** the remaining combined credit workflow.
+- **S24:** activation and API-bypass completion.
+
+#### Mandatory pre-activation requirement: direct payment-application multi-code allocation
+
+A QS must ultimately be able to enter and allocate a contractor variation within the payment certificate workflow, without leaving the certificate or creating a mandatory Commercial Event. This is a **mandatory pre-activation requirement** and part of the Slice 7 assignment. It is not implemented in Slice 6: the schema accepts `source_type = 'payment_application'`, but only manual group entry is wired.
+
+### 17.10 Limitations and retained pre-activation and release requirements (after the corrections)
+
+- **Contradictory links in hosted data are unknown.** Contradictory CE links already persisted in hosted data (pre-Slice 6) cannot be inventoried without hosted access. The CVR containment blocks such a CVR from adoption until a QS resolves the link. The mandatory guarded read-only hosted inventory should include a count of linked VA/CE pairs on different codes, so the effect on hosted CVR readiness is known before release.
+- **A VO regularising a payment-discovered item is not code-checked.** VO lines carry their own codes; only CE regularisation is checked. The service is currently not exposed by any route.
+- **Superseded positions are labelled, not rewritten.** A claim-only revision leaves the earlier positions in place, labelled as superseded, until the QS allocates the new claim.
+- **Retained pre-activation and release requirements:**
+  - client contractual identity and parity (Slice 7);
+  - complete governed attribution;
+  - the direct payment-application multi-code allocation interface;
+  - governed recovery attribution;
+  - capability-aware rollback (S25);
+  - the mandatory guarded read-only hosted certificate-history inventory;
+  - browser acceptance of the Slice 4 disclosures and the Slice 5 breakdown;
+  - integrated Variation Account browser acceptance in the real application;
+  - full independent hosted UAT.
+- CE-003 remains a launch requirement, with discovery after PO-001 (not started).
+- Activation remains off. Both notice dispatch suspensions remain enabled. Wave C3 remains paused, and contractual notice Slice 4 remains outside scope.
+
+### 17.11 Codex re-review and the final uncertain-save correction (3 December 2026)
+
+**Accepted by Codex (not reopened):**
+- **P1** cross-code CE linkage is resolved. The contradictory link returns 409 `linked-cost-code-conflict`, the original £8,000 stays on 5520, and there is no partial VA, sequence or audit evidence.
+- **P2a** revised contractor allocations are resolved. The explicit £5,000 / £0 allocation reconciles and keeps the historical £6,000 / £4,000.
+- **Also passing:** same-code linkage, grouped variations, certified-line claim reductions, pro-rata validation, replay and rollback.
+- **Codex's own runs:** grouping, linked attribution and pro-rata 31/31; focused client 34/34.
+- **Schema and hygiene:** relevant triggers enabled; all three 078 function markers present; 078 Category B; diff check clean.
+- **Not repeated:** the earlier wider run (320 passed, 1 failed). The corrected S27 path passed in the targeted rerun.
+
+**Remaining P2 (Codex STOP): form switching during recovery.**
+- **Reproduction:** with the real component and a mocked API:
+  1. Save variation A; the response is 504.
+  2. "New multi-code variation" is still enabled; enter variation B.
+  3. Retry A's original save. The retry is correct (identical payload and request ID).
+  4. Save the retained form. It goes out as an **amendment of A** (`groupId` of A, revision 1) carrying B's lines, and B's description is lost.
+- **Reproduced locally** before the correction: a temporary component test asserting exactly this passed on the pre-correction component.
+- **Root cause:** `recorded()` rebased whatever form was on screen onto the recovered group, and nothing stopped the QS replacing the originating form while recovery was pending.
+
+**Correction (`PackageVariationGroups.jsx`; product-owner decision: the simplest safe workflow, no multi-form architecture):**
+- **Bound identity.**
+  - Every form has a `formId`. The pending operation records its `packageId`, `formId`, exact payload, request ID and the form it came from.
+  - `recorded()` only carries forward the originating form; any other form is never attached to the recovered group.
+  - A definite refusal only renews the request ID of the originating form.
+- **Switching blocked while unresolved.**
+  - "New multi-code variation", every "Claim / add code" and Cancel are disabled (and guarded in their handlers).
+  - The recovery notice explains that the form stays on this variation until the original is confirmed.
+  - Edits to the same form remain possible and are kept separately from the pending payload.
+- **Late responses.** A response arriving after the package changed updates only that package's stored recovery; it never touches the form or state then on screen.
+- **Navigation protection.**
+  - While unresolved, the operation registers with the application's existing unsaved-change protection (`registerUnsavedChanges`: "Variation save not yet confirmed") and the browser's leave/reload warning (`beforeunload`).
+  - Both are cleared when the outcome is known: recorded, replayed, or definitively refused.
+- **Unpreventable navigation or reload.**
+  - The operation is kept in session storage per package (`buildlite.variationGroups.pendingSave.<packageId>`) from the moment it is sent until its outcome is known.
+  - On return to the package, recovery is offered again with the original form, and the retry sends the original payload and ID.
+  - Session storage is per tab: a closed tab ends local recovery. The server receipt remains, so a later identical retry is impossible but harmless.
+- **Unchanged:** server digest, idempotency and replay protection. An ordinary successful save is still one request, with no prompt and no lingering protection.
+
+**Focused verification (vitest, main checkout):**
+- `PackageVariationGroups`: **19/19**, including:
+  - Codex's exact challenge: B cannot be started or opened; the retry is identical; edits to A are kept; the next save targets A's group at its current revision with a new ID; B is then a creation of its own;
+  - navigation protection registered and cleared, with repeated uncertainty and then a definite refusal restoring ordinary editing;
+  - remount recovery with the original payload and ID;
+  - a late response after a package change leaving the new package's form untouched;
+  - an ordinary save as one request.
+- With `PackageVariationsWorkspace`, `PackageVariationAccount`, `DevelopmentVariationAccountRegister` and `UnsavedChangesContext`: **55/55**.
+- No server or migration change. No browser harness was rerun, as the component tests drive the real component; real-application acceptance remains a pre-activation requirement.
+
+**Limitation:** the application's unsaved-change provider holds one registration at a time (the most recent). If another editor on the same screen registers after the recovery, its prompt text is shown instead. Navigation is still blocked, and the recovery is still kept in session storage.
+
+**Mandatory release requirements recorded with this correction:**
+1. **VO / payment-discovered regularisation.** The unchecked Variation Order branch of `linkPaymentDiscoveredRegularisation` is exported but has no production caller or route. It is dormant and not a current Slice 6 blocker. Canonical cost-code compatibility **must** be enforced on it before that branch is exposed or activated. It was not implemented in this correction.
+2. **Mandatory guarded read-only hosted inventory.** It must include contradictory CE/VA cost-code linkages alongside the historical certificate evidence. No hosted access was performed.
+3. **TEST-002 outstanding (exactly three):**
+   - S25 capability-aware rollback;
+   - S4 remaining combined-credit workflow;
+   - S24 activation / API-bypass completion.
+4. **Direct multi-code payment-application allocation** remains mandatory for Slice 7, before activation.
+
+All other client parity, governed attribution, recovery governance, rollback, browser acceptance and end-to-end hosted UAT requirements in §17.10 are retained.
+
+### 17.12 Codex re-review and the asynchronous operation ownership correction (3 December 2026)
+
+**Accepted by Codex (not reopened):** the form-switching correction of §17.11. Codex's runs: `PackageVariationGroups` 19/19; five client suites 44/44.
+
+**Remaining P2 (Codex STOP): an older operation could clear a newer one.**
+- **Reproduction (Codex):**
+  1. Submit variation A and leave its response pending.
+  2. Navigate to another package and back.
+  3. Recover A with an identical retry (it succeeds).
+  4. Start saving variation B and leave B pending.
+  5. Deliver A's original delayed success.
+- **Result:** B's session-storage recovery disappeared, Save became enabled while B was still in flight, and a reload lost B's identity.
+- **Reproduced locally** before the correction: a temporary component test asserting that, after step 5, the stored recovery was gone and Save was enabled passed on the pre-correction component. The temporary test was then removed.
+- **Root cause:** every response handler cleared storage by package key and cleared `pending` and `busy` unconditionally. A's first attempt, still awaiting after A had been recovered by a second attempt, therefore treated B's state as its own. Package identity alone is not ownership.
+
+**Invariant:** an asynchronous operation may only modify or clear recovery state that it still owns. Ownership is the durable request ID (with its package and form identity), not the package.
+
+**Correction (`PackageVariationGroups.jsx` only; local, no general async framework):**
+- **Owner and attempt.** The component keeps the current owner (`packageId`, `requestId`, `formId`) and the latest attempt number. Each send of an operation (first save or retry) records them. The restore on package change re-establishes the owner from stored recovery, or clears it.
+- **Owns / latest.** A response may touch on-screen state only if the component is mounted, the package is still the operation's package and the owner is still its request ID. Busy and pending are restored only by the *latest* attempt of that operation.
+- **Storage.** A new operation is stored only if no other unresolved operation is stored for the package; if one is, the save is refused with an instruction to recover it first (normally unreachable, because switching is blocked). Attempt counts are updated, and storage is removed, only when the stored request ID matches the operation (`updateStoredPendingIfOwned`, `clearStoredPendingIfOwned`). A late answer cannot recreate resolved recovery.
+- **Paths covered:**
+  - success and replay (`recorded()`: rebase only the originating form, by `formId`);
+  - definite refusal (request ID renewed only on the originating form);
+  - uncertain response and exception (attempt count only on owned storage; pending and busy only for the latest attempt);
+  - pending clearing, busy, and storage writes and removal;
+  - form rebasing;
+  - navigation protection (it follows `pending`, which only an owner can clear).
+- **Unchanged:** form-switching protection, the exact original retry, later edits, `groupId` and revision, new IDs for deliberate saves, same-tab navigation and reload recovery, refusal handling, the unsaved-change integration, `beforeunload`, and the single-request ordinary save. No server or migration change.
+
+**Evidence (vitest, main checkout; deterministic deferred promises settled explicitly by each test):**
+- `PackageVariationGroups`: **28/28** (19 existing plus 9 new). The new tests assert payload, request ID, stored recovery, busy state and the next operation:
+  - **Codex's exact challenge.** After A's delayed success:
+    - B's stored request ID and exact payload remain;
+    - Save still shows "Saving variation" and is disabled;
+    - a forced second submit sends nothing;
+    - B's form is unchanged.
+
+    A remount during B restores B's recovery, and the retry sends B's original ID and payload. B's own late first answer afterwards recreates nothing.
+  - **Delayed answers from A:** a definite refusal (409), an uncertain response (504), an exception (`TypeError`) and an empty rejection each leave B's recovery, busy state and form untouched, with no error shown.
+  - **Multiple attempts of A in reverse order:**
+    - an older attempt's uncertain answer does not unlock the newer attempt in flight;
+    - the attempt count is kept;
+    - a third identical attempt succeeds;
+    - duplicate late answers (success and 504) for the resolved operation neither recreate storage nor reopen recovery.
+  - **Navigation to a different package:** A answering while package 2 has its own save in flight clears only package 1's recovery, and package 2's request ID, busy state and form are kept.
+  - **Creation followed by amendment:**
+    - the kept later edit becomes an amendment (`groupId` of the created variation, revision 1, new ID) and is left in flight;
+    - navigation away and back to the same package restores it;
+    - A's late creation answer neither rebases nor clears it;
+    - B's own original attempt then resolves it.
+  - **Ordinary saves:** consecutive saves are one request each, with fresh IDs and no lingering stored recovery.
+- **Against the pre-correction component** (reverse-applied to a temporary copy, then restored and verified byte-identical): **7 of the 9 new tests fail.** These are the challenge, all four delayed-answer variants, the reverse-order test and the creation/amendment test. The different-package and ordinary-save tests pass on both, as regression guards.
+- With `PackageVariationsWorkspace`, `PackageVariationAccount`, `DevelopmentVariationAccountRegister` and `UnsavedChangesContext`: **5 files, 64/64**.
+- The server regression programme was not repeated (no server change). No browser harness was rerun; integrated browser acceptance remains a pre-activation requirement.
+
+**Limitations:**
+- The unsaved-change provider holds one registration at a time (§17.11; known, nonblocking, not redesigned).
+- Recovery is per tab (session storage); there is no cross-session or offline recovery.
+- Changes made to the form before navigating away, other than the stored original, are not kept across navigation (only the unresolved original is recoverable).
+
+**Retained release requirements (unchanged from §17.10 and §17.11):**
+- 078 is Category B.
+- Canonical cost-code compatibility must be enforced on the dormant VO / payment-discovered regularisation branch before it is exposed.
+- The guarded read-only hosted inventory is mandatory: contradictory CE/VA linkages plus the historical certificate evidence.
+- Direct multi-code payment-application allocation is mandatory before activation.
+- TEST-002 S25, S4 and S24 remain outstanding.
+- Also retained:
+  - client contractual identity and parity;
+  - governed recovery attribution;
+  - capability-aware rollback;
+  - integrated browser acceptance;
+  - full independent hosted UAT.
+- CE-003 remains a launch requirement, with discovery after PO-001.
+
+### 17.13 Codex re-review and the retry-attempt ownership correction (3 December 2026)
+
+**Accepted by Codex (not reopened):** the A/B late-response correction of §17.12 (Codex's original A/B race and nine maintained ownership tests passed).
+
+**Remaining defect (Codex): an older attempt of the same operation could end it.**
+- **Reproduction (Codex):**
+  1. Submit operation A and leave its original response pending.
+  2. Navigate away and return.
+  3. Retry A with the identical payload and request ID, and leave that newer retry pending.
+  4. Deliver the original attempt's delayed 409.
+- **Result:** recovery storage was cleared, Save and New Variation were enabled, and the form received a fresh request ID while the newer retry was still in flight. That retry could legitimately commit, so a fresh submission could duplicate it. No duplicate persisted financial records were demonstrated.
+- **Reproduced locally** before the correction, as a component test of the exact sequence. After the delayed 409:
+  - stored recovery was `null`;
+  - recovery and navigation protection were gone;
+  - a new variation could be entered and submitted with a fresh request ID while the retry was still pending (3 save calls).
+- **Root cause:** the definite-outcome path checked operation ownership (`owns()`) but not attempt ownership (`latest()`), contrary to the §17.12 rule that only the latest attempt may end pending or busy state.
+
+**Correction (`PackageVariationGroups.jsx`, definite-outcome path only; no redesign):** durable operation identity (request ID and payload) is now distinct from the attempts that carry it.
+- **Recorded or replayed** is authoritative for the whole operation, whichever attempt carried it. A newer identical attempt can only replay it, so this valid success evidence is preserved. Storage is cleared only if it still holds this operation.
+- **A definite refusal** ends the operation only when it answers the *latest* attempt (`latest()`). An older attempt's refusal is not evidence about a newer attempt that may yet commit, nor about one whose outcome was uncertain. It changes nothing:
+  - recovery storage;
+  - pending and busy state;
+  - the request ID;
+  - form switching and navigation protection;
+  - the form itself.
+- **Not stranded:** the operation stays recoverable by an identical retry, whose answer is authoritative.
+- **Uncertain responses and exceptions:** already latest-attempt-gated (§17.12), and unchanged.
+
+**Test-run qualification:**
+- §17.12 reported the five focused client suites as 64/64. That run **exited unsuccessfully (exit code 1)** with one unhandled rejection, which the filtered output did not surface. It should not have been described as fully passing.
+- **Cause:** the P2b creation test's final deliberate save had no configured response, so the save mock returned `undefined` and the component read `.group` of it after the test ended. The test now configures that response and asserts its outcome. No component change was needed for this.
+
+**Evidence (vitest, main checkout; deterministic deferred promises settled explicitly by each test):**
+- `PackageVariationGroups`: **37/37** (28 existing plus 9 new). The new tests assert request IDs, payloads, stored recovery, protection registration and state transitions:
+  - **Codex's exact challenge.** After the original attempt's delayed 409:
+    - the original request ID and payload remain stored;
+    - recovery, its disabled retry, and blocked New / Claim / Cancel remain;
+    - no error is shown, and navigation protection stays registered;
+    - a forced form submit and retry send nothing.
+
+    The newer retry then completes: one operation recognised (`[A, A]` request IDs), storage cleared, protection removed, no refusal shown. The next deliberate variation gets a new ID.
+  - **Older uncertain (504), exception and empty rejection:** the newer retry, its storage and protection are untouched, and the retry later completes with exactly two calls.
+  - **Older success:** authoritative. The operation resolves once, and the newer attempt's later 409 neither touches the next variation's form nor recreates storage. The next save is a creation with a new ID.
+  - **Current attempt's definite refusal:**
+    - ends the operation: storage cleared, protection removed, entry kept, error shown;
+    - the superseded original's late 504 recreates nothing;
+    - the next save carries the same content with a new ID.
+  - **Reverse order:** the retry succeeds first and the original 409 arrives afterwards; nothing changes.
+  - **Stale 409 after the newer attempt was uncertain:** the operation stays recoverable with the original ID and payload, and a further identical retry completes it (`[A, A, A]`).
+  - **Reload while the retry is unsettled:** the operation is restored with the original ID and payload. The pre-reload attempt's late 409 changes nothing, and recovery uses the original ID and payload.
+- **Against the pre-correction definite-outcome path** (temporary copy, restored and verified byte-identical): the three stale-refusal tests fail (Codex's challenge, the stale 409 after uncertainty, and the reload). The other six pass on both, as regression guards.
+- **Focused command:** `vitest run` of `PackageVariationGroups`, `PackageVariationsWorkspace`, `PackageVariationAccount`, `DevelopmentVariationAccountRegister` and `UnsavedChangesContext`. Result: **5 files, 73/73, exit code 0, no unhandled errors.** All §17.11 and §17.12 tests remain passing.
+- No server change and no migration change; the server regression was not repeated. No browser harness was rerun.
+
+**Limitations (unchanged):**
+- The single-registration unsaved-change provider (§17.11).
+- Per-tab session-storage recovery only; no cross-session or offline recovery.
+- Edits made before navigating away are not kept, other than the unresolved original.
+- The recovery notice's attempt count counts only attempts that answered as uncertain.
+
+**Retained release requirements (unchanged from §17.10–§17.12):**
+- 078 is Category B.
+- Canonical cost-code compatibility must be enforced on the dormant VO / payment-discovered regularisation branch before it is exposed.
+- The guarded read-only hosted inventory is mandatory: historical certificate evidence plus contradictory CE/VA links.
+- Direct multi-code payment-application allocation is mandatory before activation.
+- TEST-002 outstanding:
+  - S25 capability-aware rollback;
+  - the remaining S4 combined-credit workflow;
+  - S24.
+- Also retained:
+  - client contractual package identity and financial parity;
+  - governed recovery attribution;
+  - capability-aware rollback;
+  - integrated browser acceptance and full independent hosted UAT.
+- CE-003 focused discovery takes place after PO-001.
+
+### 17.14 Final independent acceptance and commit (3 December 2026)
+
+**Codex final GO for committing Slice 6.** All independent findings are resolved:
+- cross-code CE linkage (§17.9 P1);
+- revised contractor allocation reconciliation (§17.9 P2a);
+- uncertain-save payload preservation (§17.9 P2b);
+- form identity protection (§17.11);
+- asynchronous operation ownership (§17.12);
+- retry-attempt ownership (§17.13).
+
+**Codex's final verification:**
+- Five focused client suites: 73/73.
+- `PackageVariationGroups`: 37/37.
+- An additional independent delayed-refusal reproduction: 1/1.
+- Both processes exited 0 with no unhandled errors, and the diff check passed.
+- No directly related material regression was identified.
+
+All previously accepted commercial, financial, attribution and migration findings remain accepted.
+
+**Commit:** the complete Slice 6 inventory (33 files: implementation, migration 078, tests and this documentation) was committed on `buildlite-V1-1` with Product Owner authorisation and pushed to `origin/buildlite-V1-1`. The commit hash is recorded in the closeout report and in git history. It is **not deployed**:
+- the hosted application remains `068a935`, frontier **075**;
+- the new development frontier is **078** (Category B), applied only to the guarded local test database;
+- no hosted migration, hosted access or email dispatch took place;
+- activation remains off.
+
+**Retained limitations and mandatory release requirements (unchanged):**
+- client contractual package identity and financial parity;
+- direct multi-code payment-application allocation;
+- governed recovery attribution;
+- canonical cost-code compatibility before the dormant VO / payment-discovered regularisation branch is exposed;
+- TEST-002 S25, the remaining S4 combined-credit workflow, and S24 activation / API-bypass completion;
+- capability-aware rollback;
+- the mandatory guarded read-only hosted inventory (historical certificate evidence and contradictory CE/VA linkages);
+- actual browser acceptance of the Slice 4 disclosures and of the Slice 5 certificate breakdown;
+- integrated Variation Account browser acceptance;
+- full end-to-end independent hosted UAT.
+
+The client-side limitations of §17.11–§17.13 also stand:
+- the single-registration unsaved-change provider;
+- per-tab recovery only;
+- edits made before navigating away are not kept.
+
+CE-003 (proactive responsibility and contra-charge recovery) remains a commercial launch requirement, with focused discovery after PO-001.
+
+**Next assignment:** PO-001 **Slice 7A**, under its separate implementation prompt. It has **not started**.

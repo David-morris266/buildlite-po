@@ -696,6 +696,19 @@ async function updateCommercialEventDraft(
   try {
     await db.query("BEGIN");
 
+    // PO-001 Slice 6 correction (Codex P1): re-coding a draft that a variation already retains as
+    // its change identity would move the linked exposure to another cost code. Refuse it; the row
+    // lock serialises against a concurrent link (which holds FOR SHARE on this event).
+    if (normaliseCostCodeKey(nextCostCode) !== normaliseCostCodeKey(existing.costCode) || costCodeDecision.selection !== (existing.costCodeSelection ?? null)) {
+      await db.query("SELECT id FROM commercial_events WHERE client_id = $1 AND id = $2 FOR UPDATE", [clientId, id]);
+      const linked = (await db.query("SELECT variation_reference, cost_code, cost_code_id FROM package_variation_account_items WHERE client_id = $1 AND source_commercial_event_id = $2", [clientId, id])).rows;
+      const { linkedCommercialEventConflict } = require("./variationCostCodeGovernance");
+      for (const item of linked) {
+        const conflict = await linkedCommercialEventConflict(db, { clientId, event: { event_number: existing.eventNumber, cost_code: nextCostCode, costCodeSelection: costCodeDecision.selection }, subject: { costCodeId: item.cost_code_id, costCode: item.cost_code }, subjectLabel: item.variation_reference });
+        if (conflict) { await db.query("ROLLBACK"); return { ok: false, status: 409, code: conflict.code, message: `Commercial Event ${existing.eventNumber || ""} is the change identity of ${item.variation_reference} on cost code ${conflict.subjectCode}. Re-coding it to ${conflict.eventCode} would move its expected exposure from ${conflict.subjectCode} to ${conflict.eventCode}, so the change has been refused and nothing has been saved. Unlink ${item.variation_reference} first, or keep the event on ${conflict.subjectCode}.`.replace("Event  is", "Event is") }; }
+      }
+    }
+
     const { rows, rowCount } = await db.query(
       `
         UPDATE commercial_events

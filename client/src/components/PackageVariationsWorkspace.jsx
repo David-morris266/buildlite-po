@@ -13,6 +13,7 @@ import { createVariationAccountItem, loadPackageVariationAccount, reviseVariatio
 import PackageCommercialEvents from './PackageCommercialEvents';
 import DirectVariationOrderPanel from './DirectVariationOrderPanel';
 import PackageVariationAccount from './PackageVariationAccount';
+import PackageVariationGroups from './PackageVariationGroups';
 import VariationOrderDrawer from './VariationOrderDrawer';
 import PODrawerShell from './PODrawerShell';
 import { buildPackageVariationRows } from '../payments/packageVariationAccountRows';
@@ -27,7 +28,7 @@ const signedMoney = value => {
 };
 
 const blankIndependentVariation = {
-  description: '', contractorReference: '', contractorValue: '', qsForecast: '', reason: '',
+  description: '', contractorReference: '', contractorValue: '', qsForecast: '', reason: '', costCodeId: '',
 };
 
 export default function PackageVariationsWorkspace({
@@ -65,6 +66,11 @@ export default function PackageVariationsWorkspace({
   const [forecastFeedback,setForecastFeedback]=useState('');
   const [independentVariation, setIndependentVariation] = useState(blankIndependentVariation);
   const unsaved=useOptionalUnsavedChanges();
+  // PO-001 Slice 6: on a contractual package a new variation is recorded on its own canonical
+  // cost code; the package display code is never assumed when the order spans several codes.
+  const [grouping, setGrouping] = useState({ groupingAvailable: false, costCodes: [] });
+  const orderCodes = grouping.costCodes.filter(code => code.onPackageOrder);
+  const codeRequired = grouping.groupingAvailable && orderCodes.length !== 1;
   const hasDraft=Boolean(forecastEdit)||Object.values(independentVariation).some(value=>String(value).trim());
   useEffect(()=>{if(!hasDraft)return;const unregister=unsaved?.registerUnsavedChanges({title:'Unsaved variation changes',message:'A forecast revision or new variation has unsaved changes.'});return ()=>unregister?.();},[hasDraft,unsaved]);
   useEffect(()=>{if(!hasDraft)return;const prevent=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent);},[hasDraft]);
@@ -181,6 +187,7 @@ export default function PackageVariationsWorkspace({
         reason: independentVariation.reason.trim(),
         contractorReason: independentVariation.reason.trim(),
         creationReason: independentVariation.reason.trim(),
+        ...(grouping.groupingAvailable && independentVariation.costCodeId ? { costCodeId: independentVariation.costCodeId } : {}),
       });
       setIndependentVariation(blankIndependentVariation);
       setSelectedVaTarget({ itemId: item.id });
@@ -238,6 +245,7 @@ export default function PackageVariationsWorkspace({
       </table></div>}
     {loading&&rows.length>0?<p role="status">Refreshing saved evidence; unsaved forecast retained.</p>:null}
     {forecastFeedback?<p role="status">{forecastFeedback}</p>:null}
+    {canViewVa ? <PackageVariationGroups packageId={packageId} canCreate={canCreateVa} refreshToken={refreshToken + localRefresh} onGroupingInfo={setGrouping} onChanged={() => { setLocalRefresh(value => value + 1); notifyCommercialChanged({ source: 'variation_group', packageId, developmentId: order?.developmentId }); }} /> : null}
     <details className="po-variation-account__supporting"><summary>Supporting CE / VO records and history ({rows.filter(row=>row.supporting).length}){rows.some(row=>row.supporting&&row.attention)?` · ${rows.filter(row=>row.supporting&&row.attention).length} require review`:null}</summary>{rows.filter(row=>row.supporting).map(row=><div key={row.key}><strong>{row.reference}</strong> — {row.description} · {row.status}{row.attention?<span role="status"> Review authority</span>:null}<button onClick={()=>row.kind==='vo'?openVariationOrder(row):openCommercialEvent(row)}>Open {row.kind.toUpperCase()}</button></div>)}</details>
 
     {actionPanel ? <section className="po-variation-account__workbench" aria-label="Variation account workbench">
@@ -251,9 +259,15 @@ export default function PackageVariationsWorkspace({
         <label><span>Contractor / supporting reference (optional)</span><input aria-label="Independent variation supporting reference" className="input" value={independentVariation.contractorReference} onChange={event => setIndependentVariation(value => ({ ...value, contractorReference: event.target.value }))} /></label>
         <label><span>Contractor claimed value (optional)</span><input aria-label="Independent variation contractor claimed value" className="input" type="number" step="0.01" value={independentVariation.contractorValue} onChange={event => setIndependentVariation(value => ({ ...value, contractorValue: event.target.value }))} /></label>
         <label><span>QS assessment / forecast</span><input aria-label="Independent variation QS assessment" className="input" type="number" step="0.01" value={independentVariation.qsForecast} onChange={event => setIndependentVariation(value => ({ ...value, qsForecast: event.target.value }))} /></label>
-        <label><span>Package cost code</span><input aria-label="Independent variation package cost code" className="input" value={pkg?.costCode || order?.costCode || ''} readOnly /></label>
+        {grouping.groupingAvailable
+          ? <label><span>Cost code{codeRequired ? '' : ' (order code by default)'}</span><select aria-label="Independent variation cost code" className="input" value={independentVariation.costCodeId} onChange={event => setIndependentVariation(value => ({ ...value, costCodeId: event.target.value }))}>
+            <option value="">{codeRequired ? 'Select cost code' : `${orderCodes[0]?.costCode || 'Order code'}`}</option>
+            <optgroup label="On this order">{orderCodes.map(code => <option key={code.costCodeId} value={code.costCodeId}>{code.costCode}{code.description ? ` — ${code.description}` : ''}</option>)}</optgroup>
+            <optgroup label="Other company cost codes (development onboarding required)">{grouping.costCodes.filter(code => !code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{code.costCode}{code.description ? ` — ${code.description}` : ''}</option>)}</optgroup>
+          </select></label>
+          : <label><span>Package cost code</span><input aria-label="Independent variation package cost code" className="input" value={pkg?.costCode || order?.costCode || ''} readOnly /></label>}
         <label><span>Reason / assessment basis</span><textarea rows="3" aria-label="Independent variation reason" className="input" value={independentVariation.reason} onChange={event => setIndependentVariation(value => ({ ...value, reason: event.target.value }))} /></label>
-        <div><button type="submit" disabled={creatingVariation || !independentVariation.description.trim() || independentVariation.qsForecast === '' || !independentVariation.reason.trim()}>{creatingVariation ? 'Adding…' : 'Add Variation'}</button><button type="button" className="po-cert-workspace__link" disabled={creatingVariation} onClick={() => { setIndependentVariation(blankIndependentVariation); setCreateVariationError(''); setActionPanel(null); }}>Cancel</button></div>
+        <div><button type="submit" disabled={creatingVariation || !independentVariation.description.trim() || independentVariation.qsForecast === '' || !independentVariation.reason.trim() || (codeRequired && !independentVariation.costCodeId)}>{creatingVariation ? 'Adding…' : 'Add Variation'}</button><button type="button" className="po-cert-workspace__link" disabled={creatingVariation} onClick={() => { setIndependentVariation(blankIndependentVariation); setCreateVariationError(''); setActionPanel(null); }}>Cancel</button></div>
       </form></PODrawerShell> : null}
       {actionPanel === 'va' ? <PackageVariationAccount authorityOnly packageId={packageId} focusItemId={selectedVaTarget?.itemId || null} /> : null}
     </section> : null}

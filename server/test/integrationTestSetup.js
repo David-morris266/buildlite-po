@@ -202,6 +202,10 @@ async function prepareIntegrationTestDatabase(pool) {
   if(!hasContractIdentity){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','076_contract_package_identity.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
   const hasValuationReconciliation=(await pool.query("SELECT 1 FROM pg_proc WHERE proname='protect_matrix_variance_acceptances' AND prosrc LIKE '%PO-001-S4 valuation reconciliation v1%'")).rowCount;
   if(!hasValuationReconciliation){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','077_matrix_valuation_reconciliation.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
+  // 078 also redefines two older trigger functions; a suite that re-applies 032/033/043 restores
+  // their pre-078 bodies, so every 078 function must carry the marker or 078 is re-applied (idempotent).
+  const hasVariationGrouping=Number((await pool.query("SELECT COUNT(*) n FROM pg_proc WHERE proname IN ('protect_variation_groups','protect_variation_account_identity','protect_payment_discovered_locked_fact') AND prosrc LIKE '%PO-001-S6 variation grouping v1%'")).rows[0].n)===3;
+  if(!hasVariationGrouping){const db=await pool.connect();try{await db.query('BEGIN');await db.query(fs.readFileSync(path.join(__dirname,'..','migrations','078_variation_grouping.sql'),'utf8'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}}
   const activeClientId = await ensureActiveTestClient(pool);
   await ensureDefaultTestPrincipal(pool, activeClientId);
 }

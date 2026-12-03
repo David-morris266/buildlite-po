@@ -107,8 +107,11 @@ function certificateAttributionFacts({
       facts.push({
         ...base, schedule: SCHEDULES.gross, component: COMPONENTS.variationAccount, source: 'variationAccountItem',
         id: item.variationAccountItemId, reference: item.variationReference || '',
-        ...(sole ? { costCodeId: sole.costCodeId, costCode: sole.costCode }
-          : unestablished(`Variation Account item ${item.variationReference || item.variationAccountItemId} has no governed cost code on this multi-code package; allocation-line codes arrive with variation grouping (Slice 6).`)),
+        // PO-001 Slice 6: a governed allocation line (or governed single item) carries its own
+        // canonical code; an ungoverned item is attributable only on a single-code package.
+        ...(item.itemCostCodeId && item.itemCostCode ? { costCodeId: item.itemCostCodeId, costCode: item.itemCostCode }
+          : sole ? { costCodeId: sole.costCodeId, costCode: sole.costCode }
+          : unestablished(`Variation Account item ${item.variationReference || item.variationAccountItemId} has no governed cost code on this multi-code package. Record it on its cost code (Variation Account: add cost code) before locking.`)),
       });
       continue;
     }
@@ -117,8 +120,9 @@ function certificateAttributionFacts({
       facts.push({
         ...base, schedule: SCHEDULES.gross, component: COMPONENTS.paymentDiscovered, source: 'paymentDiscoveredItem',
         id: item.id, reference: item.description || '',
-        ...(sole ? { costCodeId: sole.costCodeId, costCode: sole.costCode }
-          : unestablished(`Payment-discovered item "${item.description || item.id}" has no governed cost code on this multi-code package.`)),
+        ...(item.costCodeId && item.costCode ? { costCodeId: item.costCodeId, costCode: item.costCode }
+          : sole ? { costCodeId: sole.costCodeId, costCode: sole.costCode }
+          : unestablished(`Payment-discovered item "${item.description || item.id}" has no governed cost code on this multi-code package. Withdraw it and record it again with its cost code.`)),
       });
       continue;
     }
@@ -330,7 +334,10 @@ function verifyScheduleInternals(certificate) {
   return result;
 }
 
-const SOURCE_EVIDENCE_VERSION = 'certificate_attribution_sources_v1';
+// v2 (PO-001 Slice 6) adds item-level evidence for Variation Account assessments and
+// payment-discovered items; v1 evidence frozen by earlier certificates remains verifiable.
+const SOURCE_EVIDENCE_VERSION = 'certificate_attribution_sources_v2';
+const SOURCE_EVIDENCE_VERSIONS = new Set(['certificate_attribution_sources_v1', SOURCE_EVIDENCE_VERSION]);
 const sameText = (a, b) => text(a) === text(b);
 const reject = (reason) => ({ ok: false, reason });
 
@@ -342,7 +349,7 @@ const reject = (reason) => ({ ok: false, reason });
  * with the source version. Ordered work needs none: its attribution is already frozen
  * independently on the valuation cells.
  */
-function certificateSourceEvidence({ clientId, packageId, commercialLines = [], eventsById = new Map(), variationOrdersById = new Map(), packageCodes = new Map() } = {}) {
+function certificateSourceEvidence({ clientId, packageId, commercialLines = [], eventsById = new Map(), variationOrdersById = new Map(), packageCodes = new Map(), variationAssessments = [], paymentDiscoveredItems = [] } = {}) {
   const orderCodes = (packageCodes instanceof Map ? [...packageCodes.values()] : [])
     .map((code) => ({ costCodeId: code.costCodeId || null, costCodeKey: normaliseCostCodeKey(code.costCodeKey || code.costCodeSnapshot), costCode: code.costCodeSnapshot || code.costCodeKey }));
   const commercialSources = [];
@@ -360,7 +367,21 @@ function certificateSourceEvidence({ clientId, packageId, commercialLines = [], 
       commercialSources.push({ source: 'commercialEvent', id: line.commercialEventId, basis: 'costCodeSelection', costCodeId: selection.costCodeId || null, costCodeKey: normaliseCostCodeKey(selection.costCodeKey), costCode: text(event.costCode) || null, sourceVersion: event.version ?? null });
     }
   }
-  return { version: SOURCE_EVIDENCE_VERSION, clientId: clientId || null, packageId: packageId || null, orderCodes, commercialSources };
+  // Item-level evidence from the governing records themselves: the Variation Account item's own
+  // immutable canonical code (migration 078) and the payment-discovered item's code fixed at
+  // creation, with the signed amount included on this certificate.
+  const itemSources = [];
+  for (const item of variationAssessments) {
+    const pence = toPence(item.currentAssessment ?? 0);
+    if (!pence || !item.itemCostCodeId) continue;
+    itemSources.push({ source: 'variationAccountItem', id: item.variationAccountItemId, assessmentId: item.id, basis: 'governedVariationAccountItem', costCodeId: item.itemCostCodeId, costCodeKey: normaliseCostCodeKey(item.itemCostCode), costCode: item.itemCostCode, variationGroupId: item.variationGroupId || null, pence });
+  }
+  for (const item of paymentDiscoveredItems) {
+    const pence = toPence(item.signedAmount ?? 0);
+    if (!pence || !item.costCodeId) continue;
+    itemSources.push({ source: 'paymentDiscoveredItem', id: item.id, basis: 'governedPaymentDiscoveredItem', costCodeId: item.costCodeId, costCodeKey: normaliseCostCodeKey(item.costCode), costCode: item.costCode, pence });
+  }
+  return { version: SOURCE_EVIDENCE_VERSION, clientId: clientId || null, packageId: packageId || null, orderCodes, commercialSources, itemSources };
 }
 
 const factKey = (fact) => `${fact.schedule}|${fact.source}|${fact.id}`;
@@ -370,7 +391,7 @@ const ORDER_SOLE_COMPONENTS = new Set([COMPONENTS.variationAccount, COMPONENTS.p
 function corroborateFacts(certificate, schedule, facts, { clientId = null } = {}) {
   const snapshot = certificate?.valuationSnapshot || {};
   const evidence = snapshot.attributionSourceEvidence;
-  if (!evidence || evidence.version !== SOURCE_EVIDENCE_VERSION) return reject('no frozen attribution source evidence corroborates the schedule');
+  if (!evidence || !SOURCE_EVIDENCE_VERSIONS.has(evidence.version)) return reject('no frozen attribution source evidence corroborates the schedule');
   // Tenant and contractual package scope.
   if (certificate?.packageId && !sameText(evidence.packageId, certificate.packageId)) return reject('frozen attribution evidence belongs to another package');
   if (clientId && !sameText(evidence.clientId, clientId)) return reject('frozen attribution evidence belongs to another tenant');
@@ -441,12 +462,29 @@ function corroborateFacts(certificate, schedule, facts, { clientId = null } = {}
     if (!sole || !sameText(fact.costCodeId, sole.costCodeId) || fact.costCodeKey !== sole.costCodeKey) return reject(`${fact.source} ${fact.id} has no frozen source evidence for its cost code`);
   }
 
-  // Variation Account and payment-discovered items are attributable only on a single-code
-  // package (Slice 6 dependency); their amounts are the frozen commercial gross not on lines.
+  // Variation Account and payment-discovered items: each fact is corroborated by its own frozen
+  // item-level source evidence (governed code and amount, PO-001 Slice 6); without item evidence
+  // only a single-code package's sole order code is governed. Their amounts are the frozen
+  // commercial gross not on lines.
   const soleItems = facts.filter((fact) => ORDER_SOLE_COMPONENTS.has(fact.component));
-  if (soleItems.length) {
+  const itemSources = new Map();
+  for (const item of Array.isArray(evidence.itemSources) ? evidence.itemSources : []) {
+    const key = `${item.source}|${item.id}`;
+    if (itemSources.has(key)) return reject(`frozen item evidence ${key} appears more than once`);
+    itemSources.set(key, item);
+  }
+  const factItemKeys = new Set(soleItems.map((fact) => `${fact.source}|${fact.id}`));
+  for (const key of itemSources.keys()) if (!factItemKeys.has(key)) return reject(`frozen item evidence ${key} has no corresponding cost-code fact`);
+  for (const fact of soleItems) {
+    if (fact.schedule !== SCHEDULES.gross) return reject(`${fact.source} ${fact.id} must be gross`);
+    const source = itemSources.get(`${fact.source}|${fact.id}`);
+    if (source) {
+      if (fact.pence !== source.pence) return reject(`${fact.source} ${fact.id} contradicts its frozen item amount`);
+      if (!sameText(fact.costCodeId, source.costCodeId) || fact.costCodeKey !== source.costCodeKey || !sameText(fact.costCode, source.costCode)) return reject(`${fact.source} ${fact.id} contradicts its frozen governed cost code`);
+      continue;
+    }
     if (!sole) return reject('Variation Account or payment-discovered facts on a multi-code package have no governed source');
-    if (soleItems.some((fact) => fact.schedule !== SCHEDULES.gross || !sameText(fact.costCodeId, sole.costCodeId) || fact.costCodeKey !== sole.costCodeKey)) return reject('Variation Account or payment-discovered facts contradict the frozen order code');
+    if (!sameText(fact.costCodeId, sole.costCodeId) || fact.costCodeKey !== sole.costCodeKey) return reject('Variation Account or payment-discovered facts contradict the frozen order code');
   }
   const commercialGross = snapshot.totals?.commercialEventGrossThisCertificate;
   if (commercialGross != null) {

@@ -300,6 +300,7 @@ async function buildCostCodeAttribution(dbClient, {
   // records, frozen beside the schedule at lock so the schedule can be corroborated.
   const sourceEvidence = schedules.certificateSourceEvidence({
     clientId, packageId, commercialLines, eventsById: events, variationOrdersById: variationOrders, packageCodes,
+    variationAssessments, paymentDiscoveredItems,
   });
   return { schedule, sourceEvidence };
 }

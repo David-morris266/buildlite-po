@@ -14,3 +14,8 @@ export async function appendVariationAuthoritySubstitution(id,payload){return js
 export async function reverseVariationAuthority(id,allocationId,reason){const body=await json(await fetch(`${base(id)}/authority-allocations/${encodeURIComponent(allocationId)}/reverse`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reason})}));return body.projection;}
 
 export async function getVariationAccountEvidence(id){const body=await json(await fetch(base(id)));return body.item;}
+
+// PO-001 Slice 6: multi-cost-code variation grouping (contractual packages only).
+export async function listVariationGroups(packageId){const body=await json(await fetch(`${API_BASE}/api/variation-account/groups?packageId=${encodeURIComponent(packageId)}`));return {groupingAvailable:Boolean(body.groupingAvailable),costCodes:body.costCodes||[],groups:body.groups||[]};}
+export async function proposeVariationProRata(payload){const body=await json(await fetch(`${API_BASE}/api/variation-account/groups/pro-rata-proposal`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}));return body.proposal;}
+export async function saveVariationGroup(payload){const response=await fetch(`${API_BASE}/api/variation-account/groups/save`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const body=await response.json().catch(()=>({}));if(!response.ok)throw Object.assign(new Error(body.message||'The variation could not be saved.'),{status:response.status,code:body.code||null});return body;}

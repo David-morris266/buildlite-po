@@ -36,17 +36,17 @@ const SCENARIOS = Object.freeze([
     expected: { gross: 151000, retention: 7550, netBeforeVat: 143450, cumulativeGross: 712000, cumulativeRetention: 35600,
       grossByCode: { 5510: 60000, 5520: -2000, 5110: -5000, 5120: 68000, 5530: 30000 },
       cumulativeByCode: { 5510: 260000, 5520: 154000, 5110: 120000, 5120: 148000, 5530: 30000 } } },
-  { id: 'S5', title: 'Variations on different codes', status: 'awaiting', slice: 6, expected: { efc: { 5510: 462000, 5520: 358500 } } },
-  { id: 'S6', title: 'New development code variation', status: 'awaiting', slice: 6, expected: { efc: { 5590: 25000 }, efcAfterCertifying10000: { 5590: 25000 } } },
-  { id: 'S7', title: 'Partial then full formalisation', status: 'awaiting', slice: 6,
+  { id: 'S5', title: 'Variations on different codes', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js', expected: { efc: { 5510: 462000, 5520: 358500 } } },
+  { id: 'S6', title: 'New development code variation', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js', expected: { efc: { 5590: 25000 }, efcAfterCertifying10000: { 5590: 25000 } } },
+  { id: 'S7', title: 'Partial then full formalisation', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js',
     expected: { afterPartial: { commitment5510: 457000, exposure5510: 5000, efc5510: 462000 }, afterFull: { commitment5510: 462000, exposure5510: 0, efc5510: 462000 } } },
-  { id: 'S8', title: 'CVR movement by code', status: 'awaiting', slice: 6, expected: { p01: 2030000, p02: 2075500, movement: { 5510: 12000, 5520: 8500, 5590: 25000 } } },
+  { id: 'S8', title: 'CVR movement by code', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js', expected: { p01: 2030000, p02: 2075500, movement: { 5510: 12000, 5520: 8500, 5590: 25000 } } },
   // S9: certificate 1 of the S12 mixed valuation, frozen per code at lock; later cost-code label,
   // activity and matrix changes leave the frozen schedule, panel and PDF evidence unchanged.
   { id: 'S9', title: 'Locked history unchanged', status: 'executable', slice: 5, suite: 'po001CertificateAttribution.test.js', expected: { certificate1GrossByCode: { 5510: 90000, 5520: 70000, 5110: 50000 } } },
   { id: 'S10', title: 'Existing single-code regression (Welford S0017, 5571)', status: 'executable', slice: 1,
     expected: { certified5571: 4000, commitment5571: 10000 } },
-  { id: 'S11', title: 'Multi-code contractor variation 27', status: 'awaiting', slice: 6,
+  { id: 'S11', title: 'Multi-code contractor variation 27', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js',
     expected: { total: 18500, efc: { 5510: 456500, 5530: 162000 }, assessment: { 5510: 6500, 5530: 9000 }, commitmentAfterVo: { 5510: 456500, 5530: 162000 } } },
   // S12: Roads base course 5,000 m² × £50 = £250,000, 1,800 m² measured = £90,000 (5510);
   // Sewers foul 35% of £200,000 = £70,000 (5520); Foundations plots 1–10 × £5,000 = £50,000
@@ -84,10 +84,10 @@ const SCENARIOS = Object.freeze([
   { id: 'S23', title: 'Terms change between submission and approval', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { joinRejected: true } },
   { id: 'S24', title: 'Activation off and API bypass', status: 'partial', slice: 3, suite: 'po001ContractPackageIdentity.test.js', awaiting: 'Slice 7 activation route and import UI; Slices 4–6 certificates, notices and variations on multi-code contract packages while off. Server activation gate, submission/approval, materialisation and direct-write rejection executable now', expected: { rejected: true } },
   { id: 'S25', title: 'Compatible rollback', status: 'awaiting', slice: 7, expected: { contractRecordsReadable: true } },
-  { id: 'S26', title: 'Group save rollback and uncertain replay', status: 'awaiting', slice: 6, expected: { partialWrites: 0 } },
-  { id: 'S27', title: 'Pro-rata pennies and forecast edge cases', status: 'awaiting', slice: 6, expected: { proposal: [3333.34, 3333.33, 3333.33] } },
-  { id: 'S28', title: 'Claim-only save', status: 'awaiting', slice: 6, expected: { assessmentsCreated: 0 } },
-  { id: 'S29', title: 'Mixed formal and exceptional authority across lines', status: 'awaiting', slice: 6, expected: { effectivePa0032: 7000 } },
+  { id: 'S26', title: 'Group save rollback and uncertain replay', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js', expected: { partialWrites: 0 } },
+  { id: 'S27', title: 'Pro-rata pennies and forecast edge cases', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js; po001VariationProRata.test.js', expected: { proposal: [3333.34, 3333.33, 3333.33] } },
+  { id: 'S28', title: 'Claim-only save', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js', expected: { assessmentsCreated: 0 } },
+  { id: 'S29', title: 'Mixed formal and exceptional authority across lines', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js', expected: { effectivePa0032: 7000 } },
 ]);
 
 // PO-001 Slice 4 mandatory fencing fixture (single code 5545 Plot fencing; VAT 0%;

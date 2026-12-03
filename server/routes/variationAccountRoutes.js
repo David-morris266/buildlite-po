@@ -6,7 +6,7 @@ const router=express.Router();
 const authority=require('../services/variationAccountAuthorityRepository');
 
 const clientId=req=>req.buildliteAuth.clientId;
-const respond=(res,result)=>res.status(result.status).json(result.ok?{item:result.item}:{message:result.message});
+const respond=(res,result)=>res.status(result.status).json(result.ok?{item:result.item}:{message:result.message,...(result.code?{code:result.code}:{})});
 
 router.get('/',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_VIEW),async(req,res)=>{
   try {
@@ -25,6 +25,25 @@ router.post('/',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_CREATE),async(re
 router.post('/from-commercial-event/:commercialEventId',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_CREATE),async(req,res)=>{
   try { respond(res,await repository.createFromSubmittedCommercialEvent(clientId(req),req.params.commercialEventId,req.body||{},req.buildliteAuth)); }
   catch(error){res.status(error.status||500).json({message:error.message||'Failed to create Variation Account forecast.'});}
+});
+// PO-001 Slice 6: multi-cost-code variation grouping (contractual packages only).
+const groups=require('../services/variationGroupRepository');
+const groupFailure=(res,result)=>res.status(result.status).json({message:result.message,...(result.code?{code:result.code}:{})});
+router.get('/groups',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_VIEW),async(req,res)=>{
+  try { const result=await groups.listGroups(clientId(req),req.query.packageId,req.buildliteAuth);if(!result.ok)return groupFailure(res,result);res.json({groupingAvailable:result.groupingAvailable,costCodes:result.costCodes,groups:result.groups}); }
+  catch(error){res.status(error.status||500).json({message:error.message||'Failed to load variation groups.'});}
+});
+router.post('/groups/pro-rata-proposal',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_VIEW),async(req,res)=>{
+  try { const result=await groups.proposal(clientId(req),req.body||{},req.buildliteAuth);if(!result.ok)return groupFailure(res,result);res.json({proposal:result.proposal}); }
+  catch(error){res.status(error.status||500).json({message:error.message||'Failed to prepare the pro-rata proposal.'});}
+});
+router.post('/groups/save',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_CREATE),async(req,res)=>{
+  try { const result=await groups.saveGroup(clientId(req),req.body||{},req.buildliteAuth);if(!result.ok)return groupFailure(res,result);const {ok,status,...body}=result;res.status(status).json({...body,group:await groups.getGroup(clientId(req),result.groupId,req.buildliteAuth)}); }
+  catch(error){res.status(error.status||500).json({message:error.message||'Failed to save the variation.'});}
+});
+router.get('/groups/:groupId',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_VIEW),async(req,res)=>{
+  try { const group=await groups.getGroup(clientId(req),req.params.groupId,req.buildliteAuth);if(!group)return res.status(404).json({message:'Variation group not found.'});res.json({group}); }
+  catch(error){res.status(error.status||500).json({message:error.message||'Failed to load the variation group.'});}
 });
 router.get('/:id',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_VIEW),async(req,res)=>{
   try { const item=await repository.getItem(clientId(req),req.params.id,req.buildliteAuth);if(!item)return res.status(404).json({message:'Variation Account item not found.'});res.json({item}); }

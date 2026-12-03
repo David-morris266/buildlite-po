@@ -5,7 +5,7 @@ const { PERMISSIONS } = require('../auth/permissions');
 const text = value => String(value ?? '').trim();
 const money = value => Math.round(Number(value) * 100) / 100;
 const runWith = db => db?.query ? db.query.bind(db) : query;
-const fail = (status, message) => ({ ok:false, status, message });
+const fail = (status, message, code) => ({ ok:false, status, message, ...(code ? { code } : {}) });
 
 function requireActor(auth, permission) {
   assertServicePermission(auth, permission);
@@ -20,6 +20,9 @@ function mapItem(row) {
   return row && {
     id:row.id, clientId:row.client_id, developmentId:row.development_id,
     packageId:row.package_id, costCode:row.cost_code, reference:row.variation_reference,
+    // PO-001 Slice 6: governed canonical attribution and allocation-line identity (NULL on legacy items).
+    costCodeId:row.cost_code_id || null, variationGroupId:row.variation_group_id || null,
+    groupLine:row.variation_group_line == null ? null : Number(row.variation_group_line),
     contractorReference:row.contractor_reference, description:row.description,
     contractorValue:row.current_contractor_value == null ? null : Number(row.current_contractor_value),
     qsForecast:row.current_qs_forecast == null ? null : Number(row.current_qs_forecast),
@@ -154,16 +157,23 @@ async function createItem(clientId, packageId, body, auth) {
   const db=await pool.connect();
   try {
     await db.query('BEGIN');
-    const pkg=(await db.query('SELECT id,development_id,cost_code FROM packages WHERE client_id=$1 AND id=$2',[clientId,packageId])).rows[0];
+    const pkg=(await db.query('SELECT id,development_id,cost_code,identity_basis FROM packages WHERE client_id=$1 AND id=$2',[clientId,packageId])).rows[0];
     if(!pkg){await db.query('ROLLBACK');return fail(404,'Package not found.');}
+    // PO-001 Slice 6: on a contractual package the item carries a governed canonical code (the sole
+    // order code, or the QS's explicit selection when the package spans several codes). Legacy
+    // packages are unchanged and keep the package code.
+    const attribution=await require('./variationCostCodeGovernance').attributionForNewItem(db,{clientId,pkg,costCodeId:body.costCodeId});
+    if(!attribution.ok){await db.query('ROLLBACK');return fail(attribution.status,attribution.message);}
     const sourceCommercialEventId=text(body.sourceCommercialEventId)||null;
-    if(sourceCommercialEventId){const source=(await db.query(`SELECT id FROM commercial_events WHERE client_id=$1 AND package_id=$2 AND id=$3 AND status IN('draft','submitted','approved','includedInCertificate','closed') AND COALESCE(relationship_type,'')<>'recovery'`,[clientId,packageId,sourceCommercialEventId])).rows[0];if(!source){await db.query('ROLLBACK');return fail(409,'Commercial Event change identity is not valid for this tenant/package.');}const existing=(await db.query('SELECT 1 FROM package_variation_account_items WHERE client_id=$1 AND source_commercial_event_id=$2',[clientId,sourceCommercialEventId])).rows[0];if(existing){await db.query('ROLLBACK');return fail(409,'Commercial Event change identity is already retained by another Variation Account item.');}}
+    if(sourceCommercialEventId){const source=(await db.query(`SELECT id,event_number,cost_code,payload FROM commercial_events WHERE client_id=$1 AND package_id=$2 AND id=$3 AND status IN('draft','submitted','approved','includedInCertificate','closed') AND COALESCE(relationship_type,'')<>'recovery' FOR SHARE`,[clientId,packageId,sourceCommercialEventId])).rows[0];if(!source){await db.query('ROLLBACK');return fail(409,'Commercial Event change identity is not valid for this tenant/package.');}
+      // PO-001 Slice 6 correction (Codex P1): a link never moves the event's exposure to another code.
+      const conflict=await require('./variationCostCodeGovernance').linkedCommercialEventConflict(db,{clientId,event:source,subject:{costCodeId:attribution.costCodeId,costCode:attribution.costCode}});if(conflict){await db.query('ROLLBACK');return conflict;}const existing=(await db.query('SELECT 1 FROM package_variation_account_items WHERE client_id=$1 AND source_commercial_event_id=$2',[clientId,sourceCommercialEventId])).rows[0];if(existing){await db.query('ROLLBACK');return fail(409,'Commercial Event change identity is already retained by another Variation Account item.');}}
     const reference=await allocateReference(db,clientId,packageId);
     const values={forecast:money(forecast),contractor:contractor==null?null:money(contractor),contractorReference:text(body.contractorReference)||null};
     const item=(await db.query(`INSERT INTO package_variation_account_items
-      (client_id,development_id,package_id,cost_code,variation_reference,contractor_reference,description,current_contractor_value,current_qs_forecast,source_commercial_event_id,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
-      [clientId,pkg.development_id,packageId,pkg.cost_code,reference,values.contractorReference,description,values.contractor,values.forecast,sourceCommercialEventId,auth.userId,auth.membershipId,auth.providerUserId,auth.displayName])).rows[0];
+      (client_id,development_id,package_id,cost_code,variation_reference,contractor_reference,description,current_contractor_value,current_qs_forecast,source_commercial_event_id,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name,cost_code_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+      [clientId,pkg.development_id,packageId,attribution.costCode,reference,values.contractorReference,description,values.contractor,values.forecast,sourceCommercialEventId,auth.userId,auth.membershipId,auth.providerUserId,auth.displayName,attribution.costCodeId])).rows[0];
     await db.query(`INSERT INTO package_variation_account_forecast_history
       (client_id,variation_account_item_id,prior_qs_forecast,new_qs_forecast,reason,item_version,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
       VALUES($1,$2,NULL,$3,$4,1,$5,$6,$7,$8)`,[clientId,item.id,values.forecast,reason,auth.userId,auth.membershipId,auth.providerUserId,auth.displayName]);
@@ -193,15 +203,24 @@ async function createFromSubmittedCommercialEvent(clientId, commercialEventId, b
     const eligible=event.status==='submitted' && event.event_type!=='budgetTransfer' && event.financial_treatment!=='recoverableDeduction' && (event.relationship_type||'')!=='recovery';
     if(!eligible){await db.query('ROLLBACK');return fail(409,'Only an eligible Submitted contract-value Commercial Event can be forecast in the Variation Account.');}
     if(!event.package_id||!text(event.cost_code)){await db.query('ROLLBACK');return fail(409,'Commercial Event package and Cost Code authority is incomplete.');}
-    const pkg=(await db.query('SELECT id,development_id,cost_code FROM packages WHERE client_id=$1 AND id=$2 FOR NO KEY UPDATE',[clientId,event.package_id])).rows[0];
-    if(!pkg||text(pkg.cost_code)!==text(event.cost_code)){await db.query('ROLLBACK');return fail(409,'Commercial Event package or Cost Code authority has changed.');}
+    const pkg=(await db.query('SELECT id,development_id,cost_code,identity_basis FROM packages WHERE client_id=$1 AND id=$2 FOR NO KEY UPDATE',[clientId,event.package_id])).rows[0];
+    // PO-001 Slice 6: on a contractual package the item takes the Commercial Event's governed
+    // (server-owned, explicit) cost-code selection, validated against the development's codes;
+    // legacy packages keep the established package-code identity rule unchanged.
+    let ceCostCodeId=null;
+    if(pkg?.identity_basis==='contract'){
+      const selection=event.payload?.costCodeSelection;
+      const governed=selection?.provenance==='explicit'&&selection.costCodeId?await require('./variationCostCodeGovernance').resolveGovernedCode(db,{clientId,pkg,costCodeId:selection.costCodeId}):null;
+      if(!governed?.ok||require('./costCodeIdentity').costCodeKey(governed.costCode)!==require('./costCodeIdentity').costCodeKey(event.cost_code)){await db.query('ROLLBACK');return fail(409,governed&&!governed.ok?governed.message:'Confirm the Commercial Event cost code selection before forecasting it in the Variation Account.');}
+      ceCostCodeId=governed.costCodeId;
+    } else if(!pkg||text(pkg.cost_code)!==text(event.cost_code)){await db.query('ROLLBACK');return fail(409,'Commercial Event package or Cost Code authority has changed.');}
     const existing=(await db.query('SELECT id FROM package_variation_account_items WHERE client_id=$1 AND source_commercial_event_id=$2',[clientId,event.id])).rows[0];
     if(existing){await db.query('ROLLBACK');return fail(409,'This Commercial Event already has a Variation Account forecast.');}
     const reference=await allocateReference(db,clientId,pkg.id),value=money(forecast);
     const item=(await db.query(`INSERT INTO package_variation_account_items
-      (client_id,development_id,package_id,cost_code,variation_reference,description,current_qs_forecast,source_commercial_event_id,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [clientId,pkg.development_id,pkg.id,event.cost_code,reference,event.description,value,event.id,auth.userId,auth.membershipId,auth.providerUserId,auth.displayName])).rows[0];
+      (client_id,development_id,package_id,cost_code,variation_reference,description,current_qs_forecast,source_commercial_event_id,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name,cost_code_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+      [clientId,pkg.development_id,pkg.id,event.cost_code,reference,event.description,value,event.id,auth.userId,auth.membershipId,auth.providerUserId,auth.displayName,ceCostCodeId])).rows[0];
     await db.query(`INSERT INTO package_variation_account_forecast_history
       (client_id,variation_account_item_id,prior_qs_forecast,new_qs_forecast,reason,item_version,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
       VALUES($1,$2,NULL,$3,$4,1,$5,$6,$7,$8)`,[clientId,item.id,value,reason,auth.userId,auth.membershipId,auth.providerUserId,auth.displayName]);
@@ -225,7 +244,8 @@ async function updateChangeIdentity(clientId,id,body,auth){
   const sourceId=text(body.sourceCommercialEventId)||null,reason=text(body.reason);
   if(!reason)return fail(400,'A change identity reason is required.');
   const db=await pool.connect();try{await db.query('BEGIN');const lock=await lockedItem(db,clientId,id,body.version);if(lock.error){await db.query('ROLLBACK');return lock.error;}
-    if(sourceId){const ce=(await db.query(`SELECT id FROM commercial_events WHERE client_id=$1 AND package_id=$2 AND id=$3 AND COALESCE(relationship_type,'')<>'recovery'`,[clientId,lock.row.package_id,sourceId])).rows[0];if(!ce){await db.query('ROLLBACK');return fail(409,'Commercial Event change identity is not valid for this tenant/package.');}const existing=(await db.query('SELECT 1 FROM package_variation_account_items WHERE client_id=$1 AND source_commercial_event_id=$2 AND id<>$3',[clientId,sourceId,id])).rows[0];if(existing){await db.query('ROLLBACK');return fail(409,'Commercial Event change identity is already retained by another Variation Account item.');}}
+    if(sourceId){const ce=(await db.query(`SELECT id,event_number,cost_code,payload FROM commercial_events WHERE client_id=$1 AND package_id=$2 AND id=$3 AND COALESCE(relationship_type,'')<>'recovery' FOR SHARE`,[clientId,lock.row.package_id,sourceId])).rows[0];if(!ce){await db.query('ROLLBACK');return fail(409,'Commercial Event change identity is not valid for this tenant/package.');}
+      const conflict=await require('./variationCostCodeGovernance').linkedCommercialEventConflict(db,{clientId,event:ce,subject:{costCodeId:lock.row.cost_code_id,costCode:lock.row.cost_code},subjectLabel:`${lock.row.variation_reference}`});if(conflict){await db.query('ROLLBACK');return conflict;}const existing=(await db.query('SELECT 1 FROM package_variation_account_items WHERE client_id=$1 AND source_commercial_event_id=$2 AND id<>$3',[clientId,sourceId,id])).rows[0];if(existing){await db.query('ROLLBACK');return fail(409,'Commercial Event change identity is already retained by another Variation Account item.');}}
     if((lock.row.source_commercial_event_id||null)===(sourceId||null)){await db.query('ROLLBACK');return fail(400,'Change identity is unchanged.');}
     await db.query('UPDATE package_variation_account_items SET source_commercial_event_id=$3,version=$4,updated_at=NOW() WHERE client_id=$1 AND id=$2',[clientId,id,sourceId,lock.next]);
     await db.query(`INSERT INTO package_variation_account_change_identity_audit(client_id,variation_account_item_id,prior_commercial_event_id,new_commercial_event_id,reason,item_version,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[clientId,id,lock.row.source_commercial_event_id,sourceId,reason,lock.next,auth.userId,auth.membershipId,auth.providerUserId,auth.displayName]);

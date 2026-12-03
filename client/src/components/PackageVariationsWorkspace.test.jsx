@@ -34,6 +34,7 @@ vi.mock('../api/variationAccounts', () => ({
 vi.mock('./PackageCommercialEvents', () => ({ default: () => <div>CE workbench</div> }));
 vi.mock('./DirectVariationOrderPanel', () => ({ default: () => <div>VO workbench</div> }));
 vi.mock('./PackageVariationAccount', () => ({ default: ({ focusItemId }) => <div>VA workbench {focusItemId}</div> }));
+vi.mock('./PackageVariationGroups', () => ({ default: () => null }));
 vi.mock('./VariationOrderDrawer', () => ({
   default: ({ open, variationOrder }) => open ? <div role="dialog">Exact VO {variationOrder.id}</div> : null,
 }));

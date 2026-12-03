@@ -118,13 +118,15 @@ async function nextReference(db, clientId, packageId) {
   return `VA-${String(row.number).padStart(4, '0')}`;
 }
 
-async function createPendingItem(db, { clientId, packageId, pkg, cert, line, auth, reason }) {
+// PO-001 Slice 6: `attribution` ({ costCode, costCodeId }) is the governed canonical code for a
+// contractual package (variationCostCodeGovernance). Without it the legacy package code applies.
+async function createPendingItem(db, { clientId, packageId, pkg, cert, line, auth, reason, attribution = null }) {
   const reference = await nextReference(db, clientId, packageId);
   const item = (await db.query(`INSERT INTO package_variation_account_items
-    (client_id,development_id,package_id,cost_code,variation_reference,contractor_reference,description,current_contractor_value,current_qs_forecast,forecast_status,originating_certificate_id,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,'pending',$9,$10,$11,$12,$13) RETURNING *`,
-  [clientId, pkg.development_id, packageId, pkg.cost_code, reference, line.contractor_reference,
-    line.contractor_description, line.contractor_variation_value, cert.id, ...actor(auth)])).rows[0];
+    (client_id,development_id,package_id,cost_code,variation_reference,contractor_reference,description,current_contractor_value,current_qs_forecast,forecast_status,originating_certificate_id,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name,cost_code_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,'pending',$9,$10,$11,$12,$13,$14) RETURNING *`,
+  [clientId, pkg.development_id, packageId, attribution?.costCode || pkg.cost_code, reference, line.contractor_reference,
+    line.contractor_description, line.contractor_variation_value, cert.id, ...actor(auth), attribution?.costCodeId || null])).rows[0];
   await db.query(`INSERT INTO package_variation_account_contractor_positions
     (client_id,variation_account_item_id,contractor_value,contractor_reference,source_type,source_id,reason,item_version,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
     VALUES($1,$2,$3,$4,'application_line',$5,$6,1,$7,$8,$9,$10)`,
@@ -155,6 +157,7 @@ async function reconcileAndAssessInTransaction(db,clientId, packageId, certifica
 
     let item = null;
     let source = null;
+    let attribution = null;
     if (candidateId.startsWith('va:')) {
       item = (await db.query("SELECT * FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3 AND status='active' FOR UPDATE", [clientId, packageId, candidateId.slice(3)])).rows[0];
       if (!item) {  return fail(409, 'The selected variation is no longer available. Refresh and retry.'); }
@@ -163,10 +166,18 @@ async function reconcileAndAssessInTransaction(db,clientId, packageId, certifica
       const candidate = candidates.find(entry => entry.id === candidateId);
       if (!candidate || candidate.reviewRequired) {  return fail(409, candidate?.reviewReason || 'The selected commercial authority is no longer available.'); }
       source = candidate;
-      const sourceCode=(await db.query(source.sourceType==='variation_order_line'
-        ? 'SELECT l.cost_code FROM variation_order_lines l JOIN variation_orders vo ON vo.client_id=l.client_id AND vo.id=l.variation_order_id WHERE vo.client_id=$1 AND vo.package_id=$2 AND l.id=$3'
-        : 'SELECT COALESCE(ce.cost_code,p.cost_code) cost_code FROM commercial_events ce JOIN packages p ON p.client_id=ce.client_id AND p.id=ce.package_id WHERE ce.client_id=$1 AND ce.package_id=$2 AND ce.id=$3',[clientId,packageId,source.sourceId])).rows[0]?.cost_code;
-      if(!sourceCode||!sameCostCodeIdentity(sourceCode,pkg.cost_code))return fail(409,'Formal source and package VA liability have incompatible Cost Code attribution. Cross-code reconciliation requires governed allocation.');
+      const sourceRow=(await db.query(source.sourceType==='variation_order_line'
+        ? 'SELECT l.cost_code, l.cost_code_id FROM variation_order_lines l JOIN variation_orders vo ON vo.client_id=l.client_id AND vo.id=l.variation_order_id WHERE vo.client_id=$1 AND vo.package_id=$2 AND l.id=$3'
+        : "SELECT COALESCE(ce.cost_code,p.cost_code) cost_code, CASE WHEN ce.payload->'costCodeSelection'->>'provenance'='explicit' THEN ce.payload->'costCodeSelection'->>'costCodeId' END cost_code_id FROM commercial_events ce JOIN packages p ON p.client_id=ce.client_id AND p.id=ce.package_id WHERE ce.client_id=$1 AND ce.package_id=$2 AND ce.id=$3",[clientId,packageId,source.sourceId])).rows[0];
+      const sourceCode=sourceRow?.cost_code;
+      if(pkg.identity_basis==='contract'){
+        // PO-001 Slice 6: on a contractual package the VA liability takes the formal source's own
+        // governed canonical code, never the package display code.
+        const sole=!sourceRow?.cost_code_id&&source.sourceType==='commercial_event'?await require('./variationCostCodeGovernance').attributionForNewItem(db,{clientId,pkg,costCodeId:null}):null;
+        const governed=sourceRow?.cost_code_id?await require('./variationCostCodeGovernance').resolveGovernedCode(db,{clientId,pkg,costCodeId:sourceRow.cost_code_id}):sole;
+        if(!sourceCode||!governed?.ok||!sameCostCodeIdentity(sourceCode,governed.costCode))return fail(409,governed&&!governed.ok?governed.message:'The formal source has no governed cost code on this multi-code package. Confirm its cost code before assessing it.');
+        attribution=governed;
+      } else if(!sourceCode||!sameCostCodeIdentity(sourceCode,pkg.cost_code))return fail(409,'Formal source and package VA liability have incompatible Cost Code attribution. Cross-code reconciliation requires governed allocation.');
       const column = source.sourceType === 'commercial_event' ? 'commercial_event_id' : 'variation_order_line_id';
       const representedIds = (await db.query(`SELECT DISTINCT a.variation_account_item_id
         FROM package_variation_account_authority_allocations a
@@ -182,7 +193,11 @@ async function reconcileAndAssessInTransaction(db,clientId, packageId, certifica
       item = represented[0] || null;
       if(item&&!sameCostCodeIdentity(item.cost_code,sourceCode))return fail(409,'Existing VA and formal source Cost Code attribution require reconciliation before assessment.');
     }
-    if (!item) item = await createPendingItem(db, { clientId, packageId, pkg, cert, line, auth, reason: source ? `Created internally for ${source.reference}` : 'Created from an unapproved application variation' });
+    if (!item && !source && pkg.identity_basis === 'contract') {
+      attribution = await require('./variationCostCodeGovernance').attributionForNewItem(db, { clientId, pkg, costCodeId: body.costCodeId });
+      if (!attribution.ok) return fail(attribution.status, attribution.message);
+    }
+    if (!item) item = await createPendingItem(db, { clientId, packageId, pkg, cert, line, auth, attribution, reason: source ? `Created internally for ${source.reference}` : 'Created from an unapproved application variation' });
 
     if (source) {
       const column = source.sourceType === 'commercial_event' ? 'commercial_event_id' : 'variation_order_line_id';

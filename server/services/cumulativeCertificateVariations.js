@@ -96,7 +96,13 @@ async function save(clientId,packageId,certificateId,body,auth){
    // Create the claim before its VA so contractor provenance references a real line.
    line=(await db.query(`INSERT INTO subcontract_payment_application_variation_lines(client_id,application_id,package_id,contractor_reference,contractor_description,contractor_variation_value,previous_claim,current_claim,cumulative_claim,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name) VALUES($1,$2,$3,$4,$5,$6,0,$6,$6,$7,$8,$9,$10) RETURNING *`,[clientId,c.app.id,packageId,seedLine.contractor_reference,description,cumulativeClaim,...actor(auth)])).rows[0];
    if(body.sourceCandidateId){const matched=await workflow.reconcileAndAssessInTransaction(db,clientId,packageId,certificateId,c.app.id,line.id,{candidateId:body.sourceCandidateId,skipAssessment:true,currentAssessment:0,basis:'Canonical formal source linkage'},auth);if(!matched.ok)throw error(matched.status,matched.message);item=(await db.query('SELECT * FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3',[clientId,packageId,matched.variationAccountItemId])).rows[0];}
-   else item=await workflow.createPendingItem(db,{clientId,packageId,pkg,cert:c.cert,line,auth,reason:'Recorded during cumulative certificate assessment'});
+   else{
+    // PO-001 Slice 6: governed canonical attribution for a new variation on a contractual package
+    // (explicit selection when the package spans several codes); legacy packages are unchanged.
+    const attribution=await require('./variationCostCodeGovernance').attributionForNewItem(db,{clientId,pkg,costCodeId:body.costCodeId});
+    if(!attribution.ok)throw error(attribution.status,attribution.message);
+    item=await workflow.createPendingItem(db,{clientId,packageId,pkg,cert:c.cert,line,auth,attribution:attribution.legacy?null:attribution,reason:'Recorded during cumulative certificate assessment'});
+   }
   }
   const previousCertified=originalRow?originalRow.previousCertified:(await integrity.loadPositions(db,clientId,packageId)).assertPosition('va',item.id,c.cert.certificate_number).previousCertified;
   const previousClaim=originalRow?.previousClaim??0;

@@ -195,3 +195,15 @@ for (const item of SCENARIOS.filter((entry) => entry.status === 'partial')) {
 test('TEST-002 inventory covers S1–S29 exactly once', () => {
   assert.deepEqual(SCENARIOS.map((item) => item.id), Array.from({ length: 29 }, (_, index) => `S${index + 1}`));
 });
+
+test('TEST-002 executable scenarios name the suites that exercise them, and those suites exist', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const item of SCENARIOS.filter((entry) => entry.status === 'executable' && entry.suite)) {
+    for (const file of item.suite.split(';').map((name) => name.trim())) {
+      assert.ok(fs.existsSync(path.join(__dirname, file)), `${item.id} names ${file}, which does not exist`);
+    }
+  }
+  assert.deepEqual(SCENARIOS.filter((entry) => entry.slice === 6).map((entry) => [entry.id, entry.status]),
+    [['S5', 'executable'], ['S6', 'executable'], ['S7', 'executable'], ['S8', 'executable'], ['S11', 'executable'], ['S26', 'executable'], ['S27', 'executable'], ['S28', 'executable'], ['S29', 'executable']]);
+});

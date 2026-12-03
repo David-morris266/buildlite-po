@@ -6,7 +6,7 @@ Read this section first. Entries below it are dated history. The current priorit
 
 **Previous baseline.** Branch `buildlite-V1-1` at `bf96766130571cea06258203feb8eea9625aacc0` (Phase 3) was the authorised baseline until `068a935` was deployed on 2 December 2026. Product Owner reports it deployed on Render (manual commit selection) and Netlify (manual publication); `buildlite_pilot` migration frontier **075**. Hosting controls are unchanged (see below and Operations Manual section 8).
 
-**Deployed baseline (2 December 2026).** The Product Owner deployed `buildlite-V1-1` at `068a9354053d89ddb9a24b29c93cd2245db5f02d` (PO-001 Slices 0–2, Category A, no migration). It is now the current authorised development and deployed baseline; migration frontier remains **075**. PO-001 Slice 3 (migration 076) was accepted by Codex final GO and committed and pushed on 2 December 2026. Slice 4 (migration 077) was accepted by Codex final GO and committed and pushed at `4e890f4` on 2 December 2026. Neither is deployed, and no hosted migration is authorised. **PO-001 Slice 5** (multi-cost-code certificate attribution, no migration) was accepted by Codex final GO and committed and pushed on 2 December 2026 (addendum §16, §16.7, §16.8). Codex's two P1 findings and the later reporting-row identity defect are resolved. None of Slices 3–5 is deployed. **Next development assignment (not commenced):** PO-001 Slice 6, multi-cost-code variation grouping and governed Variation Account and payment-discovered attribution, with planned migration 078. It starts only on its separate implementation prompt.
+**Deployed baseline (2 December 2026).** The Product Owner deployed `buildlite-V1-1` at `068a9354053d89ddb9a24b29c93cd2245db5f02d` (PO-001 Slices 0–2, Category A, no migration). It is now the current authorised development and deployed baseline; migration frontier remains **075**. PO-001 Slice 3 (migration 076) was accepted by Codex final GO and committed and pushed on 2 December 2026. Slice 4 (migration 077) was accepted by Codex final GO and committed and pushed at `4e890f4` on 2 December 2026. Neither is deployed, and no hosted migration is authorised. **PO-001 Slice 5** (multi-cost-code certificate attribution, no migration) was accepted by Codex final GO and committed and pushed on 2 December 2026 (addendum §16, §16.7, §16.8). Codex's two P1 findings and the later reporting-row identity defect are resolved. None of Slices 3–5 is deployed. **PO-001 Slice 6 (3 December 2026): accepted by Codex final GO and committed and pushed on `buildlite-V1-1` (addendum §17.14).** All independent findings are resolved: cross-code CE linkage, revised allocation reconciliation, uncertain-save payload preservation, form identity, asynchronous operation ownership and retry-attempt ownership (§17.9–§17.13). Codex's final runs were five focused client suites 73/73 and `PackageVariationGroups` 37/37, both exiting 0. **Next assignment: PO-001 Slice 7A, under its separate implementation prompt (not started).** Slice 6 delivers multi-cost-code variation grouping and governed Variation Account and payment-discovered attribution, with migration 078 (Category B, additive) (addendum §17). 078 has run only on the guarded local test database. Nothing is deployed (hosted `068a935`, frontier 075; development frontier 078), and activation is off.
 
 **Hosted infrastructure (1 December 2026 housekeeping, Product Owner-reported).** Main is the only hosted environment: Render project BuildLite - Production (`buildlite-pilot-api` and `buildlite-pilot-db`, Frankfurt, database `buildlite_pilot`), Netlify `app.buildlite.co.uk` (manual publication), the main Clerk application, and the existing Resend notice configuration. The JB Homes demo environment, the Oregon `buildlite-po` services and database, the original Netlify PO application, the demo Clerk application and the demo DNS records are permanently retired; ten Cloudflare DNS records remain. API health, sign-in and Welford Road operation were confirmed afterwards. No GitHub branches were deleted. Inventory: Operations Manual §3.
 
@@ -81,7 +81,7 @@ Read this section first. Entries below it are dated history. The current priorit
   - Not deployed; activation is off.
   - **Outstanding release and pre-activation requirements (all retained):**
     - client contractual package identity and financial parity (Slice 7);
-    - complete governed Variation Account and payment-discovered attribution (Slice 6, migration 078);
+    - complete governed Variation Account and payment-discovered attribution (Slice 6, migration 078; implemented locally, awaiting review — see below);
     - governed recovery attribution in hosted data;
     - capability-aware rollback (S25);
     - a MANDATORY guarded read-only hosted certificate-history inventory before deploying the new rounding methodology (not started);
@@ -89,6 +89,59 @@ Read this section first. Entries below it are dated history. The current priorit
     - actual browser acceptance of the Slice 5 certificate breakdown;
     - the remaining TEST-002 acceptance scenarios;
     - full end-to-end independent hosted UAT.
+  **Slice 6 (multi-cost-code variation grouping and governed VA / payment-discovered attribution, migration 078 Category B) was implemented locally. After Codex STOP and the authorised corrections (§17.9–§17.13), it received Codex final GO and was committed and pushed on 3 December 2026** (addendum §17, §17.14).
+  - **One contractor variation, entered once.** A permanent group (`CV-xxxx`) expands to permanent Variation Account lines. Each line has an explicit, immutable canonical cost code; the group total adds no exposure, authority or certification.
+  - **Distinct facts.** Claim, QS forecast, assessment, commitment and certification stay distinct. Claim-only saves create no assessment.
+  - **Allocation.** A claim is allocated by contractor breakdown, QS allocation (with reason) or a pro-rata proposal, which must be deliberately accepted or amended with a reason. The proposal uses integer pence, largest remainder and ties by line order, and its provenance is frozen.
+  - **Governed codes.** Codes are governed through the order, the development budget or CVR membership. Codes outside the development go through governed onboarding.
+  - **Atomic save.** The save is atomic and idempotent, with stale and concurrency protection. Item-level certificate evidence (`certificate_attribution_sources_v2`) replaces the Slice 5 multi-code VA/PD blocker only where governed evidence exists.
+  - **TEST-002.** S5–S8, S11 and S26–S29 are executable and passing (S29: effective PA on VA-0032 = £7,000). S25 remains Slice 7.
+  - **Verification:** targeted sequential regression (32 files: VA, PA, CVR close and exposure, certificate VO lines, all PO-001 suites, TEST-002) 437 tests, 434 passed, 0 failed, 3 later-slice todos; Slice 6 grouping suite 11/11, pro-rata 8/8; client 43/43 for the grouping panel and VA workspace (4 further client failures in two untouched suites reproduce identically on the baseline code and are pre-existing TEST-003)
+  - **Browser.** The panel was browser-checked through a local-only, removed harness (the real component with a fetch shim). Real-application browser acceptance stays a pre-activation requirement.
+  - **Product Owner decisions A–D resolved (addendum §17.8):**
+    - A: development cost-code membership is the allocation gate, and zero-budget codes are permitted;
+    - B: `manual_reconciliation` positions are accepted, with the basis frozen in the allocation set;
+    - C: canonical code `5510` is accepted, with descriptions shown in the QS UI;
+    - D: per-VO-line CVR commitment is accepted.
+  - **Codex STOP corrections (addendum §17.9), each reproduced on the pre-correction code first:**
+    - **P1:** a Commercial Event link can no longer move exposure to another cost code. Canonical-id compatibility is enforced on VA creation, change identity, linked-draft re-coding, group adoption and payment-discovered regularisation. A persisted contradictory link is contained by a CVR blocker and never moved.
+    - **P2a:** a revised claim needs a complete allocation across every line (an explicit 0 is allowed). Current positions reconcile to the current claim, and superseded positions are labelled.
+    - **P2b:** an uncertain client save retries the exact original payload and request ID, and later edits are kept and saved afterwards as a new operation.
+    - No migration change.
+  - **Corrections verification:** Server: targeted sequential regression (26 files: VA, CE routes, CVR change and variation exposure, certificate workflow and assessments, PD, all PO-001 suites, TEST-002): 324 tests, 320 passed, 1 failed, 3 Slice 7 todos. The failure was S27's zero-basis refusal: the new P2a completeness check ran before `pro-rata-unavailable`. The check now runs after the pro-rata checks, and the grouping, linked-attribution and pro-rata suites were rerun: 31/31. After the targeted run, `cvrVariationExposureLifecycleDb.test.js` had re-applied the pre-078 function bodies and three triggers were left disabled (the pre-existing hygiene finding in §17.6). Both were restored and re-verified before and after the rerun. Client 48/48.
+  - **Outstanding TEST-002 (Slice 7; not passing):** S25 capability-aware rollback, S4 remaining combined credit workflow, S24 activation and API-bypass completion.
+  - **MANDATORY pre-activation (Slice 7):** a direct payment-application multi-code allocation interface. A QS must be able to enter and allocate a contractor variation within the payment certificate workflow, without leaving the certificate or creating a mandatory Commercial Event.
+  - **Pre-activation and release requirements retained:**
+    - client contractual identity and parity;
+    - complete governed attribution;
+    - the direct payment-application allocation interface;
+    - governed recovery attribution;
+    - capability-aware rollback;
+    - the mandatory guarded read-only hosted certificate-history inventory (to include a count of cross-code linked VA/CE pairs);
+    - browser acceptance of the Slice 4 disclosures and the Slice 5 breakdown;
+    - integrated Variation Account browser acceptance;
+    - full independent hosted UAT.
+  - CE-003 remains a launch requirement, with discovery after PO-001.
+  - **Codex re-review (addendum §17.11):**
+    - P1 and P2a are accepted (grouping, linked attribution and pro-rata 31/31; client 34/34; triggers and 078 markers intact).
+    - The remaining P2 (switching forms during an unresolved save let recovery attach variation B to A's group) is corrected:
+      - recovery is bound to its originating form and package;
+      - starting or opening another variation, and cancelling, are blocked until the save is confirmed;
+      - edits to the same form are kept;
+      - late responses cannot touch another form;
+      - the unresolved save registers with the existing unsaved-change protection and `beforeunload`, and is kept in session storage so it can be recovered after a reload.
+    - Client: `PackageVariationGroups` 19/19, and 55/55 with the VA workspace and unsaved-change suites. No server or migration change.
+  - **Codex re-review (addendum §17.12):**
+    - The form-switching correction is accepted (19/19; five client suites 44/44).
+    - The remaining P2 (A's delayed original success, after A was recovered, cleared B's stored recovery and unlocked Save while B was in flight) is corrected under one invariant: an asynchronous operation may only modify or clear recovery state it still owns (durable request ID, with package and form identity). Storage writes and removal are conditional on the stored request ID; pending, busy, rebasing and navigation protection change only for the owner (busy and pending only for its latest attempt).
+    - Client: `PackageVariationGroups` 28/28 (9 new deterministic race tests, 7 of which fail on the pre-correction component); 64/64 with the neighbouring suites. No server or migration change.
+  - **Codex re-review (addendum §17.13):**
+    - The A/B late-response correction is accepted.
+    - The remaining defect (the original attempt's delayed 409 ended the operation while a newer identical retry was in flight, clearing storage and permitting a fresh submission) is corrected: a definite refusal ends the operation only for the latest attempt; recorded or replayed evidence from any attempt stays authoritative; stale refusals change nothing and the operation stays recoverable.
+    - Client: `PackageVariationGroups` 37/37 (9 new deterministic attempt-race tests, 3 of which fail on the pre-correction path); five focused suites 73/73 with exit code 0 and no unhandled errors. The earlier 64/64 run had exited with code 1 (an unconfigured save mock in a test, now fixed). No server or migration change.
+  - **Mandatory release requirements (added 3 December 2026):**
+    - The dormant VO branch of payment-discovered regularisation (exported, with no route or caller) must enforce canonical cost-code compatibility before it is exposed or activated.
+    - The guarded read-only hosted inventory must include contradictory CE/VA cost-code linkages alongside the historical certificate evidence.
 - **Wave C3** remains PAUSED pending a targeted assessment of its outstanding scope. **Slice 4** (Pay Less and exceptional pre-approval notice authority, CERT-009) remains outstanding and is required before BuildLite offers a complete automated contractual notice solution; it need not prevent a controlled pilot using appropriate existing manual contractual workflows. **Notice dispatch** remains suspended (platform and company).
 - **Proactive contra charging and commercial recovery (CE-003, recorded 2 December 2026): a significant core commercial requirement.** The Product Owner is concerned that a fundamental part of BuildLite's original Commercial Events philosophy may have been lost or weakened. That philosophy is to prompt the QS, whenever additional expenditure or a variation arises, to ask "Whose fault is it, and can we recover the cost?" and so actively protect development margin, rather than merely record deductions.
 
