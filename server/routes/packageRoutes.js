@@ -5,7 +5,7 @@
 const express = require("express");
 const { isDbConfigured } = require("../db");
 const { getActiveClient } = require("../services/activeClient");
-const { requirePermission, requireAnyPermission, actorFromAuth } = require('../auth/authorization');
+const { requirePermission, requireAnyPermission, actorFromAuth, hasPermission } = require('../auth/authorization');
 const { PERMISSIONS } = require('../auth/permissions');
 const {
   findPackageById,
@@ -43,10 +43,10 @@ const certificateVariations = require('../services/certificateVariationWorkflow'
 
 const router = express.Router();
 
-// PO-001 Slice 7A: read-only contractual-package activation state for the tenant, so the order
-// form can offer a deliberate join only when the server would accept one. There is no write
-// route: activation remains a governed service-level change (Slice 7B), and approval re-reads it
-// transactionally regardless of what the client was shown.
+// PO-001 Slice 7A/7B: contractual-package activation state for the tenant, so the order form can
+// offer a deliberate join only when the server would accept one. Approval re-reads activation
+// transactionally regardless of what the client was shown. A holder of company_settings.manage
+// also receives the attributable activation history and can activate or suspend (Slice 7B).
 router.get('/contract-activation', async (req, res) => {
   try {
     if (!isDbConfigured()) return res.status(500).json({ message: 'Database not configured' });
@@ -55,9 +55,49 @@ router.get('/contract-activation', async (req, res) => {
     const { pool } = require('../db');
     const activation = await require('../services/contractPackageIdentity').getActivation(pool, clientId);
     res.set({ 'Cache-Control': 'no-store' });
-    return res.json({ enabled: activation.enabled === true });
+    const canManage = hasPermission(req.buildliteAuth, PERMISSIONS.COMPANY_SETTINGS_MANAGE) && String(req.buildliteAuth?.clientId) === String(clientId);
+    if (!canManage) return res.json({ enabled: activation.enabled === true });
+    const history = await require('../services/contractPackageIdentity').listActivationHistory(pool, clientId);
+    return res.json({ enabled: activation.enabled === true, canManage: true, history });
   } catch (error) {
     return res.status(500).json({ message: 'Failed to read contractual package activation.' });
+  }
+});
+
+// PO-001 Slice 7B: governed activation and suspension. Tenant-scoped to the authenticated
+// company; the actor comes from authentication, never from the body. Suspension stops new
+// contractual accounts and joins only; existing contractual records keep their interpretation.
+router.post('/contract-activation', requirePermission(PERMISSIONS.COMPANY_SETTINGS_MANAGE), async (req, res) => {
+  try {
+    if (!isDbConfigured()) return res.status(500).json({ message: 'Database not configured' });
+    const { pool } = require('../db');
+    const result = await require('../services/contractPackageIdentity').changeActivation(pool, req.buildliteAuth, req.body || {});
+    res.set({ 'Cache-Control': 'no-store' });
+    return res.status(201).json({ ...result, canManage: true });
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.status ? error.message : 'Failed to change contractual package activation.', reason: error.reason });
+  }
+});
+
+// PO-001 Slice 7B: the governed cost codes of a contractual subcontract account, for deliberate
+// recovery attribution (a multi-code account requires an explicit QS selection among these).
+router.get('/:packageId/account-cost-codes', requirePermission(PERMISSIONS.COMMERCIAL_READ), async (req, res) => {
+  try {
+    const active = await getActiveClient();
+    if (!active) return res.status(404).json({ message: 'No active client set' });
+    const { pool } = require('../db');
+    const account = await require('../services/contractAccountCostCodes').accountCostCodes(pool, active.id, req.params.packageId);
+    // Non-recovery events on a multi-code account choose from the development's established codes
+    // (Product Owner decision C); recoveries choose from the account's own codes.
+    let developmentCodes = [];
+    if (account.multiCode) {
+      const dev = (await pool.query('SELECT development_id FROM packages WHERE client_id=$1 AND id=$2', [active.id, req.params.packageId])).rows[0];
+      developmentCodes = (await require('../services/developmentEstablishedCostCodes').establishedCodes(pool, active.id, dev?.development_id))
+        .map((code) => ({ costCodeId: code.costCodeId, code: code.code, label: code.label, active: true }));
+    }
+    return res.json({ contract: account.contract, multiCode: account.multiCode, codes: account.codes, developmentCodes });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to load the subcontract account cost codes.' });
   }
 });
 
@@ -245,7 +285,7 @@ router.post("/:packageId/payment-applications/:applicationId/link", requirePermi
   }
 });
 
-const variationResult=(res,result)=>result.ok?res.status(result.status||200).json(result.line?{line:result.line,itemId:result.itemId}:result):res.status(result.status).json({message:result.message});
+const variationResult=(res,result)=>result.ok?res.status(result.status||200).json(result.line?{line:result.line,itemId:result.itemId,...(result.replayed?{replayed:true}:{})}:result):res.status(result.status).json({message:result.message,...(result.code?{code:result.code}:{})});
 router.get('/:packageId/payment-applications/:applicationId/variation-lines',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_VIEW),async(req,res)=>{try{const active=await getActiveClient();variationResult(res,await applicationVariations.listLines(active.id,req.params.packageId,req.params.applicationId,req.buildliteAuth));}catch(error){res.status(error.status||500).json({message:error.message||'Failed to load application variations.'});}});
 router.post('/:packageId/payment-applications/:applicationId/variation-lines',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_CREATE),async(req,res)=>{try{const active=await getActiveClient();variationResult(res,await applicationVariations.addLine(active.id,req.params.packageId,req.params.applicationId,req.body||{},req.buildliteAuth));}catch(error){res.status(error.status||500).json({message:error.message||'Failed to record application variation.'});}});
 router.post('/:packageId/payment-applications/:applicationId/variation-lines/:lineId/match',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_CREATE),async(req,res)=>{try{const active=await getActiveClient();variationResult(res,await applicationVariations.matchLine(active.id,req.params.packageId,req.params.applicationId,req.params.lineId,req.body.variationAccountItemId,req.buildliteAuth));}catch(error){res.status(error.status||500).json({message:error.message||'Failed to match application variation.'});}});

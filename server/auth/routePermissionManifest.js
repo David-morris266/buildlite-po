@@ -10,6 +10,7 @@ const CRITICAL_ROUTE_PERMISSIONS = Object.freeze({
   'PUT /api/po/suppliers/:id': `${P.PO_EDIT}|${P.TENANT_CONFIGURE}`,
   'POST /api/po/suppliers/:id/approve': `${P.PO_APPROVE}|${P.TENANT_CONFIGURE}`,
   'POST /api/packages/materialise': P.PO_APPROVE,
+  'POST /api/packages/contract-activation': P.COMPANY_SETTINGS_MANAGE,
   'POST /api/packages/materialise-from-po/:poNumber': P.PO_APPROVE,
   'POST /api/commercial-events/import': P.CE_APPROVE,
   'POST /api/commercial-events': P.CE_CREATE,

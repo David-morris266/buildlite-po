@@ -1781,3 +1781,115 @@ Register item PO-001. Detailed evidence is in [PO-001 Design Addendum §18.10](.
 - **Committed and pushed** on `buildlite-V1-1` (48 files). Not deployed: hosted `068a935`, frontier 075; development frontier 079 (Category B). Activation off.
 - **Next assignment: Slice 7B (not started):** application variation entry UI; complete multi-code payment-application workflow; governed recovery attribution; S4 combined credit; S24 including legacy-to-contract transitions; S25 rollback through 079; remaining integrated browser acceptance.
 - **Release requirements retained:** hosted certificate-history inventory before the rounding methodology deploys; CE/VA linkage inventory; controlled migration and deployment; full hosted Valhalla UAT. The VO regularisation branch stays unexposed. CE-003 remains a launch requirement (discovery after PO-001). Master Improvement Register v1.1 and all improvement IDs are unchanged.
+
+## 3 December 2026: PO-001 Slice 7B workflow completion and release readiness (local, uncommitted in main, awaiting Codex review)
+
+Register item PO-001 (TEST-002 S4, S24, S25). Detailed evidence is in [PO-001 Design Addendum §19](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+- **Baseline** `e7c17da`. **No migration** (development frontier 079; 076–079 Category B). Not committed, not deployed; hosted `068a935` at frontier 075. Activation off; both notice-dispatch suspensions enabled; Wave C3 paused.
+- **Delivered:**
+  - Draft-certificate application variation entry (record, then reconcile or group, with awaiting, matched or grouped state);
+  - governed explicit recovery attribution on multi-code accounts (account-code picker, no silent display code, 409 outside the account, actionable "not confirmed" message);
+  - a permissioned, attributed and tenant-isolated activation and suspension control (Company › Subcontract Accounts);
+  - a read-only capability-aware rollback inventory through 079.
+- **TEST-002:** S4, S24 and S25 are executable and passing. `test002CommercialIntegrity` 13/13 with 0 todos.
+  - S4 literals: Certificate 3 gross 151,000, retention 7,550, net 143,450; cumulative 712,000.
+  - S4 combined continuation: gross 9,000, recovery −3,000, retention 450, net 5,550.
+- **Local browser acceptance** (real client and API, guarded `buildlite_test`, no email): A, B, C, F, H (attribution), I, J, K, L and the activation controls passed.
+  - CV27 £18,500 was grouped into CV-0001 (5510 6,500 / 5530 9,000), giving assessment £115,500, retention £5,775 and net £109,725. The claim counts once.
+  - Locked record, PDF PC-1 and CVR by code agree.
+  - D, E and G are covered by the DB suites only.
+  - Two defects found and corrected: the entry-table refresh, and the CE mapper dropping `costCodeSelection`.
+- **Observations:**
+  - Baseline gap since `9b0600f`: no Draft-certificate recovery inclusion through the UI (CE-003's entry mechanism; not restored).
+  - A Draft recovery is shown as "Approved" in the register (presentation only).
+  - The display code appears in the approval queue and the PDF header.
+  - Grouping is offered on single-code accounts.
+- **Verification:**
+  - Server PO-001/TEST-002 166/166; wider regression 325/325; all exit 0; markers unchanged.
+  - Client: no new failures (7 baseline, 1 environmental).
+  - Fixtures removed by a guarded cleanup.
+- **Slice 7C plan** (plan only): addendum §19.10. **Product Owner decisions:** addendum §19.11.
+- CE-003 remains a launch requirement. Master Improvement Register v1.1 is unchanged (no new IDs).
+
+### 3–4 December 2026: PO-001 Slice 7B final bounded completion (local, uncommitted in main, awaiting Codex review)
+
+Detail: [PO-001 Design Addendum §19.11–§19.12](../design/PO-001_Design_Addendum_01_Dec_2026.md). This supersedes the observations above.
+
+- **Product Owner decisions:**
+  - A: activation stays under `company_settings.manage`, held only by `admin` and `commercial_director` (pinned by a test).
+  - B: a multi-code recovery must have an explicit account code before submission. Submit and approve return 409 `commercial-event-cost-code-required`. The certification-stage check is retained.
+  - C: a non-recovery CE on a multi-code account needs a deliberate code from the development-established codes before submission. Single-code is unchanged; no CE-003.
+  - D: recovery inclusion in a Draft certificate is restored.
+- **Recovery workflow:**
+  - An editable deductions panel in Draft Stage 3 shows eligible approved recoveries, each with its CE, cost code, previously recovered and remaining amounts.
+  - Deliberate add, amend and remove through the existing `commercialLines` save. The server validates eligibility, sign, duplicates and remaining limits.
+  - Separate gross and recovery schedules and combined CVR attribution are unchanged.
+  - Draft-only mutation; frozen locked evidence.
+- **Presentation:**
+  - Draft recovery status is shown truthfully.
+  - "Subcontract account spanning N cost codes: …" in the Payment Approval queue, the release worklist and the document header.
+  - Grouping is offered only on multi-code accounts.
+  - Browser defects fixed: Edit draft for Draft recoveries; the signed value on recovery edit; the blank recovery reference on the document.
+- **Browser acceptance** (guarded `buildlite_test`, real client and API, no simulated financial responses; seed run I9IR):
+
+| Scenario | Expected | Actual |
+|---|---|---|
+| A recovery deduction (CE-0005, £3,000 on 5520) | Gross £115,500; recovery £3,000; retention £5,775; net £106,725 | Same, frozen at lock; PDF and Payment Approval agree |
+| A gross by code | 5510 £66,500; 5520 £40,000; 5530 £9,000 | Same |
+| A combined by code | 5510 £66,500; 5520 £37,000; 5530 £9,000; total £112,500 | Same (frozen schedule and CVR P01 storyboards) |
+| A duplicate / limit | Cannot deduct beyond the remaining amount | £3,500 refused; API duplicate and over-limit lines 400; Certificate 2 offers nothing; CE-0005 Closed / Fully recovered |
+| B pro-rata £10,000 over three equal forecasts | 3,333.34 / 3,333.33 / 3,333.33 | Same; saved only after deliberate acceptance |
+| C matrix extension after joined order (£20,000 on 5510) | Reconciled; total £2,020,000 | Same |
+| D valuation-basis change (£200,000 → £190,000 after £6,500 certified; moved to 5%) | Disclosure −£325; movement £3,000 | Same; frozen `valuationBasisChange` on lock |
+| Certificate 2 | Gross £7,500 (5510 £5,000; 5520 £1,500; 5530 £1,000); retention £375; net £7,125 | Same |
+
+- **Tests:**
+  - Server: 21 targeted suites 381/381, then 111/111 after the final fixes; all exit 0; markers unchanged.
+  - Client focused: 118/118, plus consumer suites 110/110; Vite build exit 0.
+  - Remaining client failures are the recorded baseline.
+- **Fixtures** removed by a guarded cleanup. Activation is suspended and the tenant has no activation events. No email was sent.
+- **Limitations:**
+  - "Recoveries: £-…" sign formatting (pre-existing).
+  - A leading "/" in the PDF header when a package has no description (pre-existing).
+  - The recovery table scrolls at narrow width.
+  - The CVR storyboard commitment group lists whole-order records per code (pre-existing).
+- **Retained for 7C:** hosted read-only inventory; CE/VA linkage inventory; the missing-versus-contradictory interpretation; the 076→079 sequence; backup; matching API and client deployment; capability-aware rollback; separate activation approval; independent Valhalla UAT.
+- Master Improvement Register v1.1 is unchanged (no new IDs). No migration, commit, push, hosted access or deployment.
+
+### 4 December 2026: PO-001 Slice 7B Codex STOP, targeted P1/P2 corrections (local, uncommitted in main, awaiting Codex review)
+
+Detail: [PO-001 Design Addendum §19.13](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+- **Accepted by Codex (not reopened):** ownership; recovery attribution and workflow; S4; S24; the browser evidence. The figures were gross £115,500, recovery £3,000, retention £5,775, net £106,725; combined 5510 £66,500 / 5520 £37,000 / 5530 £9,000; S4 Certificate 3 £151,000 / £143,450 and Certificate 4 £9,000 / £3,000 / £5,550. The `commercialEventVariationAccountForecast` ×2 failures are confirmed baseline.
+- **P1, reproduced then corrected:**
+  - Before: CV27 was recorded twice on one application and both lines grouped, so £31,000 was assessed for £15,500.
+  - After: 409 on the second CV27; concurrent attempts 201/409/409 with one line; £15,500. Later applications may carry revised cumulative claims. The same reference is allowed on another package; tenants are isolated.
+  - A request-ID replay returns the original line, and a changed payload returns 409. On the client, 502/503/504 and network errors keep the exact operation for retry, and 4xx is definite.
+- **P2, reproduced then corrected:**
+  - Before: an enabled clean tenant was reported as supporting rollback to 068a935.
+  - After: refused, naming the activation. The suspended-with-history mode states its operational position. Pending intent and capabilities still refuse. Evidence gaps fail closed; the decision is database-wide.
+- **Tests:** Server: 10 focused suites run sequentially, 204/204, all exit 0. po001VariationGrouping 39/39 (after the Slice 7A fixture adaptation below; the first run was 38/1 on that fixture alone); applicationVariationReconciliation 5/5; existingVaApplicationClaim 4/4; paymentAuthorityCombinedApproval 95/95; cumulativeVariationPermissions 3/3; paymentNoticePreparation 5/5; test002CommercialIntegrity 13/13; variationAccountCertificateAssessment 4/4; variationAssessmentSaveContract 5/5; po001CertificateAttribution 31/31. The unmodified teardown of variationAccountCertificateAssessment leaves four user triggers disabled; they were re-enabled on buildlite_test and the markers match the pre-run state. Client: 15/15 and 99/99; build exit 0. Markers unchanged; no migration.
+- The CVR storyboard commitment-group observation stays a presentation/UAT item (CVR-007 family).
+- The mandatory 7C gates are unchanged, with rollback now activation-aware. CE-003 remains a launch requirement. Master Improvement Register v1.1 is unchanged.
+
+### 4 December 2026: PO-001 Slice 7B Codex STOP, ownership, reference and rollback-quiescence correction (local, uncommitted in main, awaiting Codex review)
+
+Detail: [PO-001 Design Addendum §19.14](../design/PO-001_Design_Addendum_01_Dec_2026.md). Codex independently accepted the server P1/P2 corrections (§19.13).
+- **Client ownership:** Codex's delayed-success race was reproduced (B's fields cleared by A's late success) and corrected with the Slice 6 operation/attempt ownership model. A's late success, uncertain outcome or refusal now leaves B intact.
+- **References:** surrounding whitespace and case are ignored; inner whitespace is significant (`CV 27` ≠ `CV  27`). The same rule applies on both server creation paths and the client.
+- **Rollback:** an incompatible-version rollback requires an enforced write-quiescence window (API suspended, database read-only default, backends terminated, probe write refused) from the final inventory until the target is verified. Otherwise it is excluded. *(Superseded by the binding rollback decision below: not an approved write barrier.)*
+- **Older entry screens:** an accepted pre-exposure limitation (no request identity; not exposed).
+- **Tests:** client 21/21; Server, full focused suites: po001VariationGrouping 40/40 and applicationVariationReconciliation 5/5, both exit 0, no unhandled errors. Two unmodified baseline teardowns (applicationVariationReconciliation, and variationAccountCertificateAssessment in §19.13) leave user triggers disabled, and the first re-applies older migration SQL over the 078 protect_variation_account_identity function. Both were restored on buildlite_test (triggers re-enabled; idempotent 078 re-applied, which 079 does not overlap), and the markers match the pre-run state. Markers unchanged.
+- Mandatory 7C gates retained, plus enforced write quiescence. CE-003 remains a launch requirement. Master Improvement Register v1.1 is unchanged.
+
+### 4 December 2026: PO-001 Slice 7B Codex final GO, binding rollback decision and commit
+
+Detail: [PO-001 Design Addendum §19.15](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+- **Final independent acceptance:**
+  - delayed-success reproduction, operation/attempt ownership and reference semantics passed;
+  - client 41/41, focused server 5/5, exact race reproduction, all exit 0;
+  - 078/079 intact; no disabled triggers; no migration.
+  - S4 and S24 accepted; S25 accepted subject to the rollback restriction. All earlier commercial and financial findings remain accepted.
+- **Binding rollback decision:** Routine rollback to `068a935` is **excluded** until enforced write quiescence has been independently established and verified (Product Owner binding decision, 4 December 2026). The previously proposed read-only default procedure (Render API suspension, `default_transaction_read_only`, backend termination and a probe write) is **not** an approved write barrier: `BEGIN READ WRITE` overrides the default, and suspension plus termination does not prevent an overriding client from reconnecting. Forward corrective release is the normal recovery strategy. Category C database recovery requires separate explicit approval. The read-only compatibility inventory (`po001_rollback_compatibility_readonly.js`, database-wide) remains mandatory evidence for any future proposed older-version rollback, but does not authorise one on its own.
+- **Committed and pushed** on `buildlite-V1-1` (not deployed). Slice 7C awaits separate authorisation, with every gate retained (addendum §19.15).
+- Retained: the CVR storyboard observation (UAT), the older entry-screen request identity requirement and the dormant VO regularisation safeguards. CE-003 follows PO-001. Master Improvement Register v1.1 is unchanged.

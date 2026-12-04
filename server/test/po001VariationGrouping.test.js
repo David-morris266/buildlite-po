@@ -114,7 +114,7 @@ if (!isDbConfigured()) {
   }
   // The TEST-002 groundworks subcontract as one contractual package: seven order codes in
   // label form (as hosted data stores them), £2,000,000, VAT 0%, retention 5%.
-  async function groundworks() {
+  async function groundworks({ matrix: matrixBody = null } = {}) {
     await setActivation(true);
     const development = await createDevelopment();
     const supplierId = await createSupplier();
@@ -124,7 +124,7 @@ if (!isDbConfigured()) {
     const { packageId, orderKey } = approved.contractPackage;
     created.packages.push(packageId);
     const items = Object.entries(ORDER_BY_CODE).map(([code, value]) => ({ id: `item-${code}`, label: LABELS[code], basis: 'percent', value, costCode: code }));
-    const matrix = await request(app).put(`/api/packages/${packageId}/matrix`).send({ layout: 'plot-stage', valuationModel: 2, committedValue: 2000000, stages: [], stageIds: [], plots: [], items });
+    const matrix = await request(app).put(`/api/packages/${packageId}/matrix`).send({ layout: 'plot-stage', valuationModel: 2, ...(matrixBody || { committedValue: 2000000, stages: [], stageIds: [], plots: [], items }) });
     assert.ok([200, 201].includes(matrix.status), JSON.stringify(matrix.body));
     return { development, supplierId, po, packageId, orderKey };
   }
@@ -1348,8 +1348,12 @@ if (!isDbConfigured()) {
     const intoExisting = await groupSave({ packageId: fixture.packageId, groupId: existing.body.groupId, expectedVersion: existing.body.groupVersion, claim: { contractorClaim: 3000, certificateId: cert.id, applicationVariationLineId: lineB.id }, allocation: { basis: 'contractor_breakdown', lines: [{ ref: existing.body.lines[0].variationAccountItemId, value: 3000 }] } });
     assert.equal(intoExisting.status, 200, JSON.stringify(intoExisting.body));
     assert.deepEqual(intoExisting.body.group.claims.map((entry) => [entry.sequence, entry.sourceType, entry.applicationLine?.id || null]), [[1, 'manual', null], [2, 'payment_application', lineB.id]]);
-    // The same application cannot resolve a second line into the same group.
-    const lineDup = await applicationLine(fixture.packageId, app1.id, { reference: 'CV31', description: 'Drainage extension (listed twice)', current: 3000 });
+    // Codex P1 (Slice 7B): a second CV31 source line on the same application is now refused at entry.
+    const refusedDup = await request(app).post(`/api/packages/${fixture.packageId}/payment-applications/${app1.id}/variation-lines`).send({ contractorReference: 'CV31', description: 'Drainage extension (listed twice)', contractorValue: 3000, previousClaim: 0, currentClaim: 3000, cumulativeClaim: 3000 });
+    assert.deepEqual([refusedDup.status, refusedDup.body.code], [409, 'application-line-reference-duplicate']);
+    // The 079 safeguard still holds for lines the reference rule does not cover (unreferenced, or
+    // duplicate history recorded before it): the same application cannot resolve a second line into the same group.
+    const lineDup = await applicationLine(fixture.packageId, app1.id, { reference: null, description: 'Drainage extension (listed twice)', current: 3000 });
     const dup = await groupSave({ packageId: fixture.packageId, groupId: existing.body.groupId, expectedVersion: intoExisting.body.groupVersion, claim: { contractorClaim: 3000, certificateId: cert.id, applicationVariationLineId: lineDup.id } });
     assert.equal(dup.status, 409, JSON.stringify(dup.body));
     assert.equal(dup.body.code, 'application-line-grouped');
@@ -1704,6 +1708,753 @@ if (!isDbConfigured()) {
     assert.ok(legacyPackages.length >= 1);
     assert.ok(legacyPackages.every((row) => row.identity_basis === 'legacy_cost_code'));
     await setActivation(true);
+  });
+
+
+  // ------------------------------------------------------------------ PO-001 Slice 7B
+  // Workflow completion and release readiness: governed activation (S24), recovery attribution,
+  // the S4 combined credit workflow, capability-aware rollback (S25) and the dormant branch.
+  // Expected values are independent TEST-002 literals; nothing is derived from production code.
+  const { buildCellId } = require('../services/paymentCertificateCellIdentity');
+  const cellPct = (plotId, stageKey, thisCertificatePct, correctionReason) => ({ [buildCellId(plotId, stageKey)]: { plotId, stageKey, thisCertificatePct, ...(correctionReason ? { correctionReason } : {}) } });
+  const cellQty = (itemId, thisCertificateQuantity, correctionReason) => ({ [buildCellId(`item:${itemId}`, 'whole')]: { plotId: `item:${itemId}`, stageKey: 'whole', thisCertificateQuantity, ...(correctionReason ? { correctionReason } : {}) } });
+  const cellItemPct = (itemId, value, reason) => cellPct(`item:${itemId}`, 'whole', value, reason);
+  const plotRange = (from, to, stageKey, value = 100, reason) => Object.assign({}, ...Array.from({ length: to - from + 1 }, (_, i) => cellPct(`plot-${from + i}`, stageKey, value, reason)));
+  const mergeCells = (...entries) => Object.assign({}, ...entries);
+  // The S12 production-shaped groundworks matrix: measured, percentage, plot-stage and staged items.
+  const S12_MATRIX = Object.freeze({
+    committedValue: 2000000,
+    stages: ['Foundations', 'Oversites'], stageIds: ['st-found', 'st-over'], stageCostCodes: ['5110', '5120'],
+    plots: Array.from({ length: 100 }, (_, index) => ({ id: `plot-${index + 1}`, label: `Plot ${index + 1}`, values: [5000, 4000] })),
+    items: [
+      { id: 'roads-base', label: 'Roads base course', basis: 'quantity', unit: 'm²', quantity: 5000, rate: 50, costCode: '5510' },
+      { id: 'roads-wearing', label: 'Roads wearing course', basis: 'percent', value: 200000, costCode: '5510' },
+      { id: 'sewers-foul', label: 'Sewers foul', basis: 'percent', value: 200000, costCode: '5520' },
+      { id: 'sewers-storm', label: 'Sewers storm', basis: 'percent', value: 150000, costCode: '5520' },
+      { id: 'drainage', label: 'Plot drainage', basis: 'stages', costCode: '5530', stages: [{ id: 'dr-1', label: 'First fix', value: 75000 }, { id: 'dr-2', label: 'Second fix', value: 75000 }] },
+      { id: 'external', label: 'External works', basis: 'percent', value: 100000, costCode: '5571' },
+      { id: 'topsoil', label: 'Topsoil', basis: 'quantity', unit: 'm³', quantity: 2500, rate: 20, costCode: '5580' },
+    ],
+  });
+  async function saveCertificate(packageId, certificateId, body) {
+    const current = await currentCert(packageId, certificateId);
+    const res = await request(app).patch(base(packageId, certificateId)).send({ actor: 'slice-7b', version: current.version, ...body });
+    assert.equal(res.status, 200, res.body?.message);
+    return res.body;
+  }
+  const certificatePayload = async (id) => (await pool.query('SELECT payload FROM package_payment_certificates WHERE id=$1', [id])).rows[0].payload;
+  const byCodeOf = (part, field = 'currentPence') => Object.fromEntries(part.lines.filter((line) => line[field] !== 0).map((line) => [line.costCodeKey, line[field] / 100]));
+  const ceCreate = (fixture, body = {}) => request(app).post('/api/commercial-events').send({ developmentId: fixture.development.id, packageId: fixture.orderKey, eventType: 'contraCharge', category: 'design', responsibility: 'subcontractor', description: 'Sewer damage contra', value: -3000, financialTreatment: 'recoverableDeduction', ...body });
+  const cePut = (event, body) => request(app).put(`/api/commercial-events/${event.id}`).send({ version: event.version, ...body });
+  async function ceApprove(event) {
+    const submitted = await request(app).post(`/api/commercial-events/${event.id}/submit`).send({});
+    assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+    const approved = await request(app).post(`/api/commercial-events/${event.id}/approve`).send({});
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    return approved.body;
+  }
+  const recoveryLine = (event, amount) => ({ commercialEventId: event.id, lineType: 'recoveryDeduction', amountThisCertificate: amount, sourceEventNumber: event.eventNumber, sourceEventType: event.eventType, description: event.description });
+  async function assessVa(packageId, certificateId, itemId, amount, basis) {
+    const res = await request(app).post(`/api/packages/${packageId}/certificates/${certificateId}/variation-assessments`).send({ variationAccountItemId: itemId, currentAssessment: amount, basis });
+    assert.ok([200, 201].includes(res.status), JSON.stringify(res.body));
+    return (await pool.query("SELECT id FROM package_variation_account_certificate_assessments WHERE certificate_id=$1 AND variation_account_item_id=$2 AND status<>'withdrawn'", [certificateId, itemId])).rows[0].id;
+  }
+  const certifiedByCode = (candidate) => Object.fromEntries(candidate.snapshot.rows.filter((row) => row.certified).map((row) => [row.costCodeKey, row.certified]));
+  const PACKAGE_DEFAULT = schedules.CE_CODE_PROVENANCE.packageDefault;
+
+  // ---- S24 governed activation and suspension
+  const principal = (overrides) => ({ ...auth(), roleKey: 'admin', displayName: 'Slice 7B Admin', ...overrides });
+  const appFor = (overrides) => createApp({ authAdapter: createTestAuthAdapter(principal(overrides)) });
+  const withoutManage = () => [...new Set(Object.values(PERMISSIONS))].filter((permission) => permission !== PERMISSIONS.COMPANY_SETTINGS_MANAGE);
+  const activationEvents = async (tenant) => (await pool.query('SELECT id, enabled, actor, reason FROM package_contract_activation_events WHERE client_id=$1 ORDER BY id', [tenant])).rows;
+
+  test('Slice 7B S24: activation is a permissioned, attributable, tenant-scoped server change; the client cannot establish it', async () => {
+    await setActivation(false);
+    const admin = appFor({});
+    const qs = appFor({ roleKey: 'qs', displayName: 'Slice 7B QS', permissions: withoutManage() });
+    const before = await activationEvents(clientId);
+
+    // A user without company_settings.manage sees the state only and cannot change it.
+    const qsRead = await request(qs).get('/api/packages/contract-activation');
+    assert.equal(qsRead.status, 200);
+    assert.deepEqual(qsRead.body, { enabled: false });
+    const qsWrite = await request(qs).post('/api/packages/contract-activation').send({ enabled: true, reason: 'QS attempt' });
+    assert.equal(qsWrite.status, 403, JSON.stringify(qsWrite.body));
+    assert.deepEqual(await activationEvents(clientId), before, 'nothing recorded');
+
+    // Validation: an explicit boolean and a reason are required.
+    for (const [body, reason] of [[{ enabled: true }, 'activation-reason-required'], [{ enabled: 'yes', reason: 'x' }, 'activation-invalid'], [{ reason: 'x' }, 'activation-invalid']]) {
+      const res = await request(admin).post('/api/packages/contract-activation').send(body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.equal(res.body.reason, reason);
+    }
+    assert.deepEqual(await activationEvents(clientId), before);
+
+    // Activation: the actor is derived from authentication; forged body fields are ignored.
+    const enabled = await request(admin).post('/api/packages/contract-activation').send({ enabled: true, reason: 'Slice 7B go-live rehearsal', actor: 'Forged Person', clientId: otherTenantId });
+    assert.equal(enabled.status, 201, JSON.stringify(enabled.body));
+    assert.equal(enabled.body.enabled, true);
+    assert.deepEqual([enabled.body.history[0].enabled, enabled.body.history[0].reason], [true, 'Slice 7B go-live rehearsal']);
+    assert.equal(enabled.body.history[0].actor, `Slice 7B Admin (user ${auth().userId}, role admin)`);
+    assert.equal((await identity.getActivation(pool, clientId)).enabled, true);
+    assert.equal((await identity.getActivation(pool, otherTenantId)).enabled, false, 'a body clientId cannot address another tenant');
+    // An unchanged state records nothing.
+    const again = await request(admin).post('/api/packages/contract-activation').send({ enabled: true, reason: 'Again' });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.reason, 'activation-unchanged');
+    assert.equal((await activationEvents(clientId)).length, before.length + 1);
+    // The manager read carries the attributable history; the QS read does not.
+    const managerRead = await request(admin).get('/api/packages/contract-activation');
+    assert.equal(managerRead.body.canManage, true);
+    assert.equal(managerRead.body.history[0].eventId, enabled.body.eventId);
+    assert.deepEqual((await request(qs).get('/api/packages/contract-activation')).body, { enabled: true });
+
+    // Tenant isolation: another tenant's administrator changes only that tenant.
+    const other = appFor({ clientId: otherTenantId, displayName: 'Other Admin' });
+    try {
+      const otherEnabled = await request(other).post('/api/packages/contract-activation').send({ enabled: true, reason: 'Other tenant' });
+      assert.equal(otherEnabled.status, 201, JSON.stringify(otherEnabled.body));
+      assert.ok(otherEnabled.body.history.every((entry) => entry.reason !== 'Slice 7B go-live rehearsal'), 'no cross-tenant history');
+      const suspendOther = await request(other).post('/api/packages/contract-activation').send({ enabled: false, reason: 'Other tenant off' });
+      assert.equal(suspendOther.status, 201);
+      assert.equal((await identity.getActivation(pool, clientId)).enabled, true, 'this tenant unchanged');
+    } finally {
+      await withTransaction(async (db) => { await db.query('SET LOCAL session_replication_role = replica'); await db.query('DELETE FROM package_contract_activation_events WHERE client_id=$1', [otherTenantId]); await db.query('DELETE FROM authorization_action_audit WHERE client_id=$1', [otherTenantId]); });
+    }
+    // The events are append-only evidence.
+    await assert.rejects(pool.query('UPDATE package_contract_activation_events SET reason=$2 WHERE id=$1', [enabled.body.eventId, 'rewritten']));
+    await assert.rejects(pool.query('DELETE FROM package_contract_activation_events WHERE id=$1', [enabled.body.eventId]));
+  });
+
+  test('Slice 7B S24: suspension stops new accounts and joins without fallback, keeps existing accounts interpretable and erases nothing; reactivation resumes', async () => {
+    const admin = appFor({});
+    const fixture = await groundworks();
+    const dev = fixture.development;
+    const joinBody = { contractPackage: { joinPackageId: fixture.packageId, reason: 'Additional groundworks scope' } };
+    // A new single-code contractual account submitted while enabled, pending approval.
+    const pendingNew = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5520'), amount: 12000 }] }));
+    assert.equal((await request(app).post(`/api/po/${pendingNew.poNumber}/request-approval`).send({})).status, 200);
+    const beforeCounts = await counts(fixture.packageId);
+    const memberships = async () => Number((await pool.query('SELECT COUNT(*) n FROM package_contract_memberships WHERE client_id=$1', [clientId])).rows[0].n);
+    const beforeMemberships = await memberships();
+
+    const suspended = await request(admin).post('/api/packages/contract-activation').send({ enabled: false, reason: 'Suspended pending review' });
+    assert.equal(suspended.status, 201, JSON.stringify(suspended.body));
+
+    // No legacy fallback for a contract-intent order; it stays pending with nothing recorded.
+    const refused = await approveOrder(pendingNew.poNumber);
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.reason, 'contract-activation-off');
+    assert.deepEqual(await commitmentEvidence(pendingNew.poNumber), nothingCommitted);
+    // Joins are refused at submission.
+    const join = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5580'), amount: 60000 }, { costCode: label('5571'), amount: 15000 }] }));
+    const joinSubmit = await request(app).post(`/api/po/${join.poNumber}/request-approval`).send(joinBody);
+    assert.equal(joinSubmit.status, 409, JSON.stringify(joinSubmit.body));
+    assert.equal(joinSubmit.body.reason, 'contract-activation-off');
+    assert.equal(await memberships(), beforeMemberships, 'no membership added');
+
+    // The existing account remains interpretable and workable: identity, codes, groups, certificates.
+    assert.equal((await pool.query('SELECT identity_basis FROM packages WHERE id=$1', [fixture.packageId])).rows[0].identity_basis, 'contract', 'suspension erases nothing');
+    const account = await request(app).get(`/api/packages/${fixture.packageId}/account-cost-codes`);
+    assert.deepEqual([account.body.contract, account.body.multiCode, account.body.codes.length], [true, true, 7]);
+    assert.deepEqual(await counts(fixture.packageId), beforeCounts);
+    const group = await groupSave({ packageId: fixture.packageId, description: 'Existing account variation', reason: 'QS', lines: [{ key: 'a', costCodeId: await codeId('5510'), qsForecast: 1000 }, { key: 'b', costCodeId: await codeId('5520'), qsForecast: 500 }] });
+    assert.equal(group.status, 201, JSON.stringify(group.body));
+    const cert = await draftCertificate(fixture.packageId);
+    assert.ok(cert.id);
+
+    // Reactivation: the same pending order now approves as a contractual account.
+    const reactivated = await request(admin).post('/api/packages/contract-activation').send({ enabled: true, reason: 'Review complete' });
+    assert.equal(reactivated.status, 201);
+    assert.deepEqual(reactivated.body.history.slice(0, 2).map((entry) => [entry.enabled, entry.reason]), [[true, 'Review complete'], [false, 'Suspended pending review']]);
+    const approved = await approveOrder(pendingNew.poNumber);
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    created.packages.push(approved.body.contractPackage.packageId);
+    assert.equal(approved.body.contractPackage.role, 'governing');
+  });
+
+  test('Slice 7B §7: the dormant VO payment-discovered regularisation branch remains unreachable', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const routesDir = path.join(__dirname, '../routes');
+    const callers = fs.readdirSync(routesDir).filter((file) => file.endsWith('.js') && fs.readFileSync(path.join(routesDir, file), 'utf8').includes('linkPaymentDiscoveredRegularisation'));
+    assert.deepEqual(callers, [], 'no route exposes the regularisation service');
+    const manifest = fs.readFileSync(path.join(__dirname, '../auth/routePermissionManifest.js'), 'utf8');
+    assert.equal(/regulari[sz]/i.test(manifest), false, 'no permissioned route for regularisation');
+  });
+
+  // ---- Governed recovery attribution
+  test('Slice 7B recovery attribution: a multi-code account needs a deliberate code among its own codes; the display code is never assumed; S17 by code', async () => {
+    const expected = expectedFor('S17');
+    const fixture = await groundworks({ matrix: S12_MATRIX });
+    const account = await request(app).get(`/api/packages/${fixture.packageId}/account-cost-codes`);
+    assert.equal(account.status, 200, JSON.stringify(account.body));
+    assert.deepEqual([account.body.contract, account.body.multiCode], [true, true]);
+    assert.deepEqual(account.body.codes.map((code) => code.code), ['5110', '5120', '5510', '5520', '5530', '5571', '5580']);
+    const displayCode = (await pool.query('SELECT cost_code FROM packages WHERE id=$1', [fixture.packageId])).rows[0].cost_code;
+    assert.ok(displayCode, 'the package has a display code');
+
+    // Unselected: no code is recorded (never the display code); resending the display code is not a selection.
+    const unselected = await ceCreate(fixture, { description: 'Uncoded contra' });
+    assert.equal(unselected.status, 201, JSON.stringify(unselected.body));
+    assert.deepEqual([unselected.body.costCode, unselected.body.costCodeSelection.provenance], ['', PACKAGE_DEFAULT]);
+    const resent = await ceCreate(fixture, { description: 'Display code resent', costCode: displayCode });
+    assert.equal(resent.status, 201, JSON.stringify(resent.body));
+    assert.deepEqual([resent.body.costCode, resent.body.costCodeSelection.provenance], ['', PACKAGE_DEFAULT]);
+    const edited = await cePut(resent.body, { description: 'Sewer damage contra (edited)', costCode: displayCode, value: -3000 });
+    assert.equal(edited.status, 200, JSON.stringify(edited.body));
+    assert.equal(edited.body.costCode, '');
+    assert.notEqual(edited.body.costCodeSelection.provenance, 'explicit');
+    // A company code outside this account is refused on create and edit; nothing is saved.
+    const outside = await ceCreate(fixture, { selectCostCode: '5590' });
+    assert.equal(outside.status, 409, JSON.stringify(outside.body));
+    assert.match(outside.body.message, /5590 is not one of this subcontract account's cost codes\. Select one of: .*5520/);
+    const outsideEdit = await cePut(edited.body, { selectCostCode: '5590' });
+    assert.equal(outsideEdit.status, 409);
+    assert.equal((await request(app).get(`/api/commercial-events/${edited.body.id}`)).body.costCode, '');
+    // A deliberate selection among the account codes.
+    const selected = await cePut(edited.body, { selectCostCode: label('5520') });
+    assert.equal(selected.status, 200, JSON.stringify(selected.body));
+    assert.deepEqual([selected.body.costCodeSelection.provenance, selected.body.costCodeSelection.costCodeKey], ['explicit', '5520']);
+    const governed = await ceApprove(selected.body);
+    // Product Owner decision B: an unselected multi-code recovery may stay a Draft but cannot be
+    // submitted (or approved); nothing changes.
+    const unsubmitted = await request(app).post(`/api/commercial-events/${unselected.body.id}/submit`).send({});
+    assert.equal(unsubmitted.status, 409, JSON.stringify(unsubmitted.body));
+    assert.equal(unsubmitted.body.code, 'commercial-event-cost-code-required');
+    assert.match(unsubmitted.body.message, /recovery is on a multi-code subcontract account and has no selected cost code, so it cannot be submitted for approval/);
+    assert.deepEqual((await pool.query('SELECT status, version FROM commercial_events WHERE id=$1', [unselected.body.id])).rows[0], { status: 'draft', version: unselected.body.version });
+    // The certification-stage safeguard is retained for an approved recovery that predates the
+    // gate (simulated exactly as approval records it: status and recovery status only).
+    await pool.query("UPDATE commercial_events SET status='approved', recovery_status='outstanding' WHERE id=$1", [unselected.body.id]);
+    const unattributed = (await request(app).get(`/api/commercial-events/${unselected.body.id}`)).body;
+
+    // The unattributed recovery blocks certificate submission; the governed one locks with the S17 figures.
+    const progress = mergeCells(cellQty('roads-base', 1200), cellItemPct('sewers-foul', 20));
+    const cert = await draftCertificate(fixture.packageId);
+    const blocked = await saveCertificate(fixture.packageId, cert.id, { progress, commercialLines: [recoveryLine(unattributed, expected.recovery)] });
+    assert.equal(blocked.costCodeAttribution.recovery.reconciled, false);
+    const refused = await request(app).post(`${base(fixture.packageId, cert.id)}/submit`).send({ actor: 'slice-7b', version: blocked.version });
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.reason, 'certificate-attribution-incomplete');
+    await saveCertificate(fixture.packageId, cert.id, { progress, commercialLines: [recoveryLine(governed, expected.recovery)] });
+    await submitCertificate(fixture.packageId, cert.id);
+    // Presentation: the Payment Approval queue never labels a multi-code account with its one display code.
+    const ACCOUNT_LABEL = 'Subcontract account spanning 7 cost codes: 5110, 5120, 5510, 5520, 5530, 5571, 5580';
+    const queue = await request(appFor({})).get('/api/payment-authority/queue');
+    assert.equal(queue.status, 200, JSON.stringify(queue.body));
+    const queued = queue.body.items.find((item) => item.certificateId === cert.id);
+    assert.ok(queued, `the submitted certificate is queued: ${JSON.stringify(queue.body.items.map((item) => [item.certificateId, item.packageTrade]))}`);
+    assert.equal(queued.packageTrade, ACCOUNT_LABEL);
+    const locked = await lockCertificate(fixture.packageId, cert.id);
+    // ...nor does the certificate document header; the per-code schedule is kept.
+    const { buildPaymentCertificateRenderPayload } = require('../services/paymentCertificateDocumentPayload');
+    const rendered = await buildPaymentCertificateRenderPayload(pool, { id: clientId }, fixture.packageId, locked.id);
+    assert.equal(rendered.ok, true, JSON.stringify(rendered));
+    assert.equal(rendered.renderPayload.presentation.package.costCode, ACCOUNT_LABEL);
+    assert.notEqual(rendered.renderPayload.presentation.package.costCode, displayCode);
+    // The recovery line on the document names its source event (stored as sourceEventNumber).
+    const documentRecovery = rendered.renderPayload.commercialLines.find((line) => line.amount < 0);
+    assert.ok(documentRecovery, 'the document lists the recovery deduction');
+    assert.equal(documentRecovery.reference, governed.eventNumber);
+    assert.deepEqual([locked.grossValue, locked.recoverySigned, locked.retention, locked.netValue], [expected.gross, expected.recovery, expected.retention, expected.netBeforeVat]);
+    const frozen = (await certificatePayload(locked.id)).valuationSnapshot.costCodeAttribution;
+    assert.deepEqual(byCodeOf(frozen.gross), expected.grossByCode);
+    assert.deepEqual(byCodeOf(frozen.recovery), expected.recoveryByCode);
+    assert.deepEqual(byCodeOf(frozen.combined), expected.combinedByCode);
+    assert.deepEqual(certifiedByCode(await cvr(fixture.development, { requireReady: false })), expected.combinedByCode);
+  });
+
+  test('Slice 7B recovery attribution: linked recoveries need a selection on a multi-code account; single-code and legacy keep their established behaviour', async () => {
+    const fixture = await groundworks();
+    const originOrder = await approvePo(draftPo({ development: fixture.development, supplierId: await createSupplier(), lines: [{ costCode: label('5510'), amount: 50000, description: 'Kerbs' }] }));
+    created.packages.push(originOrder.contractPackage.packageId);
+    const originFixture = { development: fixture.development, orderKey: originOrder.contractPackage.orderKey };
+    const origin = async () => {
+      const res = await ceCreate(originFixture, { eventType: 'variation', category: 'design', responsibility: 'employer', value: 5000, financialTreatment: 'contractAmendment', description: 'Damage', potentialContraCharge: true });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return ceApprove(res.body);
+    };
+    const link = (event, body) => request(app).post(`/api/commercial-events/${event.id}/create-linked-recovery`).send({ recoveryPackageId: fixture.orderKey, ...body });
+    const none = await link(await origin(), {});
+    assert.equal(none.status, 201, JSON.stringify(none.body));
+    assert.deepEqual([none.body.recovery.costCode, none.body.recovery.costCodeSelection.provenance], ['', PACKAGE_DEFAULT]);
+    const outside = await link(await origin(), { costCode: label('5590') });
+    assert.equal(outside.status, 409, JSON.stringify(outside.body));
+    assert.match(outside.body.message, /not one of this subcontract account's cost codes/);
+    const valid = await link(await origin(), { costCode: label('5530') });
+    assert.equal(valid.status, 201, JSON.stringify(valid.body));
+    assert.deepEqual([valid.body.recovery.costCodeSelection.provenance, valid.body.recovery.costCodeSelection.costCodeKey], ['explicit', '5530']);
+
+    // Single-code contractual account: the one order code is the governed code (unchanged).
+    const singleAccount = await request(app).get(`/api/packages/${originOrder.contractPackage.packageId}/account-cost-codes`);
+    assert.deepEqual([singleAccount.body.contract, singleAccount.body.multiCode], [true, false]);
+    const single = await ceCreate(originFixture, { description: 'Single-code contra' });
+    assert.equal(single.status, 201, JSON.stringify(single.body));
+    assert.notEqual(single.body.costCode, '', 'a single-code recovery keeps the package code');
+
+    // Legacy packages are not contractual accounts and are unchanged.
+    const legacy = await legacyPackage();
+    const legacyAccount = await request(app).get(`/api/packages/${legacy.packageId}/account-cost-codes`);
+    assert.deepEqual([legacyAccount.body.contract, legacyAccount.body.multiCode, legacyAccount.body.codes], [false, false, []]);
+    await setActivation(true);
+  });
+
+  test('Slice 7B PO decisions B/C: submission and approval need governed attribution on a multi-code account; non-recovery events use development codes; single-code is unchanged', async () => {
+    const fixture = await groundworks();
+    const submit = (event) => request(app).post(`/api/commercial-events/${event.id}/submit`).send({});
+    const contractChange = (body = {}) => request(app).post('/api/commercial-events').send({ developmentId: fixture.development.id, packageId: fixture.orderKey, eventType: 'variation', category: 'design', responsibility: 'employer', description: 'Instructed change', value: 4000, financialTreatment: 'contractAmendment', ...body });
+    const displayCode = (await pool.query('SELECT cost_code FROM packages WHERE id=$1', [fixture.packageId])).rows[0].cost_code;
+
+    // A non-recovery event without a selection records no silent display code and cannot be submitted.
+    const uncoded = await contractChange({ costCode: displayCode });
+    assert.equal(uncoded.status, 201, JSON.stringify(uncoded.body));
+    assert.equal(uncoded.body.costCode, '', 'no silent display code');
+    const refused = await submit(uncoded.body);
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.code, 'commercial-event-cost-code-required');
+    assert.match(refused.body.message, /select the development cost code it belongs to/);
+    // A code not established in the development is refused on create and edit (Slice 7A rule).
+    const outside = await contractChange({ selectCostCode: '5590' });
+    assert.equal(outside.status, 409, JSON.stringify(outside.body));
+    assert.equal(outside.body.code, 'commercial-event-cost-code-not-established');
+    const outsideEdit = await cePut(uncoded.body, { selectCostCode: '5590' });
+    assert.equal(outsideEdit.status, 409, JSON.stringify(outsideEdit.body));
+    // Any development-established code is accepted — not the narrower recovery account rule.
+    await onboardCode(fixture.development.id, '5590');
+    const established = await cePut(uncoded.body, { selectCostCode: label('5590') });
+    assert.equal(established.status, 200, JSON.stringify(established.body));
+    assert.deepEqual([established.body.costCodeSelection.provenance, established.body.costCodeSelection.costCodeKey], ['explicit', '5590']);
+    const submitted = await submit(established.body);
+    assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+    // Approval re-checks: a submitted event whose selection was lost (pre-7B data) cannot be approved.
+    const lost = await contractChange({ selectCostCode: label('5520') });
+    assert.equal(lost.status, 201, JSON.stringify(lost.body));
+    const lostSubmitted = await submit(lost.body);
+    assert.equal(lostSubmitted.status, 200, JSON.stringify(lostSubmitted.body));
+    await pool.query("UPDATE commercial_events SET cost_code='', payload=payload - 'costCodeSelection' WHERE id=$1", [lost.body.id]);
+    const notApproved = await request(app).post(`/api/commercial-events/${lost.body.id}/approve`).send({});
+    assert.equal(notApproved.status, 409, JSON.stringify(notApproved.body));
+    assert.equal(notApproved.body.code, 'commercial-event-cost-code-required');
+    assert.match(notApproved.body.message, /cannot be approved/);
+    assert.equal((await pool.query('SELECT status FROM commercial_events WHERE id=$1', [lost.body.id])).rows[0].status, 'submitted');
+    const approved = await request(app).post(`/api/commercial-events/${submitted.body.id}/approve`).send({});
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+
+    // Account-cost-codes exposes the development codes for the non-recovery picker.
+    const account = await request(app).get(`/api/packages/${fixture.packageId}/account-cost-codes`);
+    assert.ok(account.body.developmentCodes.some((code) => code.code === '5590'));
+
+    // Single-code contractual account: unchanged — the order code is used and submission needs no selection.
+    const single = await approvePo(draftPo({ development: fixture.development, supplierId: await createSupplier(), lines: [{ costCode: label('5510'), amount: 20000, description: 'Kerbs' }] }));
+    created.packages.push(single.contractPackage.packageId);
+    const singleEvent = await request(app).post('/api/commercial-events').send({ developmentId: fixture.development.id, packageId: single.contractPackage.orderKey, eventType: 'variation', category: 'design', responsibility: 'employer', description: 'Single-code change', value: 1500, financialTreatment: 'contractAmendment' });
+    assert.equal(singleEvent.status, 201, JSON.stringify(singleEvent.body));
+    assert.notEqual(singleEvent.body.costCode, '');
+    assert.equal((await submit(singleEvent.body)).status, 200);
+    // Grouping across cost codes is offered only on the multi-code account.
+    assert.equal((await groupList(fixture.packageId)).multiCodeAccount, true);
+    const singleGroups = await groupList(single.contractPackage.packageId);
+    assert.deepEqual([singleGroups.groupingAvailable, singleGroups.multiCodeAccount], [true, false]);
+  });
+
+  test('Slice 7B PO decision A: only genuinely administrative roles hold company_settings.manage (activation authority)', async () => {
+    const holders = (await pool.query("SELECT r.key FROM roles r JOIN role_permissions rp ON rp.role_id=r.id WHERE rp.permission_key='company_settings.manage' ORDER BY r.key")).rows.map((row) => row.key);
+    assert.deepEqual(holders, ['admin', 'commercial_director']);
+    for (const role of ['commercial_manager', 'qs', 'buyer', 'finance', 'site']) assert.ok(!holders.includes(role), `${role} must not confer activation authority`);
+  });
+
+  // ---- TEST-002 S4: certificate 3 with credit and signed correction (and its continuation)
+  test('Slice 7B S4: signed correction, VA credit with PA retirement, ordered restoration without duplicate consumption, then recovery and formal authority', async () => {
+    const S2 = expectedFor('S2');
+    const S3 = expectedFor('S3');
+    const S4 = expectedFor('S4');
+    const fixture = await groundworks({ matrix: S12_MATRIX });
+    const pkg = fixture.packageId;
+    const va1 = (await vaCreate(pkg, { description: 'Additional kerb line', qsForecast: 4000, costCodeId: await codeId('5510') })).body.item;
+    const va2 = (await vaCreate(pkg, { description: 'Sewer diversion', qsForecast: 8500, costCodeId: await codeId('5520') })).body.item;
+    assert.deepEqual([va1.reference, va2.reference], ['VA-0001', 'VA-0002']);
+
+    // Certificate 1 (S2): roads 1,800 m², foul 35%, foundations plots 1–10.
+    const c1 = await draftCertificate(pkg);
+    await saveCertificate(pkg, c1.id, { progress: mergeCells(cellQty('roads-base', 1800), cellItemPct('sewers-foul', 35), plotRange(1, 10, 'st-found')) });
+    await submitCertificate(pkg, c1.id);
+    const l1 = await lockCertificate(pkg, c1.id);
+    assert.deepEqual([l1.grossValue, l1.retention, l1.netValue], [S2.gross, S2.retention, S2.netBeforeVat]);
+    assert.deepEqual(byCodeOf((await certificatePayload(c1.id)).valuationSnapshot.costCodeAttribution.gross), S2.grossByCode);
+
+    // Certificate 2 (S3): ordered £345,000 plus VA-0002 £6,000 under exceptional Payment Authority.
+    const c2 = await draftCertificate(pkg);
+    await saveCertificate(pkg, c2.id, { progress: mergeCells(cellQty('roads-base', 1200), cellItemPct('roads-wearing', 25), cellItemPct('sewers-foul', 40), plotRange(11, 25, 'st-found'), plotRange(1, 20, 'st-over')) });
+    const a2 = await assessVa(pkg, c2.id, va2.id, 6000, 'Sewer diversion 70% complete');
+    await submitCertificate(pkg, c2.id);
+    await approveWithAuthority(pkg, c2.id, [{ assessmentId: a2, newCommercialAuthority: 6000, exceptionalAuthorityDecision: 'approve', exceptionalAuthorityReason: 'Verified diversion works; instruction outstanding', basis: 'Current', supportUsages: [] }]);
+    const l2 = await currentCert(pkg, c2.id);
+    assert.equal(l2.status, 'locked');
+    assert.deepEqual([l2.grossValue, l2.retention, l2.netValue], [S3.gross, S3.retention, S3.netBeforeVat]);
+    assert.deepEqual(byCodeOf((await certificatePayload(c2.id)).valuationSnapshot.costCodeAttribution.gross), S3.grossByCode);
+    assert.equal(l1.grossValue + l2.grossValue, S3.cumulativeGross);
+    assert.equal(l1.retention + l2.retention, S3.cumulativeRetention);
+
+    // Certificate 3 (S4): roads +1,200 m², foundations plot 25 −1 (governed correction), oversites
+    // plots 21–37, drainage first fix 40%, VA-0002 credit −£2,000 retiring Payment Authority.
+    const c3 = await draftCertificate(pkg);
+    const noReason = await request(app).patch(base(pkg, c3.id)).send({ actor: 'slice-7b', version: c3.version, progress: cellPct('plot-25', 'st-found', -100) });
+    assert.equal(noReason.status, 400, 'a correction needs a reason');
+    await saveCertificate(pkg, c3.id, { progress: mergeCells(cellQty('roads-base', 1200), cellPct('plot-25', 'st-found', -100, 'Plot 25 foundations failed inspection'), plotRange(21, 37, 'st-over'), cellPct('item:drainage', 'dr-1', 40)) });
+    const a3 = await assessVa(pkg, c3.id, va2.id, -2000, 'Over-assessed diversion');
+    await submitCertificate(pkg, c3.id);
+    await approveWithAuthority(pkg, c3.id, [{ assessmentId: a3, newCommercialAuthority: 0, basis: 'Credit', supportUsages: [] }]);
+    const l3 = await currentCert(pkg, c3.id);
+    assert.equal(l3.status, 'locked');
+    assert.deepEqual([l3.grossValue, l3.retention, l3.netValue], [S4.gross, S4.retention, S4.netBeforeVat]);
+    const frozen3 = (await certificatePayload(c3.id)).valuationSnapshot.costCodeAttribution;
+    assert.deepEqual(byCodeOf(frozen3.gross), S4.grossByCode);
+    assert.deepEqual(byCodeOf(frozen3.gross, 'cumulativePence'), S4.cumulativeByCode);
+    assert.deepEqual(byCodeOf(frozen3.gross, 'previousPence'), { 5510: 200000, 5520: 156000, 5110: 125000, 5120: 80000 });
+    assert.equal(l1.grossValue + l2.grossValue + l3.grossValue, S4.cumulativeGross);
+    assert.equal(l1.retention + l2.retention + l3.retention, S4.cumulativeRetention);
+    // Retirement affects only VA-0002; effective PA 6,000 − 2,000 = 4,000.
+    const authority = require('../services/variationAccountAuthorityRepository');
+    assert.equal((await authority.getProjection(clientId, va2.id, auth())).effectivePaymentAuthority, 4000);
+    const retirements = (await pool.query("SELECT variation_account_item_id, signed_allocated_amount FROM package_variation_account_authority_allocations WHERE client_id=$1 AND package_id=$2 AND allocation_kind='credit_retirement'", [clientId, pkg])).rows;
+    assert.deepEqual(retirements.map((row) => [row.variation_account_item_id, Number(row.signed_allocated_amount)]), [[va2.id, -2000]]);
+    // The governed correction restores ordered authority once (−£5,000), never as an unsupported credit.
+    const source3 = (await certificatePayload(c3.id)).sourceAuthoritySnapshot;
+    assert.deepEqual([source3.orderedProgressCorrectionGross, source3.orderedWorkUnsupportedCreditGross, source3.priorOrderedWorkCertifiedPositive], [-5000, 0, 555000]);
+
+    // Certificate 4 (continuation, independent literals): plot 25 foundations genuinely restored
+    // +£5,000 (5110); VA-0001 £4,000 under formal VO authority (5510); governed recovery −£3,000
+    // (5520). Gross £9,000; retention £450; net £9,000 − £450 − £3,000 = £5,550.
+    const vo = await issuedVo(fixture, [{ code: '5510', value: 4000 }]);
+    assert.equal((await allocateVo(va1.id, vo.lines[0].id, 4000)).status, 201);
+    const recoveryRes = await ceCreate(fixture, { description: 'Sewer jetting contra', selectCostCode: '5520' });
+    assert.equal(recoveryRes.status, 201, JSON.stringify(recoveryRes.body));
+    const recovery = await ceApprove(recoveryRes.body);
+    const c4 = await draftCertificate(pkg);
+    await saveCertificate(pkg, c4.id, { progress: cellPct('plot-25', 'st-found', 100), commercialLines: [recoveryLine(recovery, -3000)] });
+    await assessVa(pkg, c4.id, va1.id, 4000, 'Kerb line complete');
+    await submitCertificate(pkg, c4.id);
+    await lockCertificate(pkg, c4.id);
+    // The source-authority snapshot is captured at lock.
+    const source4 = (await certificatePayload(c4.id)).sourceAuthoritySnapshot;
+    assert.deepEqual([source4.priorOrderedWorkCertifiedPositive, source4.priorOrderedProgressCorrectionsRestored, source4.orderedWorkPositiveGross, source4.orderedWorkExcessGross], [708000, 5000, 5000, 0],
+      'restoration consumes ordered authority once; the correction is not restored twice');
+    const l4 = await currentCert(pkg, c4.id);
+    assert.deepEqual([l4.grossValue, l4.recoverySigned, l4.retention, l4.netValue], [9000, -3000, 450, 5550]);
+    const frozen4 = (await certificatePayload(c4.id)).valuationSnapshot.costCodeAttribution;
+    assert.deepEqual(byCodeOf(frozen4.gross), { 5110: 5000, 5510: 4000 });
+    assert.deepEqual(byCodeOf(frozen4.recovery), { 5520: -3000 });
+    assert.deepEqual(byCodeOf(frozen4.combined, 'cumulativePence'), { 5510: 264000, 5520: 151000, 5110: 125000, 5120: 148000, 5530: 30000 });
+    const p1 = await authority.getProjection(clientId, va1.id, auth());
+    assert.deepEqual([p1.effectiveVoAuthority, p1.effectivePaymentAuthority], [4000, 0]);
+    assert.equal((await authority.getProjection(clientId, va2.id, auth())).effectivePaymentAuthority, 4000, 'no further retirement');
+    // CVR certified by code adopts the combined cumulative position.
+    assert.deepEqual(certifiedByCode(await cvr(fixture.development, { requireReady: false })), { 5510: 264000, 5520: 151000, 5110: 125000, 5120: 148000, 5530: 30000 });
+  });
+
+  // ---- TEST-002 S25: capability-aware rollback through 079
+  test('Slice 7B S25: rollback to 068a935 is supported only before any PO-001 capability is persisted; refused with reasons after; tenant-scoped; read-only', async () => {
+    const rollback = require('../services/po001RollbackCompatibility');
+    const readOnly = async (options) => {
+      const db = await pool.connect();
+      try { await db.query('BEGIN READ ONLY'); return await rollback.assessRollbackCompatibility(db, options); }
+      finally { await db.query('ROLLBACK').catch(() => {}); db.release(); }
+    };
+    const baseline = (report) => report.targets.find((target) => target.ref === '068a935');
+    const release = (report) => report.targets.find((target) => target.ref === 'po001-slice7-release');
+    const clean = await readOnly({ clientId: otherTenantId });
+    assert.deepEqual(clean.schemaMigrationsPresent, ['076', '077', '078', '079']);
+    assert.ok(clean.capabilities.every((capability) => capability.count === 0));
+    assert.deepEqual([baseline(clean).supported, baseline(clean).mode], [true, 'application_rollback_before_capability_use']);
+    assert.equal(clean.databaseRecovery.routine, false);
+
+    const fixture = await groundworks({ matrix: S12_MATRIX });
+    const saved = await groupSave({ packageId: fixture.packageId, description: 'CV', reason: 'QS', lines: [{ key: 'a', costCodeId: await codeId('5510'), qsForecast: 100 }, { key: 'b', costCodeId: await codeId('5520'), qsForecast: 50 }] });
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+    const cert = await draftCertificate(fixture.packageId);
+    await saveCertificate(fixture.packageId, cert.id, { progress: cellQty('roads-base', 100) });
+    await submitCertificate(fixture.packageId, cert.id);
+    await lockCertificate(fixture.packageId, cert.id);
+    const used = await readOnly({ clientId });
+    const inUse = Object.fromEntries(used.capabilities.map((capability) => [capability.key, capability.inUse]));
+    for (const key of ['contract_packages', 'frozen_order_lines', 'mixed_valuation_matrices', 'cumulative_entitlement_certificates', 'frozen_certificate_attribution', 'variation_groups', 'governed_allocation_lines']) assert.equal(inUse[key], true, key);
+    assert.deepEqual([baseline(used).supported, baseline(used).mode], [false, 'refused']);
+    assert.ok(baseline(used).reasons.some((reason) => /Contractual package identities/.test(reason)));
+    assert.ok(baseline(used).reasons.some((reason) => /cumulative_entitlement_v1/.test(reason)));
+    assert.deepEqual([release(used).supported, release(used).mode], [true, 'current_or_forward_corrective_release']);
+    // Tenant scope: the other tenant is still clean.
+    assert.ok((await readOnly({ clientId: otherTenantId })).capabilities.every((capability) => capability.count === 0));
+  });
+
+  // ---- Codex P2 (Slice 7B review): S25 must include persisted activation state and history
+  test('Codex P2: rollback to 068a935 is activation-aware (enabled refuses; suspended history explicit), database-wide and fails closed', async () => {
+    const rollback = require('../services/po001RollbackCompatibility');
+    const readOnly = async (options, wrap = (db) => db) => {
+      const db = await pool.connect();
+      try { await db.query('BEGIN READ ONLY'); return await rollback.assessRollbackCompatibility(wrap(db), options); }
+      finally { await db.query('ROLLBACK').catch(() => {}); db.release(); }
+    };
+    const baseline = (report) => report.targets.find((target) => target.ref === '068a935');
+    const release = (report) => report.targets.find((target) => target.ref === 'po001-slice7-release');
+    const activate = (tenant, enabled) => withTransaction((db) => identity.recordActivation(db, tenant, { enabled, actor: 'codex-p2-test', reason: enabled ? 'Codex P2 activation' : 'Codex P2 suspension' }));
+    const thirdTenant = (await pool.query('INSERT INTO clients (code, name, is_active) VALUES ($1, $2, false) RETURNING id', [`C6-THIRD-${run}`, 'Third tenant (Codex P2 test)'])).rows[0].id;
+    try {
+      // Never activated, no capability: application rollback before capability use.
+      const never = await readOnly({ clientId: otherTenantId });
+      assert.deepEqual([baseline(never).supported, baseline(never).mode], [true, 'application_rollback_before_capability_use']);
+      assert.deepEqual(never.activation.tenants, []);
+      assert.equal(never.deploymentDecision, false);
+      assert.ok(baseline(never).reasons.some((reason) => /review evidence only/.test(reason)));
+
+      // Codex reproduction: a clean tenant with activation enabled and no capability was reported as supporting rollback.
+      await activate(otherTenantId, true);
+      const enabled = await readOnly({ clientId: otherTenantId });
+      assert.ok(enabled.capabilities.every((capability) => capability.count === 0));
+      assert.deepEqual([baseline(enabled).supported, baseline(enabled).mode], [false, 'refused']);
+      assert.ok(baseline(enabled).reasons.some((reason) => /activation is currently enabled for 1 tenant/.test(reason) && reason.includes(otherTenantId)), JSON.stringify(baseline(enabled).reasons));
+      assert.deepEqual(enabled.activation.currentlyEnabledTenants, [otherTenantId]);
+      assert.deepEqual([release(enabled).supported, release(enabled).mode], [true, 'current_or_forward_corrective_release']);
+
+      // Multiple tenants, one enabled: the database-wide (deployment) decision refuses; the never-activated tenant alone would not.
+      const wide = await readOnly({});
+      assert.equal(wide.deploymentDecision, true);
+      assert.equal(baseline(wide).supported, false);
+      assert.ok(wide.activation.currentlyEnabledTenants.includes(otherTenantId));
+      assert.ok(!wide.activation.tenants.some((tenant) => tenant.clientId === thirdTenant));
+      assert.equal(baseline(await readOnly({ clientId: thirdTenant })).mode, 'application_rollback_before_capability_use');
+
+      // Previously activated, now suspended, no capability: supported only with an explicit safe operational position.
+      await activate(otherTenantId, false);
+      const suspended = await readOnly({ clientId: otherTenantId });
+      assert.deepEqual([baseline(suspended).supported, baseline(suspended).mode], [true, 'application_rollback_after_suspension']);
+      assert.deepEqual(suspended.activation.suspendedTenantsWithHistory, [otherTenantId]);
+      assert.deepEqual(suspended.activation.currentlyEnabledTenants, []);
+      const history = suspended.activation.tenants[0];
+      assert.deepEqual([history.events, history.everEnabled, history.currentlyEnabled], [2, true, false]); // history distinct from current state
+      assert.ok(baseline(suspended).reasons.some((reason) => /Safe operational position/.test(reason) && /remains suspended for every tenant/.test(reason) && /history is retained/.test(reason)));
+      assert.equal((await pool.query('SELECT COUNT(*)::int n FROM package_contract_activation_events WHERE client_id=$1', [otherTenantId])).rows[0].n, 2); // read-only: nothing erased or appended
+
+      // Pending contractual intent: submitted while enabled, then suspended. Suspension alone is not enough.
+      await setActivation(true);
+      const development = await createDevelopment();
+      const supplierId = await createSupplier();
+      await bindDefaultTerms(development.id);
+      const po = draftPo({ development, supplierId, lines: [{ costCode: label('5510'), amount: 1000, description: 'Roads' }, { costCode: label('5520'), amount: 500, description: 'Sewers' }] });
+      await pool.query('INSERT INTO purchase_orders (po_number, payload, client_id) VALUES ($1, $2, $3)', [po.poNumber, po, clientId]);
+      await establishOrderCodes(pool, clientId, po);
+      created.pos.push(po.poNumber);
+      assert.equal((await request(app).post(`/api/po/${po.poNumber}/request-approval`).send({})).status, 200);
+      await setActivation(false);
+      const intent = await readOnly({ clientId });
+      assert.equal(intent.capabilities.find((capability) => capability.key === 'pending_contract_intents').inUse, true);
+      assert.deepEqual(intent.activation.currentlyEnabledTenants, []);
+      assert.deepEqual([baseline(intent).supported, baseline(intent).mode], [false, 'refused']);
+      assert.ok(baseline(intent).reasons.some((reason) => /awaiting approval as contractual accounts/.test(reason)));
+
+      // Suspended tenant with persisted capabilities: refused on the capabilities (existing detection preserved).
+      await groundworks({ matrix: S12_MATRIX });
+      await setActivation(false);
+      const capable = await readOnly({ clientId });
+      assert.equal(baseline(capable).supported, false);
+      assert.ok(capable.capabilities.find((capability) => capability.key === 'contract_packages').inUse);
+      assert.ok(baseline(capable).reasons.some((reason) => /Contractual package identities/.test(reason)));
+      assert.ok(!baseline(capable).reasons.some((reason) => /currently enabled/.test(reason)));
+
+      // Unavailable or incomplete evidence fails closed, naming the specific reason.
+      const failing = (pattern, message = 'permission denied') => (db) => ({ query: (sql, params) => (pattern.test(sql) ? Promise.reject(new Error(message)) : db.query(sql, params)) });
+      const noActivation = await readOnly({ clientId: thirdTenant }, failing(/FROM package_contract_activation_events WHERE/));
+      assert.deepEqual([baseline(noActivation).supported, baseline(noActivation).mode], [false, 'refused_evidence_unavailable']);
+      assert.ok(baseline(noActivation).reasons.some((reason) => /activation could not be inventoried: permission denied/.test(reason)));
+      assert.equal(noActivation.evidence.complete, false);
+      const noCapability = await readOnly({ clientId: thirdTenant }, failing(/FROM package_variation_groups WHERE/, 'statement timeout'));
+      assert.equal(baseline(noCapability).mode, 'refused_evidence_unavailable');
+      assert.ok(baseline(noCapability).reasons.some((reason) => /Multi-code variation groups could not be inventoried: statement timeout/.test(reason)));
+      const noTable = await readOnly({ clientId: thirdTenant }, (db) => ({ query: (sql, params) => (/to_regclass\('public\.package_contract_activation_events'\)/.test(sql) ? Promise.resolve({ rows: [{ ok: false }] }) : db.query(sql, params)) }));
+      assert.ok(baseline(noTable).reasons.some((reason) => /activation history table is missing/.test(reason)));
+      assert.equal(baseline(noTable).supported, false);
+      const gap = await readOnly({ clientId: thirdTenant }, (db) => ({ query: (sql, params) => (/valuation_rounding_version' *\) ok/.test(sql) ? Promise.resolve({ rows: [{ ok: false }] }) : db.query(sql, params)) }));
+      assert.deepEqual(gap.schemaMigrationsPresent, ['076', '078', '079']);
+      assert.ok(baseline(gap).reasons.some((reason) => /Schema markers are inconsistent/.test(reason)));
+      const noFrontier = await readOnly({ clientId: thirdTenant }, failing(/information_schema|to_regclass\('public\.package_contract_memberships'\)/, 'connection reset'));
+      assert.ok(baseline(noFrontier).reasons.some((reason) => /schema frontier could not be read: connection reset/.test(reason)));
+      assert.equal(baseline(noFrontier).supported, false);
+      // Complete evidence on the same tenant is still supported: the refusals above come from the missing evidence alone.
+      assert.equal(baseline(await readOnly({ clientId: thirdTenant })).supported, true);
+
+      // The release procedure cannot be pointed at an unsafe target: no report with a refusal reason marks the baseline supported.
+      for (const report of [enabled, wide, intent, capable, noActivation, noCapability, noTable, gap, noFrontier]) {
+        assert.equal(baseline(report).supported, false);
+        assert.ok(baseline(report).mode.startsWith('refused'));
+        assert.equal(release(report).supported, true);
+        assert.equal(report.databaseRecovery.routine, false);
+      }
+    } finally {
+      await withTransaction(async (db) => {
+        await db.query('SET LOCAL session_replication_role = replica');
+        await db.query('DELETE FROM package_contract_activation_events WHERE client_id = ANY($1::uuid[])', [[otherTenantId, thirdTenant]]);
+      });
+      await pool.query('DELETE FROM clients WHERE id = $1', [thirdTenant]);
+    }
+  });
+
+  // ---- Codex P1 (Slice 7B review): one contractor reference identifies one source claim line per application
+  const linePost = (packageId, applicationId, body) => request(app).post(`/api/packages/${packageId}/payment-applications/${applicationId}/variation-lines`).send(body);
+  const cv27 = (extra = {}) => ({ contractorReference: 'CV27', description: 'Road and drainage diversion', contractorValue: 18500, previousClaim: 0, currentClaim: 18500, cumulativeClaim: 18500, ...extra });
+  const lineCount = async (applicationId) => Number((await pool.query('SELECT COUNT(*) n FROM subcontract_payment_application_variation_lines WHERE application_id=$1', [applicationId])).rows[0].n);
+
+  test('Codex P1 reproduction: CV27 recorded twice on one application, each grouped, once assessed £31,000; now one source line, one group, £15,500', async () => {
+    const fixture = await groundworks();
+    const cert = await draftCertificate(fixture.packageId);
+    const app1 = await application(fixture.packageId, cert.id);
+    const first = await linePost(fixture.packageId, app1.id, cv27());
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const second = await linePost(fixture.packageId, app1.id, cv27());
+    if (second.status === 201) {
+      // Pre-correction outcome, kept as the reproduction record: both lines group and assess separately.
+      const a = await groupSave(await groupedBody(fixture.packageId, cert, first.body.line));
+      const b = await groupSave(await groupedBody(fixture.packageId, cert, second.body.line));
+      const total = (await certificateAssessments(cert.id)).reduce((sum, entry) => sum + Number(entry.n), 0);
+      assert.fail(`Duplicate CV27 source line accepted (group saves ${a.status}/${b.status}); certificate variations ${total}`);
+    }
+    assert.equal(second.status, 409, JSON.stringify(second.body));
+    assert.equal(second.body.code, 'application-line-reference-duplicate');
+    assert.match(second.body.message, /CV27 is already recorded on this application/);
+    // Agreed reference semantics: surrounding whitespace and case are not distinct; inner whitespace is.
+    for (const reference of [' cv27 ', 'Cv27', 'CV27\t']) {
+      const variant = await linePost(fixture.packageId, app1.id, cv27({ contractorReference: reference }));
+      assert.equal(variant.status, 409, `${JSON.stringify(reference)} ${JSON.stringify(variant.body)}`);
+    }
+    const spaced = await linePost(fixture.packageId, app1.id, cv27({ contractorReference: 'CV 27', description: 'Separate variation' }));
+    const spacedAgain = await linePost(fixture.packageId, app1.id, cv27({ contractorReference: ' cv 27 ', description: 'Same separate variation' }));
+    assert.equal(spaced.status, 201, JSON.stringify(spaced.body)); // no fuzzy matching: CV 27 is a different reference
+    assert.equal(spacedAgain.status, 409, JSON.stringify(spacedAgain.body));
+    // The alternative line-creating route (cumulative register, new variation) cannot introduce a duplicate either.
+    const register = await request(vaApp()).get(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`);
+    const viaRegister = await request(vaApp()).post(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`).send({ requestId: randomUUID(), applicationId: app1.id, expectedToken: register.body.baseToken, description: 'Road and drainage diversion', contractorReference: 'cv27', claimToDate: 18500, costCodeId: await codeId('5510') });
+    assert.equal(viaRegister.status, 409, JSON.stringify(viaRegister.body));
+    assert.equal(viaRegister.body.code, 'application-line-reference-duplicate');
+    assert.equal(await lineCount(app1.id), 2);
+
+    const saved = await groupSave(await groupedBody(fixture.packageId, cert, first.body.line));
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+    const assessed = await certificateAssessments(cert.id);
+    assert.deepEqual(assessed.map((entry) => [entry.variation_reference, Number(entry.n)]), [['VA-0001', 6500], ['VA-0002', 9000]]);
+    assert.equal(assessed.reduce((sum, entry) => sum + Number(entry.n), 0), 15500);
+    assert.equal(Number((await pool.query("SELECT COUNT(*) n FROM subcontract_payment_application_variation_lines WHERE application_id=$1 AND lower(contractor_reference)='cv27'", [app1.id])).rows[0].n), 1);
+    // Still refused once grouped.
+    assert.equal((await linePost(fixture.packageId, app1.id, cv27())).status, 409);
+  });
+
+  test('Codex reference semantics: surrounding whitespace and case ignored, inner whitespace significant, on both creation paths', async () => {
+    const fixture = await groundworks();
+    const cert = await draftCertificate(fixture.packageId);
+    const app1 = await application(fixture.packageId, cert.id);
+    const viaRegister = async (reference) => {
+      const register = await request(vaApp()).get(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`);
+      return request(vaApp()).post(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`).send({ requestId: randomUUID(), applicationId: app1.id, expectedToken: register.body.baseToken, description: `Register ${reference}`, contractorReference: reference, claimToDate: 100, costCodeId: await codeId('5510') });
+    };
+    const statusOf = (res) => [res.status, res.body.code || null];
+    const DUP = [409, 'application-line-reference-duplicate'];
+    // Line service path.
+    assert.equal((await linePost(fixture.packageId, app1.id, cv27())).status, 201);
+    for (const reference of ['cv27', ' CV27', 'CV27 ', '\tcv27\n']) assert.deepEqual(statusOf(await linePost(fixture.packageId, app1.id, cv27({ contractorReference: reference }))), DUP, JSON.stringify(reference));
+    assert.equal((await linePost(fixture.packageId, app1.id, cv27({ contractorReference: 'CV 27' }))).status, 201); // CV27 and CV 27 are distinct
+    assert.equal((await linePost(fixture.packageId, app1.id, cv27({ contractorReference: 'CV  27' }))).status, 201); // CV 27 and CV  27 are distinct
+    assert.deepEqual(statusOf(await linePost(fixture.packageId, app1.id, cv27({ contractorReference: ' cv  27 ' }))), DUP);
+    // Cumulative register path, same semantics.
+    assert.deepEqual(statusOf(await viaRegister(' Cv27 ')), DUP);
+    assert.deepEqual(statusOf(await viaRegister('cv 27')), DUP);
+    const triple = await viaRegister('CV   27');
+    assert.ok([200, 201].includes(triple.status), JSON.stringify(triple.body)); // three inner spaces: a distinct reference
+    assert.deepEqual(statusOf(await viaRegister(' cv   27')), DUP);
+    assert.deepEqual(statusOf(await linePost(fixture.packageId, app1.id, cv27({ contractorReference: 'CV   27 ' }))), DUP);
+    const refs = (await pool.query('SELECT contractor_reference r FROM subcontract_payment_application_variation_lines WHERE application_id=$1 ORDER BY created_at, id', [app1.id])).rows.map((row) => row.r);
+    assert.deepEqual(refs, ['CV27', 'CV 27', 'CV  27', 'CV   27']); // stored as entered (trimmed), never rewritten
+  });
+
+  test('Codex P1: concurrent CV27 creation on one application — exactly one source line, the other refused', async () => {
+    const fixture = await groundworks();
+    const cert = await draftCertificate(fixture.packageId);
+    const app1 = await application(fixture.packageId, cert.id);
+    const results = await Promise.all([1, 2, 3].map((n) => linePost(fixture.packageId, app1.id, cv27({ requestId: randomUUID(), description: `Attempt ${n}` }))));
+    assert.deepEqual(results.map((r) => r.status).sort(), [201, 409, 409], JSON.stringify(results.map((r) => r.body)));
+    assert.equal(await lineCount(app1.id), 1);
+  });
+
+  test('Codex P1: durable request identity — exact replay returns the original line, a changed payload or scope is refused, refusals leave no receipt', async () => {
+    const fixture = await groundworks();
+    const cert = await draftCertificate(fixture.packageId);
+    const app1 = await application(fixture.packageId, cert.id);
+    const requestId = randomUUID();
+    const body = cv27({ requestId });
+    const invalidId = await linePost(fixture.packageId, app1.id, cv27({ requestId: 'not-a-uuid' }));
+    assert.equal(invalidId.status, 400, JSON.stringify(invalidId.body));
+    // A definite validation refusal persists nothing and is not an uncertain outcome.
+    const refused = await linePost(fixture.packageId, app1.id, { ...body, description: '  ' });
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.equal(await lineCount(app1.id), 0);
+    const created = await linePost(fixture.packageId, app1.id, body);
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    // Lost response after successful persistence: the exact retry returns the original line once.
+    for (let i = 0; i < 2; i += 1) {
+      const replay = await linePost(fixture.packageId, app1.id, body);
+      assert.equal(replay.status, 200, JSON.stringify(replay.body));
+      assert.equal(replay.body.replayed, true);
+      assert.equal(replay.body.line.id, created.body.line.id);
+    }
+    assert.equal(await lineCount(app1.id), 1);
+    const changed = await linePost(fixture.packageId, app1.id, { ...body, cumulativeClaim: 19000, currentClaim: 19000, contractorValue: 19000 });
+    assert.equal(changed.status, 409, JSON.stringify(changed.body));
+    assert.equal(changed.body.code, 'request-conflict');
+    // Same identity against a different application or package is a different operation.
+    const fencing = await legacyPackage();
+    const fencingCert = await draftCertificate(fencing.packageId);
+    const fencingApp = await application(fencing.packageId, fencingCert.id, 1000, 'APP-F1');
+    const otherScope = await linePost(fencing.packageId, fencingApp.id, body);
+    assert.equal(otherScope.status, 409, JSON.stringify(otherScope.body));
+    assert.equal(otherScope.body.code, 'request-conflict');
+    // The same contractor reference on another package's application is a separate claim.
+    const elsewhere = await linePost(fencing.packageId, fencingApp.id, cv27({ requestId: randomUUID(), cumulativeClaim: 1000, currentClaim: 1000, contractorValue: 1000 }));
+    assert.equal(elsewhere.status, 201, JSON.stringify(elsewhere.body));
+    // A line identity cannot be replayed through the cumulative register save.
+    const register = await request(vaApp()).get(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`);
+    const crossOperation = await request(vaApp()).post(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`).send({ requestId, applicationId: app1.id, expectedToken: register.body.baseToken, description: 'x', contractorReference: 'CV99', claimToDate: 1, costCodeId: await codeId('5510') });
+    assert.equal(crossOperation.status, 409, JSON.stringify(crossOperation.body));
+    // Replay after the certificate is no longer editable still returns the recorded line, never a second one.
+    await pool.query("UPDATE subcontract_payment_applications SET status='superseded' WHERE id=$1", [app1.id]);
+    const late = await linePost(fixture.packageId, app1.id, body);
+    assert.equal(late.status, 200, JSON.stringify(late.body));
+    assert.equal(late.body.line.id, created.body.line.id);
+    await pool.query("UPDATE subcontract_payment_applications SET status='recorded' WHERE id=$1", [app1.id]);
+    // Tenant isolation: another tenant cannot record against or replay into this application.
+    const lines = require('../services/applicationVariationRepository');
+    const foreign = await lines.addLine(otherTenantId, fixture.packageId, app1.id, body, { ...auth(), clientId: otherTenantId });
+    assert.equal(foreign.status, 404, JSON.stringify(foreign));
+  });
+
+  test('Codex P1: later applications carry revised cumulative claims on CV27; claim-only, unreferenced, signed and zero claims are unchanged', async () => {
+    const fixture = await groundworks();
+    const cert1 = await draftCertificate(fixture.packageId);
+    const app1 = await application(fixture.packageId, cert1.id);
+    const line1 = (await linePost(fixture.packageId, app1.id, cv27({ requestId: randomUUID() }))).body.line;
+    assert.equal((await groupSave(await groupedBody(fixture.packageId, cert1, line1))).status, 201);
+    // Unreferenced lines cannot be identified without fuzzy matching, so they are not constrained.
+    for (const value of [250, -400, 0]) {
+      const plain = await linePost(fixture.packageId, app1.id, { description: `Unreferenced ${value}`, contractorValue: value, previousClaim: 0, currentClaim: value, cumulativeClaim: value, requestId: randomUUID() });
+      assert.equal(plain.status, 201, JSON.stringify(plain.body));
+    }
+    await submitCertificate(fixture.packageId, cert1.id);
+    await lockCertificate(fixture.packageId, cert1.id);
+    const cert2 = await draftCertificate(fixture.packageId);
+    const app2 = await application(fixture.packageId, cert2.id, 2000, 'APP-02');
+    const revised = await linePost(fixture.packageId, app2.id, cv27({ requestId: randomUUID(), previousClaim: 18500, currentClaim: 2000, cumulativeClaim: 20500, contractorValue: 20500 }));
+    assert.equal(revised.status, 201, JSON.stringify(revised.body));
+    assert.equal(revised.body.line.cumulativeClaim, 20500);
+    assert.equal((await linePost(fixture.packageId, app2.id, cv27({ requestId: randomUUID() }))).status, 409);
+    // A negative revision of the cumulative claim on a later application is still a signed claim.
+    const credit = await linePost(fixture.packageId, app2.id, cv27({ contractorReference: 'CV28', previousClaim: 0, currentClaim: -1500, cumulativeClaim: -1500, contractorValue: -1500 }));
+    assert.equal(credit.status, 201, JSON.stringify(credit.body));
   });
 
 }

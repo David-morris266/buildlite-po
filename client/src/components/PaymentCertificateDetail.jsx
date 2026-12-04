@@ -465,6 +465,9 @@ export default function PaymentCertificateDetail({
             onSavedPosition={setSavedVariations}
             onChanged={refresh}
           />
+          {/* PO-001 Slice 7B (Product Owner decision D): approved recoveries are deliberately
+              included in the Draft through the existing governed commercialLines mechanism. */}
+          <PaymentCertificateRecoveryDeductions orderKey={order.orderKey} order={order} certificate={certificate} editable={editable} onLinesChanged={refresh} />
         </div>
       ) : null}
 

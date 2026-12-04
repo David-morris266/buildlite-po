@@ -109,6 +109,12 @@ export function normalizeServerCommercialEvent(document) {
     poNumber: document.poNumber ?? document.po_number ?? '',
     supplierId: document.supplierId ?? document.supplier_id ?? '',
     costCode: document.costCode ?? document.cost_code ?? '',
+    // PO-001 Slice 7B: who chose the cost code, and how. A recovery on a multi-code account is
+    // certifiable only with an explicit selection, so the drawer must see this server evidence.
+    costCodeSelection:
+      document.costCodeSelection && typeof document.costCodeSelection === 'object'
+        ? { ...document.costCodeSelection }
+        : null,
     issuedVariationOrderId:
       document.issuedVariationOrderId ?? document.issued_variation_order_id ?? null,
     version: document.version,

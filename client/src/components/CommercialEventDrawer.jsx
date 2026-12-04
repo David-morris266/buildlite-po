@@ -51,6 +51,7 @@ import {
 import {
   COMMERCIAL_EVENT_FINANCIAL_TREATMENTS,
   formatRecoverableDeductionDisplayValue,
+  normalizeRecoverableDeductionStoredValue,
   isRecoverableDeductionFinancialTreatment,
   listCommercialEventFinancialTreatmentOptions,
 } from '../commercialEvents/commercialEventFinancialTreatment';
@@ -58,6 +59,7 @@ import CommercialEventExpectedLiabilityPanel from './CommercialEventExpectedLiab
 import VariationOrderDrawer from './VariationOrderDrawer';
 import { createVariationOrderFromCommercialEvent, listVariationOrders } from '../api/variationOrders';
 import { createVariationAccountForecastFromCommercialEvent, listVariationAccount } from '../api/variationAccounts';
+import { getAccountCostCodes } from '../api/packages';
 import { canCreateVariationOrder, formatVariationOrderReference, variationOrderStatusLabel } from '../variationOrders/variationOrderPresentation';
 import {
   getCommercialEventRecoveryPresentation,
@@ -77,6 +79,7 @@ const EMPTY_FORM = {
   dateRaised: new Date().toISOString().slice(0, 10),
   potentialContraCharge: false,
   potentialContraChargeNotes: '',
+  recoveryCostCode: '',
 };
 
 function StatusBadge({ statusKey }) {
@@ -228,6 +231,9 @@ export default function CommercialEventDrawer({
   const [selectedRecoveryPackageId, setSelectedRecoveryPackageId] = useState('');
   const [createContraComment, setCreateContraComment] = useState('');
   const [loadingPackages, setLoadingPackages] = useState(false);
+  // PO-001 Slice 7B: governed codes of a contractual account (recoveries) and the development's
+  // established codes (other events), for deliberate attribution on a multi-code account.
+  const [accountCodes, setAccountCodes] = useState({ multiCode: false, codes: [], developmentCodes: [], loaded: false, error: '' });
   const [variationOrder, setVariationOrder] = useState(null);
   const [variationOrderOpen, setVariationOrderOpen] = useState(false);
   const [variationOrderBusy, setVariationOrderBusy] = useState(false);
@@ -265,6 +271,14 @@ export default function CommercialEventDrawer({
     (isRecoveryEvent ||
       form.financialTreatment ===
         COMMERCIAL_EVENT_FINANCIAL_TREATMENTS.recoverableDeduction.key);
+  // Product Owner decisions B and C: every event on a multi-code account needs a deliberate code
+  // before submission. Recoveries choose among the account's codes; other events among the
+  // development's established codes. Single-code and legacy accounts are unchanged.
+  const isRecoveryCodeForm = isRecoverableDeductionForm || isRecoveryEvent;
+  const requiresRecoveryCodeSelection = accountCodes.multiCode;
+  const selectableCodes = isRecoveryCodeForm ? accountCodes.codes : (accountCodes.developmentCodes || []);
+  const recoveryCodeConfirmed = drawerEvent?.costCodeSelection?.provenance === 'explicit' && Boolean(drawerEvent?.costCode);
+  const submissionNeedsCode = accountCodes.multiCode && !recoveryCodeConfirmed;
   const editable =
     (isCreate || mode === 'edit') &&
     (!drawerEvent || isCommercialEventEditable(drawerEvent.status));
@@ -327,6 +341,8 @@ export default function CommercialEventDrawer({
         dateRaised: event.dateRaised || new Date().toISOString().slice(0, 10),
         potentialContraCharge: Boolean(event.potentialContraCharge),
         potentialContraChargeNotes: event.potentialContraChargeNotes || '',
+        // Only a confirmed (explicit) selection pre-fills; a display-code default never does.
+        recoveryCostCode: event.costCodeSelection?.provenance === 'explicit' ? String(event.costCode || '') : '',
       });
     } else {
       setForm({
@@ -335,6 +351,18 @@ export default function CommercialEventDrawer({
       });
     }
   }, [open, event, isCreate]);
+
+  // A contractual account is keyed by its governing order (`…::po:<PO>`); legacy keys never are.
+  const contractAccountKey = order?.identityBasis === 'contract' || String(order?.orderKey || drawerEvent?.packageId || '').includes('::po:');
+  const accountPackageId = contractAccountKey ? (drawerEvent?.packageUuid || order?.packageId || null) : null;
+  useEffect(() => {
+    if (!open || !accountPackageId) { setAccountCodes({ multiCode: false, codes: [], developmentCodes: [], loaded: false, error: '' }); return undefined; }
+    let active = true;
+    getAccountCostCodes(accountPackageId)
+      .then((result) => { if (active) setAccountCodes({ multiCode: result.multiCode, codes: result.codes || [], developmentCodes: result.developmentCodes || [], loaded: true, error: '' }); })
+      .catch(() => { if (active) setAccountCodes({ multiCode: false, codes: [], developmentCodes: [], loaded: true, error: 'The subcontract account cost codes could not be loaded.' }); });
+    return () => { active = false; };
+  }, [open, accountPackageId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -472,7 +500,9 @@ export default function CommercialEventDrawer({
       subcategory: form.subcategory,
       responsibility: form.responsibility,
       description: form.description,
-      value: Number(form.value),
+      // PO-001 Slice 7B: an existing recovery is edited as a positive magnitude (as displayed);
+      // it is stored signed, exactly as on create.
+      value: !isCreate && isRecoveryEvent ? normalizeRecoverableDeductionStoredValue(form.value) : Number(form.value),
       vatTreatment: form.vatTreatment,
       dateRaised: form.dateRaised,
       potentialContraCharge: canShowRecoverFromOtherOption
@@ -502,6 +532,17 @@ export default function CommercialEventDrawer({
       payload.financialTreatment = form.financialTreatment;
     }
 
+    // PO-001 Slice 7B: on a multi-code account an event's code is a deliberate selection; the
+    // package display code is never sent as if it were one.
+    if (requiresRecoveryCodeSelection) {
+      if (form.recoveryCostCode) {
+        payload.costCode = form.recoveryCostCode;
+        payload.selectCostCode = form.recoveryCostCode;
+      } else {
+        delete payload.costCode;
+      }
+    }
+
     return payload;
   }
 
@@ -513,7 +554,7 @@ export default function CommercialEventDrawer({
       isRecoveryEvent &&
       !isDirectRecoveryEvent &&
       !isRecoverableDeductionForm &&
-      Number(form.value) >= 0
+      normalizeRecoverableDeductionStoredValue(form.value) >= 0
     ) {
       setErrors(['Recovery contra charge value must remain negative']);
       return;
@@ -889,7 +930,8 @@ export default function CommercialEventDrawer({
           </DrawerSection>
         ) : null}
 
-        {liveEvent && !editable && !isRecoveryEvent ? (
+        {/* PO-001 Slice 7B: a Draft recovery can be corrected too (its cost code is required before submission). */}
+        {liveEvent && !editable && (!isRecoveryEvent || liveEvent.status === COMMERCIAL_EVENT_STATUSES.draft.key) ? (
           <section className="po-ce-drawer__readonly-banner">
             {lockedEventMessage(liveEvent)}
             {liveEvent.status === COMMERCIAL_EVENT_STATUSES.draft.key && onEdit && canEditCommercialEvent ? (
@@ -1039,6 +1081,31 @@ export default function CommercialEventDrawer({
                     required
                   />
                 </label>
+
+                {requiresRecoveryCodeSelection ? (
+                  <label className="po-ce-drawer__field po-ce-drawer__field--wide">
+                    <span>{isRecoveryCodeForm ? 'Recovery cost code (this subcontract account)' : 'Cost code (this development)'}</span>
+                    <select
+                      value={form.recoveryCostCode}
+                      disabled={!editable}
+                      onChange={(e) => updateField('recoveryCostCode', e.target.value)}
+                      aria-describedby="ce-recovery-code-help"
+                    >
+                      <option value="">{isRecoveryCodeForm ? 'Select the cost code this recovery belongs to…' : 'Select the cost code this event belongs to…'}</option>
+                      {selectableCodes.filter((code) => code.active || code.code === form.recoveryCostCode).map((code) => (
+                        <option key={code.costCodeId} value={code.code}>{code.label || code.code}</option>
+                      ))}
+                    </select>
+                    <small id="ce-recovery-code-help">
+                      {form.recoveryCostCode
+                        ? (isRecoveryCodeForm
+                          ? 'The recovery is attributed to this code in the certificate recovery schedule and the CVR.'
+                          : 'The event is attributed to this development cost code.')
+                        : 'This account spans several cost codes. No code is assumed: the Draft can be saved, but it cannot be submitted for approval until its cost code is selected.'}
+                    </small>
+                  </label>
+                ) : null}
+                {accountCodes.error ? <p className="po-ce-drawer__hint" role="alert">{accountCodes.error}</p> : null}
 
                 <label className="po-ce-drawer__field">
                   <span>VAT treatment</span>
@@ -1190,6 +1257,22 @@ export default function CommercialEventDrawer({
                   <dt>Raised by</dt>
                   <dd>{liveEvent.raisedBy || '—'}</dd>
                 </div>
+                {accountCodes.multiCode ? (
+                  <div className="po-ce-drawer__facts-grid--wide">
+                    <dt>{isRecoveryEvent || isRecoverableDeductionFinancialTreatment(drawerEvent) ? 'Recovery cost code' : 'Cost code'}</dt>
+                    <dd>
+                      {recoveryCodeConfirmed
+                        ? ([...accountCodes.codes, ...(accountCodes.developmentCodes || [])].find((code) => code.code === drawerEvent.costCode)?.label || drawerEvent.costCode)
+                        : (
+                          <span role="note">
+                            {isCommercialEventEditable(drawerEvent.status)
+                              ? 'Not confirmed. Edit this draft to select the cost code; it cannot be submitted for approval until then.'
+                              : 'Not confirmed. No cost code was selected before submission, so this event cannot be certified on this multi-code account.'}
+                          </span>
+                        )}
+                    </dd>
+                  </div>
+                ) : null}
               </dl>
             </DrawerSection>
           </>
@@ -1232,12 +1315,19 @@ export default function CommercialEventDrawer({
                     onChange={(e) => setWorkflowComment(e.target.value)}
                   />
                 </label>
+                {canSubmitEvent && canSubmitCommercialEvent(liveEvent.status) && submissionNeedsCode ? (
+                  <p id="ce-submit-needs-code" className="po-ce-drawer__hint" role="note">
+                    Select this event's cost code before submitting: edit the Draft and choose it. This account spans several cost codes and none is assumed.
+                  </p>
+                ) : null}
                 <div className="po-ce-drawer__actions">
                   {canSubmitEvent && canSubmitCommercialEvent(liveEvent.status) ? (
                     <button
                       type="button"
                       className="po-btn-primary"
                       onClick={() => runWorkflow('submit')}
+                      disabled={submissionNeedsCode}
+                      aria-describedby={submissionNeedsCode ? 'ce-submit-needs-code' : undefined}
                     >
                       Submit
                     </button>

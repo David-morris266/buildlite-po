@@ -56,11 +56,13 @@ async function buildPaymentCertificateRenderPayload(db, client, packageId, certi
   // Verified against independent frozen evidence and the earlier Locked certificates (Codex P1-2).
   const asScheduleDocument=row=>{const rowPayload=object(row.payload);return {id:row.id,packageId,certificateNumber:Number(row.certificate_number),status:'locked',grossValue:row.gross_value,recoverySigned:row.recovery_signed,commercialLines:Array.isArray(rowPayload.commercialLines)?rowPayload.commercialLines:[],valuationSnapshot:object(rowPayload.valuationSnapshot)};};
   const costCodeSchedule=presentCertificateCostCodeSchedule(asScheduleDocument(certificate),{priorCertificates:priorCertificates.map(asScheduleDocument),clientId:client.id});
+  // PO-001 Slice 7B: a multi-code account's header names the account's codes, not one display code.
+  const packageCode=await require('./contractAccountCostCodes').packageCodePresentation(db,client.id,pkg.id,pkg.cost_code);
   const presentation={
     payer:{name:brand.contractingCompany,address:brand.address,companyNumber:brand.companyNo,vatNumber:brand.vatNo,phone:brand.phone,email:brand.email,website:brand.website,logo:brand.logo,accentColor:brand.color,footer:brand.strapline},
     payee:{id:pkg.supplier_id,name:supplierData.name,address:addressOf(supplierData),contactName:supplierData.contactName||'',email:supplierData.email||supplierData.contactEmail||'',phone:supplierData.phone||supplierData.contactPhone||''},
     development:{id:development?.id||pkg.development_id,number:development?.job_number||pkg.development_number||'',name:development?.development_name||pkg.development_name||pkg.development_id,address:addressOf(developmentData.siteAddress||developmentData.address||developmentData)},
-    package:{id:pkg.id,description:pkg.payload?.description||poData.description||poData.title||'',costCode:pkg.cost_code,poReference:po?.po_number||'',orderKey:pkg.order_key},
+    package:{id:pkg.id,description:pkg.payload?.description||poData.description||poData.title||'',costCode:packageCode,poReference:po?.po_number||'',orderKey:pkg.order_key},
   };
   return {ok:true,documentReference:reference,recipientSnapshot:presentation.payee,sourceSnapshotIds:{
     valuationCapturedAt:valuation.capturedAt||null,applicationId:application.application?.id||application.id||null,
@@ -71,7 +73,7 @@ async function buildPaymentCertificateRenderPayload(db, client, packageId, certi
     application:{reference:application.application?.applicationReference||application.applicationReference||null,amountApplied:applicationAmount,assessedGross,comparisonBasis:application.comparison?.comparisonBasis||null,comparable:applicationComparable,difference:applicationDifference,differenceAmount:applicationComparable?Math.abs(applicationDifference):null,differenceDirection:applicationComparable?(applicationDifference<0?'lower':applicationDifference>0?'higher':'equal'):null},
     financials:{previousCertified, grossThisCertificate:money(certificate.gross_value),certifiedToDate,retention:money(certificate.retention),recoveries:money(certificate.recovery_signed),vat:money(certificate.vat),netPayment:money(certificate.net_value)},
     valuation:{schedule,...(costCodeSchedule?{costCodeSchedule}:{}),cells:cells.map(cell=>({plot:cell.plotLabel||cell.plotKey||'',stage:cell.stageLabel||cell.stageKey||'',contractValue:money(cell.contractValue),previousCertified:money(cell.previousValue),thisCertificate:money(cell.thisCertificateValue),certifiedToDate:money(cell.certifiedToDateValue)}))},
-    commercialLines:commercialLines.filter(line=>line.lineType==='recoveryDeduction').map(line=>({type:'Recovery / contra deduction (outside gross)',reference:line.sourceReference||line.eventNumber||line.variationOrderReference||'',description:line.description||'',amount:money(line.amountThisCertificate)})),
+    commercialLines:commercialLines.filter(line=>line.lineType==='recoveryDeduction').map(line=>({type:'Recovery / contra deduction (outside gross)',reference:line.sourceReference||line.sourceEventNumber||line.eventNumber||line.variationOrderReference||'',description:line.description||'',amount:money(line.amountThisCertificate)})),
     terms:{familyName:terms.familyName||null,versionLabel:terms.versionLabel||null,revisionNumber:terms.revisionNumber||null,source:terms.source||null},
     timetable:{valuationDate:dateOnly(timetable?.contractual_valuation_date||certificate.contractual_valuation_date),dueDate:dateOnly(timetable?.due_date),paymentNoticeDeadline:dateOnly(timetable?.payment_notice_deadline),finalDateForPayment:dateOnly(timetable?.final_date_for_payment),payLessDeadline:dateOnly(timetable?.pay_less_notice_deadline),state:timetable?'locked_snapshot':'not_captured'},
   }};

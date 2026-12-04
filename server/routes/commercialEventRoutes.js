@@ -123,7 +123,7 @@ router.post("/", requirePermission(PERMISSIONS.CE_CREATE), async (req, res) => {
     });
 
     if (!result.ok) {
-      return res.status(result.status || 400).json({ message: result.message });
+      return res.status(result.status || 400).json({ message: result.message, ...(result.code ? { code: result.code } : {}) });
     }
 
     res.status(result.status || 201).json(result.event);
@@ -154,6 +154,7 @@ router.put("/:id", requirePermission(PERMISSIONS.CE_EDIT), async (req, res) => {
     if (!result.ok) {
       const payload = { message: result.message };
       if (result.event) payload.event = result.event;
+      if (result.code) payload.code = result.code;
       return res.status(result.status || 400).json(payload);
     }
 
@@ -171,7 +172,7 @@ router.post("/:id/submit", requirePermission(PERMISSIONS.CE_SUBMIT), async (req,
     if (!active) return res.status(404).json({ error: "No active client set" });
 
     const result = await submitCommercialEvent(active.id, req.params.id, workflowBody(req), { auth: req.buildliteAuth });
-    if (!result.ok) return res.status(result.status || 400).json({ message: result.message });
+    if (!result.ok) return res.status(result.status || 400).json({ message: result.message, ...(result.code ? { code: result.code } : {}) });
     res.json(result.event);
   } catch (err) {
     console.error("[CommercialEvents] submit error:", err);
@@ -186,7 +187,7 @@ router.post("/:id/approve", requirePermission(PERMISSIONS.CE_APPROVE), async (re
     if (!active) return res.status(404).json({ error: "No active client set" });
 
     const result = await approveCommercialEvent(active.id, req.params.id, workflowBody(req), { auth: req.buildliteAuth });
-    if (!result.ok) return res.status(result.status || 400).json({ message: result.message });
+    if (!result.ok) return res.status(result.status || 400).json({ message: result.message, ...(result.code ? { code: result.code } : {}) });
     res.json(result.event);
   } catch (err) {
     console.error("[CommercialEvents] approve error:", err);

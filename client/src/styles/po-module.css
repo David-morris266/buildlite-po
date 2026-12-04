@@ -13979,3 +13979,12 @@
     flex-direction: column;
   }
 }
+
+/* PO-001 Slice 7B: contractor application variation entry in the Draft certificate. */
+.po-application-variation-entry { margin: 16px 0; padding: 12px 0; border-top: 1px solid var(--po-border, #e2e8f0); }
+.po-application-variation-entry h4 { margin: 0 0 4px; }
+.po-application-variation-entry__form { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; margin: 8px 0; }
+.po-application-variation-entry__form label { display: flex; flex-direction: column; gap: 4px; min-width: 140px; flex: 1 1 140px; }
+.po-application-variation-entry__form .po-application-variation-entry__wide { flex: 3 1 260px; }
+.po-application-variation-entry__derived { display: flex; flex-direction: column; gap: 4px; min-width: 110px; }
+.admin-contract-activation__history { margin-top: 12px; }

@@ -322,6 +322,14 @@ describe('BL-028B.2 certification & recovery overlay', () => {
       expect(getRecoveryCommercialStatusForPresentation(event, ORDER_KEY)).toBe('closed');
     });
 
+    it('14B. PO-001 Slice 7B: a Draft, Submitted or Rejected recovery shows its actual workflow status, never Approved', () => {
+      const event = seedApprovedRecovery();
+      for (const status of ['draft', 'submitted', 'rejected']) {
+        expect(getRecoveryCommercialStatusForPresentation(asServerEvent(event, { status }), ORDER_KEY)).toBe(status);
+      }
+      expect(getRecoveryCommercialStatusForPresentation(event, ORDER_KEY)).toBe('approved');
+    });
+
     it('14A. legacy generic-closed partial recovery remains actionable from approved history', () => {
       const event = seedApprovedRecovery();
       approveCertWithRecoveryLine(event.id, 3000);

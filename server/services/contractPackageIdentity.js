@@ -12,7 +12,8 @@
 // Activation is a persisted, append-only, per-tenant server state (default OFF). Submission
 // records the intended package mode; approval honours that intent and re-checks current
 // activation. A contract-intent order is never silently approved through the legacy route.
-// There is no public activation route in this slice (activation is Slice 7).
+// Slice 7B: the governed activation route (`changeActivation`) appends attributable events; it
+// is reachable only with company_settings.manage and derives the actor from authentication.
 const { resolveCanonicalCostCode } = require('./costCodeIdentity');
 const { getPoCommittedNet } = require('./purchaseOrderAuthority');
 const { buildEligiblePoRecord } = require('./packageMaterialisation');
@@ -443,6 +444,54 @@ async function hasContractPackageRecord(db, clientId, poNumber) {
   return rows.length > 0;
 }
 
+// ---------------------------------------------------------------- governed activation (Slice 7B)
+
+// The attributable actor is derived only from the authenticated principal; nothing in the
+// request body can name or impersonate the actor.
+function activationActor(auth) {
+  const name = text(auth?.displayName) || text(auth?.email) || 'user';
+  return `${name} (user ${auth.userId}${auth.roleKey ? `, role ${auth.roleKey}` : ''})`;
+}
+
+async function listActivationHistory(db, clientId, { limit = 50 } = {}) {
+  const { rows } = await db.query(
+    `SELECT id, enabled, actor, reason, recorded_at FROM package_contract_activation_events
+      WHERE client_id = $1 ORDER BY id DESC LIMIT $2`,
+    [clientId, Math.max(1, Math.min(200, Number(limit) || 50))]
+  );
+  return rows.map((row) => ({ eventId: Number(row.id), enabled: row.enabled === true, actor: row.actor, reason: row.reason, recordedAt: row.recorded_at }));
+}
+
+// Activate or suspend contractual subcontract accounts for the authenticated tenant. The
+// route enforces company_settings.manage; this service re-checks the tenant and the
+// principal, requires a reason, and refuses a change that would not change the state (so the
+// history records only genuine transitions). Suspension never touches existing records.
+async function changeActivation(pool, auth, input = {}) {
+  if (!auth?.userId || !auth?.clientId) throw contractError(401, 'Authentication is required to change contractual subcontract accounts.', 'activation-unauthenticated');
+  const enabled = input?.enabled;
+  if (typeof enabled !== 'boolean') throw contractError(400, 'Choose whether contractual subcontract accounts are enabled (true) or suspended (false).', 'activation-invalid');
+  const reason = text(input?.reason);
+  if (!reason) throw contractError(400, 'Give a reason for activating or suspending contractual subcontract accounts.', 'activation-reason-required');
+  const clientId = auth.clientId;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [activationLockKey(clientId)]);
+    const current = await getActivation(client, clientId);
+    if (current.enabled === enabled) {
+      throw contractError(409, enabled ? 'Contractual subcontract accounts are already enabled. Nothing has been recorded.' : 'Contractual subcontract accounts are already suspended. Nothing has been recorded.', 'activation-unchanged');
+    }
+    const recorded = await recordActivation(client, clientId, { enabled, actor: activationActor(auth), reason });
+    await client.query('COMMIT');
+    return { enabled, eventId: recorded.eventId, history: await listActivationHistory(pool, clientId) };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   PACKAGE_MODES,
   LINE_KINDS,
@@ -450,6 +499,8 @@ module.exports = {
   buildContractOrderKey,
   getActivation,
   recordActivation,
+  changeActivation,
+  listActivationHistory,
   recordSubmissionIntent,
   loadIntent,
   approveContractPackage,

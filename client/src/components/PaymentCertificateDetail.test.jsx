@@ -53,7 +53,7 @@ vi.mock('./PaymentCertificateCommercialEvents', () => ({
 }));
 
 vi.mock('./PaymentCertificateRecoveryDeductions', () => ({
-  default: () => <div>Recovery deductions</div>,
+  default: ({ editable }) => <div>{editable ? 'Editable recovery deductions' : 'Recovery deductions'}</div>,
 }));
 
 let applicationComparisonCallback = null;
@@ -242,6 +242,8 @@ describe('PaymentCertificateDetail workflow feedback', () => {
 
     clickButton('Variations');
     expect(document.body.textContent).toContain('Stage 3 variation workspace');
+    // PO-001 Slice 7B (Product Owner decision D): approved recoveries are included in the Draft here.
+    expect(document.body.textContent).toContain('Editable recovery deductions');
     expect(document.body.textContent).not.toContain('Existing certificate functionality will be brought into this stage in the next controlled slice.');
     expect(document.body.textContent).toContain('Subcontractor Application');
     expect(document.body.textContent).toContain('Valuation grid');

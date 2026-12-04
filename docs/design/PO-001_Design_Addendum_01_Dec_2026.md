@@ -2303,3 +2303,629 @@ Codex issued final GO for Slice 7A. All material findings are resolved.
 **Retained release requirements:** a guarded read-only hosted certificate-history inventory before deploying the new rounding methodology; a hosted inventory of contradictory CE/VA cost-code linkages; controlled migration and deployment; full independent hosted Valhalla UAT.
 
 The dormant VO / payment-discovered regularisation branch stays unexposed pending source-line identity, a formalisation relationship, amount and direction compatibility, and authority and substitution safeguards. The accepted genuine legacy compatibility decision is preserved, subject to complete S24 acceptance. CE-003 (proactive responsibility and contra-charge recovery) remains a commercial launch requirement, with focused discovery after PO-001.
+
+## 19. Slice 7B implementation record: workflow completion and release readiness (3–4 December 2026; Codex final GO; committed and pushed on buildlite-V1-1 (§19.15); not deployed)
+
+Baseline `e7c17da` (Slice 7A, development frontier 079). The hosted application stays `068a935` at frontier **075**. **No migration was added**: the development frontier stays 079, and no material architectural change was needed. Nothing was committed, pushed, deployed or migrated. Hosted activation stays off, both notice-dispatch suspensions stay enabled, and Wave C3 stays paused. No CE-003 discovery was undertaken.
+
+### 19.1 Application variation entry in the Draft certificate (workstream A)
+
+`ApplicationVariationLineEntry` is mounted in Stage 3 (Variations) of a Draft cumulative certificate. It needs `variation_account.create` and the current application revision.
+- **Record a line.** The QS records the contractor reference, the description, and the cumulative amount claimed to date; the amount previously claimed defaults to 0. "This claim" is derived in integer pence.
+  - The client refuses a blank description, malformed numbers, or a reference already on this application (case-insensitive). The message names the existing resolution, and nothing is recorded.
+  - Recording uses the existing `addApplicationVariation` service and route. There is no new ledger, and no CE or VO is required.
+  - The button is disabled while a save is in flight, so a double click records once. An uncertain response asks the QS to check the lines before recording again.
+- **Show state.** Each line shows Awaiting reconciliation, Matched to VA-xxxx, or Grouped into CV-xxxx (claim n).
+  - The table reloads whenever the certificate's reconciliation evidence changes, through either route (grouping or Existing claim recovery). A part-typed entry is kept.
+- **Reconcile.** Single-code reconciliation uses the existing Existing claim recovery route. Multi-code grouping uses the existing 7A "Group across cost codes" action in `PackageVariationGroups`. Allocation and assessment happen in the certificate, as before.
+  - All 079 safeguards are unchanged: atomic linkage, a single resolution, Draft-only, and refusal of re-reconciliation.
+  - Zero, rejection and signed semantics are unchanged.
+  - Claim-only remains possible.
+
+### 19.2 Governed recovery attribution (workstream B)
+
+- **Picker.** On a multi-code contractual account, the CE drawer offers "Recovery cost code (this subcontract account)". It lists only that account's canonical codes, from GET `/api/packages/:packageId/account-cost-codes`, which uses the active client.
+  - There is no default. The display code is never selected silently.
+  - The selection is recorded server-side as `costCodeSelection.provenance = explicit`. Client-sent selection fields stay server-owned and are stripped.
+- **Unselected recoveries.**
+  - A multi-code recovery created without a selection records no cost code (`""`) and cannot be certified. The existing Slice 5 attribution blocker reports it.
+  - On update, an existing explicit code is kept. A display code is never adopted.
+  - A selection outside the account returns 409 `recovery-cost-code-outside-account`.
+  - Linked recoveries follow the same rules.
+- **Actionable message.** In view mode the drawer shows the confirmed code. Otherwise it reads "Not confirmed. Edit this draft to select the cost code…". For a non-editable event it says why the event cannot be certified.
+- **Single-code and legacy accounts** keep their code exactly as before, with no picker. Single-code stays simple.
+- **No history is invented.** Existing approved recoveries without a selection are not re-attributed; this is the accepted Slice 5 behaviour.
+- **Defect found and corrected during browser acceptance.** The client server-mapper (`normalizeServerCommercialEvent`) dropped `costCodeSelection`. A recovery explicitly attributed to 5520 was therefore shown as "Not confirmed" in the drawer.
+  - The mapper now keeps the server evidence.
+  - Mapper test added. The earlier drawer tests had passed only because they used hand-built events, not the server shape.
+
+### 19.3 TEST-002 S4 combined credit workflow (workstream C): complete
+
+DB test "Slice 7B S4" in `po001VariationGrouping.test.js`. It uses real certificate saves, submission, approval with exceptional Payment Authority, lock, a signed ordered-work correction, credit retirement, and a governed recovery, all through the real routes. Its literals are independent.
+
+| Certificate | Expected | Actual |
+|---|---|---|
+| c1 | 210,000 / 10,500 / 199,500; by code 5510 90,000, 5520 70,000, 5110 50,000 | equal |
+| c2 | 351,000 / 17,550 / 333,450, with VA-0002 6,000 under exceptional PA | equal |
+| c3 (S4 literals) | gross 151,000, retention 7,550, net 143,450 | equal |
+| c4 (combined) | gross 9,000, recovery −3,000, retention 450, net 5,550 | equal |
+
+**c3 detail:**
+- By code: 5510 60,000, 5520 −2,000, 5110 −5,000, 5120 68,000, 5530 30,000.
+- Cumulative 712,000, by code 260,000 / 154,000 / 120,000 / 148,000 / 30,000. Cumulative retention 35,600.
+- Signed correction −5,000 frozen in the source-authority snapshot (prior positive 555,000; unsupported 0).
+- The credit retirement touches only VA-0002, leaving effective PA £4,000.
+
+**c4 detail:**
+- Plot 25 is restored (+5,000), with VA-0001 at 4,000 under VO authority and a recovery of −3,000 explicitly on 5520.
+- Snapshot: prior positive 708,000, restored 5,000, positive 5,000, excess 0.
+- Combined cumulative by code: 5510 264,000, 5520 151,000, 5110 125,000, 5120 148,000, 5530 30,000. The CVR certified value matches.
+
+The fixture status moves S4 from partial to **executable**.
+
+### 19.4 S24 activation and suspension (workstream D): complete
+
+- **Mechanism.** GET/POST `/api/packages/contract-activation`. The POST requires `company_settings.manage` (manifest).
+  - The actor comes from the authenticated principal; a forged actor or `clientId` in the body is ignored.
+  - A reason is required. Unchanged state returns 409. An exclusive advisory lock is held.
+  - Each change is recorded in the existing append-only `package_contract_activation_events`. The default is off.
+- **UI.** Administration › Company › Subcontract Accounts (`ContractActivationPanel`) shows the status, the reason field, and the attributed history (name, user id, role, reason, time). Only managers see the history and the control.
+- **Suspension** stops new contractual accounts and joins only.
+  - A pending contractual order returns 409 `contract-activation-off`, with nothing committed. There is no legacy fallback.
+  - Existing accounts, certificates, variations and CVR continue unchanged, and nothing is erased.
+  - Reactivation then permits approval.
+- **Tested:**
+  - a QS gets 403;
+  - validation 400s;
+  - forged-actor rejection;
+  - tenant isolation (each tenant's history is separate);
+  - append-only rejection of UPDATE/DELETE;
+  - suspension semantics.
+- **Eligibility boundary.** The approval-time eligibility rule (§18.10) was re-challenged. A blanket restriction that would have refused historical evidence was tried and withdrawn: it contradicted the accepted 7A historical-evidence test and this brief. The accepted boundary is unchanged.
+- The fixture status moves S24 to **executable**.
+
+### 19.5 §7 dormant VO regularisation branch
+
+A test asserts that no route file references `linkPaymentDiscoveredRegularisation` and that the permission manifest has no regularisation route. The branch stays unexposed.
+
+### 19.6 S25 capability-aware rollback through 079 (workstream E): complete
+
+**Inventory.** `server/services/po001RollbackCompatibility.js` (read-only) and `server/scripts/po001_rollback_compatibility_readonly.js` (READ ONLY transaction, with an expected-database guard). It inventories 11 persisted capabilities, by tenant or for the whole database:
+
+| Migration | Capabilities |
+|---|---|
+| 076 | contract packages; joined memberships; frozen order lines; pending contractual intents |
+| 077 | mixed valuation matrices; cumulative-entitlement certificates; variance acceptances |
+| Slice 5 | frozen certificate attribution |
+| 078 | variation groups; governed allocation lines |
+| 079 | grouped application lines |
+
+**Targets and modes:**
+- **`068a935`** (deployed baseline, frontier 075). Supported only while no capability is in use, as `application_rollback_before_capability_use`: select the baseline Render commit and the matching Netlify publication; the schema stays at 079, and the baseline never reads the additive objects. Once any capability is in use it is **refused**, with one reason per capability (for example, a pre-079 API would show grouped lines as unmatched).
+- **The Slice 7 release line** is supported as `current_or_forward_corrective_release`.
+- **Database recovery** is never routine. Restoring the pre-release backup is Category C, needs explicit Product Owner approval, and discards later records. There is no schema downgrade and no evidence rewriting.
+- Intermediate, undeployed Slice 3–7A commits are not rollback targets.
+
+Local rehearsals only, in the DB test:
+- a clean tenant is supported;
+- after use, the baseline is refused with reasons;
+- the release target is supported;
+- the inventory is tenant-scoped and runs READ ONLY.
+
+The fixture status moves S25 to **executable**.
+
+### 19.7 Integrated local browser acceptance (workstream F)
+
+**Setup.**
+- The real main-checkout client, with a scratchpad-only Clerk stub alias (local only, never in the repository).
+- The worktree API on port 3001 against the guarded `buildlite_test`, using the test principal.
+- SMTP blanked: no email was sent and no notice was prepared or dispatched.
+- No simulated responses or fetch shims.
+- Fixtures created through the real routes (seed run 6UKS): a £2,000,000 seven-code groundworks account on the S12 matrix, and a £10,000 single-code fencing account (5571).
+
+| Check | Result |
+|---|---|
+| Activation controls | Enable refused without a reason; enabled with a reason and attributed history (Test Commercial Manager, user id, role); suspended at the end through the panel. The suspended account still reads (certified £115,500; Certificate No. 2 available). |
+| A: record a line | A blank description was refused with "Nothing has been recorded". CV27 "Road and drainage diversion" was recorded at £18,500 and shown as Awaiting reconciliation. |
+| B: group, allocate, assess | Grouped from CV27 into CV-0001 (lines 5510 and 5530; QS forecast 6,500 / 12,000; contractor-breakdown allocation 6,500 / 12,000; assessment 6,500 / 9,000, with an assessment basis required for the under-assessment). The certificate shows application £118,500, assessment £115,500, variations £15,500, retention £5,775 and net £109,725. The claim counts once. |
+| C: resolved and blocked | After the save: Grouped into CV-0001 (claim 1). Existing claim recovery shows "No unmatched application evidence"; re-recording CV27 was refused. Defect found and corrected: the entry table did not refresh until reload (§19.1 refresh key; test added). |
+| D: pro-rata | Not exercised in the browser this slice. It is covered by `po001VariationProRata` (8/8) and S27 (3,333.34 / 3,333.33 / 3,333.33). |
+| E: extend the matrix after a joined order | Not exercised in the browser (no joined order in the 7B fixture). Covered by the S14 DB tests (7A browser evidence remains). |
+| F, I: reconcile by code; Slice 5 breakdown | Reconcile and Submit show 5510 £66,500 (ordered 60,000 + VA 6,500), 5520 £40,000, 5530 £9,000; total £115,500. The breakdown is frozen identically on the locked record. |
+| G: valuation-basis change and Slice 4 disclosure | Mixed measured and percentage items valued correctly (roads base 1,200 m² = £60,000; sewers foul 20% = £40,000). A deliberate basis change was not exercised in the browser; it is covered by `po001MixedValuation` (18/18). |
+| H: recovery attribution | A Contra Charge / Recoverable Deduction of £3,000. The picker offered only the 7 account codes, with no default; 5520 selected; server `provenance: explicit`. Submitted and approved in the drawer, and the drawer shows Recovery cost code 5520. **Not exercisable:** including that recovery in a Draft certificate through the UI (see the baseline gap below). The S17 combined literals stay proven by the DB test through the real save route. |
+| J: submit, approve, lock | Submitted with confirmation, then approved in Payment Approval with explicit exceptional-authority decisions and reasons for VA-0001 (£6,500) and VA-0002 (£9,000). Payment Authority £109,725. The dialog disclosed 0 notices; no notice was prepared or sent. |
+| K: locked record, PDF, CVR | The locked record is immutable, with per-line authority evidence and the frozen breakdown. PDF PC-1 (2 pages, sha256 `7686461a…`): gross £115,500, retention £5,775, net £109,725, recoveries £0.00, and a by-code table matching. The first PDF attempt returned 500 because Puppeteer's local browser cache path resolved to the worktree (environmental; corrected by pointing the local API at the installed browser). A draft CVR P01 (December 2026): Certified Not in Ledger £115,500 across 5510/5520/5530; change exposure 5510 +6,500 and 5530 +12,000, each on its own line code. |
+| L: single-code | Fencing Certificate 1: 10% = £1,000, plus FV1 "Additional gate" £250 recorded, then reconciled through Existing claim recovery with no cost-code question. Matched to VA-0001 and shown immediately; assessment £1,250, retention £62.50, net £1,187.50. |
+
+**Superseded by §19.12.** The recovery-inclusion gap, the Draft "Approved" badge, the single display code and the single-code grouping offer below were resolved in the final bounded completion. Rows D, E, G and H were then exercised in the browser (§19.12).
+
+**Observations (not 7B defects; recorded for Codex and the Product Owner):**
+- **Baseline gap: no recovery inclusion in a Draft certificate (pre-existing since `9b0600f`, 7 September 2026).** The editable recovery-deductions section was replaced by a read-only locked-record view. An approved recovery can therefore be attributed but not included in a certificate through the current UI; the save API still accepts it. This is the certificate-entry mechanism of CE-003 and was not restored here, because CE-003 is out of scope.
+- **Recovery register status (pre-existing, `commercialEventRecoveryOverlay.js`).** The register shows a Draft recovery with nothing recovered as "Approved" (presentation only; the server status is draft).
+- **Single display code for multi-code accounts.** The Payment Approval queue and the PDF header ("Package / cost code") show the account's display code (5110). The by-code breakdown is correct.
+- **Grouping offered on single-code accounts.** "Group across cost codes" is also offered on a single-code account (7A panel, unchanged); the single-code route remains the simple path.
+- **Layout.** The entry form is slightly cramped at narrow widths (minor CSS).
+
+**Fixtures.** All 6UKS fixtures were removed by a guarded, scoped cleanup (`buildlite_test` only): one development, two packages, two POs, eight cost codes created by the seed, one terms family, the CVR period, the PDF, the two activation events of this run, and this run's 428 authorization-audit rows. The tenant has no activation events (off), and the 078/079 markers are unchanged.
+
+### 19.8 Verification
+
+The final verification after decisions A–D is in §19.12.
+
+- **Server** (sequential, guarded DB, `--test-concurrency=1`, markers checked before and after):
+  - PO-001 and TEST-002 targeted: 11 suites, 166/166, exit 0.
+  - Wider regression: 15 suites, 325/325, every exit 0 (commercial event classification, expected liability and routes; commercial RBAC; critical application containment; Payment Authority combined approval, credit retirement and foundation; PO approval package; tenant numbering; RBAC identity; commercial documents; grouping; identity).
+  - After the fixture status update: `test002CommercialIntegrity` 13/13, exit 0, with 0 todos (S4, S24 and S25 are no longer todos).
+  - The 078/079 markers were unchanged before and after every run, and no triggers were disabled.
+- **Client:**
+  - Focused 7B suites: `ApplicationVariationLineEntry` 5/5, `ContractActivationPanel` 3/3, `CommercialEventDrawer.recoveryCode` 3/3, `commercialEventServerMapper` and `CumulativeCertificateVariations` passing.
+  - Full suite: 2,648 tests, 8 deterministic failures. 7 are baseline (identical on a clean HEAD export: `commercialEventVariationAccountForecast` ×2, `PaymentCertificates.certificateHydration` ×2, `orderMatrixHydration`, `workflowNavigationSmoke`, `packageWorkspaceLaunch`). 1 is environmental (`hawthornRecoveryFixture`: untracked, unrelated material in main with a stale recovery manifest).
+  - `PaymentApprovalRun` fails only under full-suite load and passes in isolation.
+  - No new failures. Vite build exit 0.
+
+### 19.9 Changed files (uncommitted; nothing staged)
+
+The complete final inventory is in §19.12; the list below is the pre-decision position.
+
+**Server:**
+- `auth/routePermissionManifest.js`
+- `routes/packageRoutes.js`
+- `services/commercialEventRepository.js`
+- `services/contractPackageIdentity.js`
+- `services/contractAccountCostCodes.js` (new)
+- `services/po001RollbackCompatibility.js` (new)
+- `scripts/po001_rollback_compatibility_readonly.js` (new)
+- `test/po001VariationGrouping.test.js`
+- `test/fixtures/test002ExpectedResults.js`
+
+**Client:**
+- `api/packages.js`
+- `api/paymentApplications.js`
+- `commercialEvents/commercialEventServerMapper.js` (+ test)
+- `components/ApplicationVariationLineEntry.jsx` (new, + test)
+- `components/CumulativeCertificateVariations.jsx`
+- `components/CommercialEventDrawer.jsx` (+ new `recoveryCode` test)
+- `components/admin/ContractActivationPanel.jsx` (new, + test)
+- `components/admin/AdminCompanyPage.jsx`
+- `navigation/applicationRoute.js`
+- `styles/po-module.css`
+
+**Docs:** this addendum, `CURRENT_STATE.md`, `PROJECT_SPINE.md`, and the dated UAT supplement.
+
+**Migration implications:** none. The frontier stays 079, and 076–079 remain Category B.
+
+### 19.10 Slice 7C release plan (plan only; nothing here is authorised)
+
+1. **Read-only hosted inventory** (guarded, approved, against `buildlite_pilot`; SELECT-only). It covers:
+   - the historical certificate evidence needed before the new rounding methodology (cumulative-entitlement rounding, Slice 4);
+   - contradictory CE/VA cost-code linkages, including cross-code linked VA/CE pairs;
+   - multi-code orders that would form contractual accounts;
+   - recoveries without an explicit selection;
+   - application lines and variation evidence;
+   - the S25 capability inventory (expected: none in use before release).
+2. **Interpretation.**
+   - Missing evidence is not proof of error: it is reported as unavailable or legacy and is never rewritten.
+   - A proven error goes to the Product Owner with its source facts.
+   - No automatic re-attribution, re-rounding or backfill.
+3. **Migration sequence** 076 → 077 → 078 → 079, each Category B (routine additive, Operations Manual §8 B).
+   - Dependencies: 078 depends on 076 (contract packages and frozen lines) and 077 (calculation version); 079 depends on 078 (groups and claims).
+   - Run in order in one maintenance window, after the pre-release backup, verifying the markers after each step.
+4. **Deployment** (established control):
+   - Migrate first.
+   - Then select the release commit on Render manually.
+   - Verify API readiness.
+   - Then publish the matching Netlify build manually.
+   - Activation stays off.
+5. **Recovery.**
+   - Rollback to `068a935`: **excluded** (binding Product Owner decision, §19.15). The S25 inventory is mandatory evidence for any future proposal but does not authorise one.
+   - After use: forward corrective release only.
+   - Backup restore is Category C and needs explicit Product Owner approval.
+6. **Controlled activation** is a separate Product Owner approval after deployment. It is enabled per tenant in Company › Subcontract Accounts with an attributed reason, and can be suspended there without erasing anything.
+7. **Independent Valhalla UAT scope** (operated by the Product Owner; outcomes, not clicks):
+   - a new multi-code account and a deliberately joined order;
+   - mixed valuation and disclosure;
+   - application line entry, grouping, allocation and assessment;
+   - exceptional authority and lock;
+   - the frozen by-code breakdown;
+   - PDF and CVR by code;
+   - an explicitly attributed recovery;
+   - suspension behaviour;
+   - single-code (Welford S0016/S0017) unchanged.
+
+### 19.11 Product Owner decisions (resolved 3 December 2026) and retained requirements
+
+**A. Activation authority: `company_settings.manage` accepted.** The actual mapping (migration 059, confirmed in the database) is that only `admin` and `commercial_director` hold it. `commercial_manager`, `qs`, `buyer`, `finance` and `site` do not, so no ordinary commercial or QS permission confers activation authority. A regression test pins this mapping. Actor attribution, the mandatory reason, tenant isolation and append-only history are unchanged.
+
+**B. Recovery attribution before submission.** A multi-code recovery may stay incomplete while it is a Draft. Submission is refused with 409 `commercial-event-cost-code-required` until an explicit code among the account's own codes is selected, and approval re-checks it, so an approved recovery cannot be financially unattributed. The certification-stage Slice 5 validation is retained for any recovery approved before this gate.
+
+**C. Non-recovery CEs on a multi-code account.** These now need a deliberate governed code before submission (same 409; approval re-checks).
+- There is no silent display code: an unselected event records `""`.
+- Eligibility is the existing Slice 7A development rule (budget line, CVR membership or an approved order code); a code outside it is refused with `commercial-event-cost-code-not-established`. The narrower recovery account rule is not imposed.
+- Single-code and legacy accounts are unchanged, with no picker.
+- No multi-code CE grouping and no CE-003.
+
+**D. Recovery inclusion restored (mandatory PO-001 work).** See §19.12.
+
+**Retained:**
+- The dormant VO regularisation branch stays unexposed.
+- Hosted inventory before release, and full independent hosted UAT (§19.10).
+- Master Improvement Register v1.1 and its IDs are preserved; no new IDs were added.
+
+### 19.12 Final bounded completion (3 December 2026; local, uncommitted in main, awaiting Codex review)
+
+**Recovery inclusion in a Draft certificate (decision D).** This restores the smallest coherent QS interface on the existing governed mechanisms. There is no new ledger, no automatic deduction, no new Payment Authority semantics and no migration.
+- `PaymentCertificateRecoveryDeductions` is mounted editable in Draft Stage 3 (Variations), below the variations workspace; the locked record keeps its read-only view.
+- It lists only eligible approved recoveries of this package (existing `listEligibleRecoveryEvents`: approved, not closed, written off or fully recovered, remaining > 0, not already on the certificate). Each option shows the CE number, description, remaining amount and **cost code**.
+- A preview shows the cost code, recovery value, previously recovered amount and amount available this certificate.
+- The QS enters the amount deliberately and adds it; while editable, it can be amended on blur or removed. The table shows the CE, description, cost code, recovery value, previously recovered, this certificate and remaining.
+- Every mutation goes through the existing `commercialLines` PATCH (Draft-only, version-checked). The server re-validates eligibility, the negative sign, duplicates and the remaining limit against locked certificates (`validateLinesAgainstEvents`). Gross, retention and VAT are unaffected: the deduction reduces net only.
+- Attribution: the server resolves the recovery line from its governing CE's selected code. The separate gross and recovery schedules and the combined CVR attribution are the existing Slice 5 mechanism, and the certification-stage blocker still applies to an unattributed recovery.
+- Nothing was materially incomplete.
+
+**Submission safeguards (decisions B and C).**
+- `contractAccountCostCodes.attributionRefusal` runs inside the workflow transaction after the fresh-version check, for both submit and approve. A refusal rolls back, so nothing changes.
+- The create, update, submit and approve routes return the refusal `code`.
+- GET `account-cost-codes` adds `developmentCodes` for the non-recovery picker.
+- The drawer labels the picker "Recovery cost code (this subcontract account)" or "Cost code (this development)". Submit is disabled with an explanatory note until a code is confirmed.
+- Defect found by test and corrected: the client `getAccountCostCodes` dropped `developmentCodes`, which would have left the non-recovery picker empty.
+
+**Presentation fixes.**
+- The recovery register badge shows a Draft, Submitted or Rejected recovery's actual status; the certificate-derived overlay applies only once the recovery is approved or closed.
+- A multi-code account is presented as "Subcontract account spanning N cost codes: …" in the Payment Approval queue, the Payment Release worklist and the certificate and notice document header ("Package / Cost code"), instead of one display code. The by-code breakdown is unchanged, and single-code and legacy accounts keep their code.
+- "Group across cost codes" and "New multi-code variation" are offered only on a multi-code account (new `multiCodeAccount` flag on the groups listing). `groupingAvailable` keeps its contract meaning. Existing groups stay visible as history.
+
+**Defects found in the browser and corrected (each with a focused test).**
+- **No "Edit draft" for a Draft recovery.** The drawer banner excluded every recovery event, so a Draft recovery saved without a code could not be completed. The banner now offers Edit draft to a Draft recovery only; Submitted and Approved recoveries are unchanged.
+- **Editing a recovery was refused.** The error was "Recovery contra charge value must be negative": the form shows a magnitude, but the server validates the merged event before treatment. The drawer now sends the signed stored value on update (`normalizeRecoverableDeductionStoredValue`). Create was already correct.
+- **Blank recovery reference on the certificate document.** Recovery lines store `sourceEventNumber`; the document payload read only `eventNumber`. The reference now falls back to `sourceEventNumber`, and the document shows CE-0005. This is asserted in `po001VariationGrouping`.
+
+**Integrated browser acceptance (seed run I9IR).**
+
+Setup:
+- The real main-checkout client with the scratchpad-only Clerk stub; the worktree API on port 3001 against the guarded `buildlite_test`; test principal relabelled "Test Commercial Director" (role `commercial_director`).
+- SMTP blanked. No simulated financial responses.
+- Fixtures created through the real routes: a £2,000,000 seven-code groundworks account, a later joined order S7BI9IR-5 (£20,000 on 5510), and a single-code fencing account.
+- Activation was enabled through Company › Subcontract Accounts with a reason, and suspended there at the end with a reason. Both events were attributed to the actor, user id and role.
+
+| Scenario | Browser evidence | Expected | Actual |
+|---|---|---|---|
+| C. Matrix extension after a joined order | The matrix showed 5510 −£20,000 and blocked certification. Added "Additional kerbs (joined order S7BI9IR-5)" on 5510 for £20,000 and saved. | Every code reconciles; total £2,020,000 | All 7 codes Reconciled; £2,020,000 = £2,020,000. Account summary shows 5510 £470,000 across both orders |
+| Decisions B/C | New CE drawer: a Variation offers "Cost code (this development)" with no default; a Contra Charge offers "Recovery cost code (this subcontract account)" with the 7 account codes. CE-0005 saved as a Draft without a code (stored `""`). Submit was disabled with a note, and an API submit returned 409 `commercial-event-cost-code-required`. After Edit draft, 5520 was selected (explicit, −£3,000); then submitted and approved with a reason. | Draft without a code allowed; submission refused until attributed | As expected; register showed Draft → Submitted → Approved (outstanding) |
+| A. Recovery inclusion | Certificate 1, Stage 3: the panel listed "CE-0005 — … — £3,000.00 remaining — cost code 5520". | Over-limit refused; deliberate add, amend and remove; no double deduction | £3,500 refused ("cannot exceed the remaining recovery of £3,000.00"). £2,000 added (net £107,725; remaining £1,000; option withdrawn), then amended to £3,000 (net £106,725; remaining £0). API bypass: a duplicate line returned 400 ("appears more than once") and an over-limit line returned 400; version unchanged |
+| A. Totals | Final review, then submit through the dialog. Payment Approval row: "Subcontract account spanning 7 cost codes: 5110, 5120, 5510, 5520, 5530, 5571, 5580". Approve & Authorise disclosed 0 notices. Locked. | Gross £115,500; recovery £3,000; retention £5,775; net £106,725 | Gross £115,500; recovery −£3,000; retention £5,775; net £106,725 (frozen) |
+| A. Gross by code | Reconcile, Final review, frozen schedule | 5510 £66,500; 5520 £40,000; 5530 £9,000 | Exactly as expected |
+| A. Combined by code | Frozen combined schedule; CVR P01 storyboards | 5510 £66,500; 5520 £37,000; 5530 £9,000; total £112,500 | Exactly as expected. CVR Certified £112,500; 5520 storyboard Certificate 1 +£37,000 "Reconciled to CVR"; 5510 +£66,500; 5530 +£9,000 |
+| A. Locked record, PDF | The locked record is read-only, with the recovery row CE-0005 / 5520 / £3,000 (previous £0, this £3,000, remaining £0). PDF PC-1: 2 pages; header "Package / Cost code: Subcontract account spanning 7 cost codes…"; gross and recovery-by-code tables (5520 −£3,000) | Account label, not one display code | As expected. The recovery Reference was blank in that PDF; fixed above, and the rebuilt payload shows CE-0005 |
+| A. No second deduction | Certificate No. 2, Stage 3 shows "No recovery or contra deductions apply to this certificate." CE register: CE-0005 Closed / Fully recovered; outstanding recoveries £0.00 | Not offered again | As expected |
+| D. Valuation-basis change | Order Matrix re-measure within 5510: roads wearing course £200,000 → £190,000 and additional kerbs £20,000 → £30,000 (5510 still £470,000; all codes reconciled). Certificate No. 2 shows before movement "Valuation basis revised from £200000.00 to £190000.00 after £6500.00 was certified. £-325.00 … will be included when this work next moves." Moved to 5%. | This certificate £3,000 (5% × £190,000 = £9,500 less £6,500 actually certified; includes −£325) | Shown as previously certified 3.3% / £6,175 at the current basis; this certificate +1.8% / +£3,000; notice "This movement includes £-325.00 for previously certified progress". Frozen on lock: `valuationBasisChange` {previousBasisValue 200000, currentBasisValue 190000, actualPreviousCertifiedValue 6500, previousEntitlementAtCurrentBasis 6175, basisAdjustment −325, includedThisCertificate true} |
+| B. Pro-rata | Certificate No. 2: "New multi-code variation" GW-V12 on 5510/5520/5530 with QS forecasts £4,000 each, contractor claim £10,000, basis "Pro-rata to QS forecast (proposal)", Show proposal. Save stayed disabled until "Accept the proposal as shown" was ticked (and the assessment basis was given). | 3,333.34 / 3,333.33 / 3,333.33; unallocated £0.00 | Exactly as expected; CV-0001 saved, "Pro-rata proposal accepted · proposal weights frozen when recorded". Assessed 2,000 / 1,500 / 1,000 |
+| B/D. Certificate No. 2 lock | Final review by code; Payment Approval with an exceptional-authority decision and reason per VA line; locked | Gross £7,500 (5510 £5,000 = ordered £3,000 + VA £2,000; 5520 £1,500; 5530 £1,000); retention £375; net £7,125; cumulative gross £123,000 | Exactly as expected (frozen) |
+| Single-code | The fencing account's Variations workspace offers no grouping or multi-code controls | No offer | As expected |
+
+**Fixtures.** All I9IR fixtures were removed by a guarded, scoped cleanup (`buildlite_test` only, dry run first):
+- the development, two packages, three POs, the eight seed cost codes and one terms family;
+- both certificates, the CVR period, the PDF document, CE-0005 and the multi-code variation;
+- activation events 3028/3029 and this run's 128 authorization-audit rows.
+
+Afterwards: 079 markers intact, no disabled triggers, and the tenant has no activation events (off).
+
+**Verification (final).**
+- **Server** (sequential, guarded DB, markers checked before and after):
+  - After decisions A–D: 21 targeted suites, 381/381, every exit 0.
+  - After the final fixes: `po001VariationGrouping` 34/34, `po001CertificateAttribution` 31/31, `commercialDocumentFoundation` 6/6 and `commercialEventRoutes` 40/40, every exit 0.
+  - Markers unchanged; no disabled triggers.
+- **Client focused:**
+  - The drawer (`recoveryCode` 8 tests), `PaymentCertificateRecoveryDeductions` (new, 3), `PaymentCertificateDetail`, `PackageVariationGroups` (46), the recovery overlay (test 14B), `commercialEventServerMapper` and `ApplicationVariationLineEntry`: 118/118, exit 0.
+  - Earlier consumer suites: 110/110.
+  - Vite build: exit 0.
+- **Wider client folders** (components/PaymentCertificate*, CumulativeCertificateVariations, admin, commercialEvents, payments): 95 of 99 files pass. The 6 failures are the recorded baseline:
+  - `PaymentCertificates.certificateHydration` ×2, `orderMatrixHydration` and `packageWorkspaceLaunch`, all identical on the e7c17da export;
+  - `commercialEventVariationAccountForecast` ×2, failing on permission-gated content (`ce.edit`, Expected liability edit) that its mocked principal does not grant. The gates are unchanged by this slice.
+  - Full-suite flakiness (`PaymentApprovalRun`) is unchanged.
+
+**Changed files (complete Slice 7B inventory; uncommitted in main; nothing staged).**
+- **Server:**
+  - `auth/routePermissionManifest.js`
+  - `routes/commercialEventRoutes.js`
+  - `routes/packageRoutes.js`
+  - `routes/variationAccountRoutes.js`
+  - `services/commercialEventRepository.js`
+  - `services/contractAccountCostCodes.js` (new)
+  - `services/contractPackageIdentity.js`
+  - `services/paymentAuthorityRepository.js`
+  - `services/paymentCertificateDocumentPayload.js`
+  - `services/paymentReleaseRepository.js`
+  - `services/po001RollbackCompatibility.js` (new)
+  - `services/variationGroupRepository.js`
+  - `scripts/po001_rollback_compatibility_readonly.js` (new)
+  - `test/fixtures/test002ExpectedResults.js`
+  - `test/po001CertificateAttribution.test.js`
+  - `test/po001VariationGrouping.test.js`
+- **Client:**
+  - `api/packages.js`
+  - `api/paymentApplications.js`
+  - `api/variationAccounts.js`
+  - `commercialEvents/commercialEventRecoveryOverlay.js`
+  - `commercialEvents/commercialEventCertificationRecoveryOverlay.test.js`
+  - `commercialEvents/commercialEventServerMapper.js` (+ test)
+  - `components/ApplicationVariationLineEntry.jsx` (new, + test)
+  - `components/CommercialEventDrawer.jsx` (+ new `recoveryCode` test)
+  - `components/CumulativeCertificateVariations.jsx`
+  - `components/PackageVariationGroups.jsx` (+ test)
+  - `components/PaymentCertificateDetail.jsx` (+ test)
+  - `components/PaymentCertificateRecoveryDeductions.jsx` (+ new test)
+  - `components/admin/AdminCompanyPage.jsx`
+  - `components/admin/ContractActivationPanel.jsx` (new, + test)
+  - `navigation/applicationRoute.js`
+  - `styles/po-module.css`
+- **Docs:**
+  - this addendum
+  - `CURRENT_STATE.md`
+  - `PROJECT_SPINE.md`
+  - `docs/Improvement Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md`
+
+No migration; the frontier stays 079.
+
+**Remaining limitations (accepted for Codex review; none blocks the slice).**
+- "Recoveries: £-2,000.00" sign formatting in the certificate strip and PDF is pre-existing.
+- The PDF header shows a leading "/" when a package has no description (pre-existing).
+- The recovery table scrolls horizontally at narrow widths.
+- The CVR storyboard's "Commitment authority" group lists whole-order records against each code. It reads "Does not reconcile to the CVR total" for a multi-code order; the certified group reconciles. This is pre-existing presentation and was not changed here.
+- Leftover suite fixtures ("Variation Grouping Dev", "Certificate Test Dev") in `buildlite_test` are not from this run.
+- CE-003 (wider CE certificate entry, multi-code CE grouping) remains out of scope. The dormant VO regularisation branch stays unexposed.
+- **Retained for Slice 7C** (§19.10, unchanged): read-only hosted inventory; CE/VA linkage inventory; the missing-versus-contradictory interpretation; the 076→079 sequence; backup; matching API and client deployment; capability-aware rollback; separate activation approval; independent Valhalla UAT.
+- No scenario is accepted independently until Codex has reviewed it.
+
+### 19.13 Codex review STOP: targeted P1/P2 corrections (4 December 2026; local, uncommitted in main, awaiting Codex review)
+
+**Codex acceptance findings (not reopened).** Codex accepted the following:
+- application ownership (subject to P1);
+- governed CE and recovery attribution;
+- the recovery deduction workflow, limits and duplicates;
+- the S4 combined-credit workflow;
+- S24 (subject to S25);
+- the dormant VO branch remaining unexposed;
+- the browser evidence and the figures:
+  - gross £115,500, recovery £3,000, retention £5,775, net £106,725;
+  - gross attribution 5510 £66,500 / 5520 £40,000 / 5530 £9,000;
+  - combined attribution 5510 £66,500 / 5520 £37,000 / 5530 £9,000;
+  - S4 Certificate 3: gross £151,000, net £143,450;
+  - S4 Certificate 4: gross £9,000, recovery £3,000, net £5,550.
+
+The two `commercialEventVariationAccountForecast` client failures are independently confirmed baseline failures and were not investigated further.
+
+**P1: duplicate application variation source lines.**
+- **Reproduction (pre-correction code, `buildlite_test`).** The test "Codex P1 reproduction" ran with exit 1. CV27 was accepted twice on one application. Both lines grouped (201/201), and the certificate assessed £31,000 for one £15,500 claim. The concurrency test also created more than one line.
+- **Rule.** Within one contractor application, a contractor reference identifies one source claim line. A later application (a new application row) may carry a revised cumulative claim under the same reference. There is no global prohibition and no fuzzy matching. The reference key is trimmed, its inner whitespace collapsed and its case ignored: `CV27`, ` cv27 `, `Cv27` and `CV27<tab>` are one reference; `CV 27` is a different one.
+- **Transactional enforcement (no migration).** Every line-creating path takes the existing package lock (`lockPackage`, `FOR NO KEY UPDATE` on the package) before checking the reference within the same tenant, package and application, so concurrent attempts are serialised. There are two such paths:
+  - `applicationVariationRepository.addLine`, which the Draft-certificate entry, legacy evidence and payment-application variations all use;
+  - the cumulative variation register (`cumulativeCertificateVariations`), for new and existing items.
+  Both refuse with 409 `application-line-reference-duplicate`; nothing is recorded. Lines with no reference are not deduplicated (a reference is the only stable identity). Existing duplicate history is untouched: nothing is merged, deleted or rewritten. Tenant isolation is preserved; another tenant's call returns 404.
+- **Durable request identity (existing 075 receipt, no migration).**
+  - `addLine` accepts an optional UUID `requestId`. The `recorded` audit row stores it as `workflow_request_id`, together with an operation digest (package, application and every payload field). The existing unique index `uq_application_variation_workflow_request (client_id, workflow_request_id)` is the durable receipt.
+  - An exact retry replays the original line (200, `replayed: true`), including after the application is superseded or frozen.
+  - A changed payload, another application or package, or a cross-operation reuse returns 409 `request-conflict`. A concurrent reuse that loses the unique index also returns 409 `request-conflict`.
+  - Reference uniqueness is not used as a substitute for replay: an unreferenced line is protected by its request ID.
+- **Client recovery (`ApplicationVariationLineEntry`).**
+  - Each submission is one frozen operation (request ID, payload, originating form) bound to its package, certificate and application, and kept in session storage until its outcome is known (same-tab recovery after a remount or reload).
+  - A network error or any 5xx (including 502, 503 and 504) is uncertain. The operation is kept, the entry is locked, the authoritative lines are refreshed, and "Retry the same submission" resends the exact payload and request ID.
+  - A 4xx is a definite refusal (validation, duplicate reference or request conflict). The operation ends, the entry stays editable, and the next submission gets a new request ID.
+  - Success or replay clears the operation and refreshes the lines.
+  - "Set aside" abandons an unconfirmed operation without resending it.
+  - Storage changes only while it still holds the same request ID. A late response after a certificate or application change, or from an older attempt, cannot clear, overwrite or unlock a newer operation.
+  - The API error now carries the server's refusal `code`. The two other `addApplicationVariation` callers keep their behaviour and are protected by the server rule.
+- **Corrected outcome.** One CV27 line per application: a second attempt returns 409, and one group gives £15,500. Three concurrent attempts return 201/409/409 with one line. A later application records CV27 as a revised cumulative claim (previous £18,500, current £2,000, cumulative £20,500, 201); a second CV27 there returns 409. The same reference on another package returns 201. Unreferenced, signed (−£400) and zero claims are recorded. The 079 grouping and exclusivity safeguards are unchanged.
+
+**P2: S25 activation-aware rollback.**
+- **Reproduction.** Run in a rolled-back transaction on `buildlite_test`: a clean tenant with one `enabled` activation event and no capabilities was reported by the pre-correction service as `supported: true`, `application_rollback_before_capability_use`. The corrected service reports `supported: false`, `refused`, naming the activation. The new test also fails on the pre-correction service (exit 1).
+- **Correction (`po001RollbackCompatibility`, read-only).** The assessment now inventories `package_contract_activation_events` (076, append-only) for every tenant in scope. It reports the latest event (current state) separately from history: event count, ever enabled, currently enabled and last recorded.
+  - Any tenant currently enabled: 068a935 is **refused**, with the tenant named and the reason (the baseline does not read governed activation, contractual intent or the contract-mode approval route).
+  - Persisted capabilities, including pending contractual intent: refused, as before. Suspension does not clear them.
+  - Never activated, no capability: `application_rollback_before_capability_use` (unchanged).
+  - Previously activated, now suspended for every tenant, no capability: `application_rollback_after_suspension`, with an explicit safe operational position. Activation must remain suspended for every tenant; re-run the read-only inventory immediately before selecting the baseline Render commit and the matching Netlify publication. The append-only history is retained and ignored by the baseline. The schema stays at 079. After any later roll-forward, activation stays suspended until separately approved.
+  - **Fails closed** with the specific reason (`refused_evidence_unavailable`): an unreadable schema frontier; non-contiguous 076–079 markers; 076 present without the activation table; any unreadable capability count or activation history.
+  - A tenant-scoped report is labelled review evidence only (`deploymentDecision: false`). A deployment decision is the database-wide inventory, in which one enabled tenant among many refuses.
+  - It never writes: no automatic suspension and no erasing of history. The forward corrective release remains supported; backup restore remains Category C only, and there is no destructive downgrade.
+- **Acceptance (test "Codex P2").** It covers each of these cases:
+  - a never-activated tenant;
+  - an enabled clean tenant (Codex's case);
+  - a database-wide report with one enabled tenant among several;
+  - a previously activated, suspended tenant (two events, history distinct from the current state, nothing erased);
+  - pending contractual intent after suspension;
+  - a suspended tenant with capabilities;
+  - unavailable activation evidence, an unreadable capability, a missing activation table, a marker gap and an unreadable frontier;
+  - existing capability detection.
+
+  No refused report marks the baseline supported. The S25 status is updated: **complete, including activation**.
+
+**Verification.**
+- Server: the targeted P1/P2/S25 run was 14/14, exit 0. Server: 10 focused suites run sequentially, 204/204, all exit 0. po001VariationGrouping 39/39 (after the Slice 7A fixture adaptation below; the first run was 38/1 on that fixture alone); applicationVariationReconciliation 5/5; existingVaApplicationClaim 4/4; paymentAuthorityCombinedApproval 95/95; cumulativeVariationPermissions 3/3; paymentNoticePreparation 5/5; test002CommercialIntegrity 13/13; variationAccountCertificateAssessment 4/4; variationAssessmentSaveContract 5/5; po001CertificateAttribution 31/31. The unmodified teardown of variationAccountCertificateAssessment leaves four user triggers disabled; they were re-enabled on buildlite_test and the markers match the pre-run state.
+- Client: `ApplicationVariationLineEntry` 15/15. The focused client suites (entry, cumulative register, certificate detail, variation groups) were 99/99, exit 0. Vite build exit 0.
+- Database protection:
+  - Every database run used the guarded `buildlite_test`, sequentially (`--test-concurrency=1`), with nothing concurrent.
+  - The 078/079 markers and triggers were checked before and after; they were unchanged.
+  - The P2 reproduction rolled back.
+  - Test activation events for the test tenants were removed in teardown.
+- TEST-003 was not repaired, and the TEST-002 numeric literals are preserved.
+
+**Changed files in this correction** (all already within the Slice 7B uncommitted set; nothing staged):
+- `server/services/applicationVariationRepository.js` (reference refusal, request identity and replay);
+- `server/services/cumulativeCertificateVariations.js` (reference refusal on both line-creating paths);
+- `server/routes/packageRoutes.js` (`replayed` and refusal `code` in responses);
+- `server/services/po001RollbackCompatibility.js` (activation evidence, fail-closed);
+- `server/test/po001VariationGrouping.test.js` (Codex P1 ×4, Codex P2; one Slice 7A fixture that deliberately recorded CV31 twice on one application now asserts the 409 and exercises the 079 same-group safeguard with an unreferenced line);
+- `client/src/api/paymentApplications.js` (refusal `code`; `recordApplicationVariationLine`);
+- `client/src/components/ApplicationVariationLineEntry.jsx` and `.test.jsx` (durable operation);
+- this addendum, `CURRENT_STATE.md`, `PROJECT_SPINE.md` and the UAT supplement.
+
+The complete Slice 7B inventory is §19.12 plus nothing new.
+
+**Migration implications.** None. Frontier 079. The request receipt reuses the 075 audit column and index. Reference uniqueness is enforced under the existing package lock, not by a new index, because existing duplicate history must be preserved and a partial unique index would need a migration and would fail on existing duplicates.
+
+**Remaining limitations.**
+- Reference uniqueness is enforced by every line-creating application path under the package lock. A direct SQL insert is not prevented (there is no database constraint without a migration).
+- Lines without a contractor reference rely on request identity, not deduplication.
+- The other two `addApplicationVariation` callers (legacy evidence, payment-application variations) do not yet send a request ID. They are protected against duplicate references but have no exact-replay recovery.
+- Session-storage recovery is same-tab only.
+- The rollback inventory is point-in-time and must be re-run immediately before any rollback.
+- The CVR storyboard observation (the "Commitment authority" group lists whole-order records per code and reads "Does not reconcile" for a multi-code order) stays a presentation and UAT observation only (CVR-007 family). It is not changed.
+- **Mandatory Slice 7C gates (unchanged, §19.10):**
+  - a hosted historical certificate inventory before the rounding deployment;
+  - a CE/VA linkage inventory;
+  - the missing-versus-contradictory interpretation;
+  - no automatic rewriting;
+  - a backup checkpoint;
+  - the 076→079 sequence;
+  - matching API and client deployment;
+  - capability-aware rollback, now including activation state and history (database-wide, fail-closed);
+  - separate activation approval;
+  - independent Valhalla UAT.
+- CE-003 remains a launch requirement. Master Improvement Register v1.1 and its IDs are preserved.
+- No commit, push, hosted access, migration, deployment, activation or email. Both notice dispatch suspensions remain enabled. Wave C3 remains paused. Contractual notice Slice 4 remains outside scope.
+
+### 19.14 Codex review STOP: client operation ownership, reference semantics and rollback write quiescence (4 December 2026; local, uncommitted in main, awaiting Codex review)
+
+**Independently accepted (not reopened).** Codex accepted the original server-side P1 and P2 corrections (§19.13):
+- refusal of the CV27 duplicate (one £18,500 claim assesses £15,500, not £31,000);
+- reference protection on both server creation paths;
+- cross-path concurrency (one 201, one 409);
+- atomic durable receipts, exact replay and changed-payload refusal;
+- subsequent application claims;
+- signed, zero and claim-only cases;
+- the activation-aware, database-wide rollback inventory with suspended history, pending intent, capability detection and unavailable-evidence refusal;
+- the previously accepted recovery, S4, S24 and CVR results.
+
+Codex's own checks: 8 server tests, 2 database probes and 17 client tests, all exit 0; 078/079 intact; no disabled triggers; diff check clean. Its independent delayed-success race failed (exit 1), and that is the defect corrected here.
+
+**1. Client operation ownership (`ApplicationVariationLineEntry`).**
+- **Exact reproduction** (test "Codex reproduction", pre-correction code, exit 1):
+  1. Operation A was submitted and its response held.
+  2. The application scope changed and returned.
+  3. A was recovered by an identical retry (replayed).
+  4. Operation B was started.
+  5. A's original delayed success was delivered.
+
+  B's visible fields were cleared (`['', '', '']` instead of `['CV28', 'Gully relocation', '800']`), because the success path checked only the application scope.
+- **Correction: the accepted Slice 6 model** (`PackageVariationGroups`, §17.12–§17.13), reused rather than reinvented:
+  - `ownerRef` holds the request ID of the operation that owns the screen. It is set when an attempt starts and restored from same-tab recovery on a scope change.
+  - `latestAttempt` holds that operation's latest attempt.
+  - `aliveRef` guards unmount.
+  - `owns()` means mounted, same scope, and the same request ID owns the screen. `latest()` means `owns()` and this is the latest attempt.
+  - Ownership is checked at each mutation point:
+    - **Success or exact replay:** clears storage only if storage still holds this request ID. It settles on-screen state (form, pending, busy, message, `onRecorded`) only if `owns()`. Any attempt of the owning operation may settle it, as in Slice 6. Otherwise only a scoped refresh of the authoritative lines happens.
+    - **Uncertain outcome:** storage is updated only if it still holds this request ID. On-screen state changes only if `latest()`.
+    - **Definite refusal:** acted on only if `latest()`. An older attempt's refusal never ends a newer retry.
+    - **Set aside:** releases ownership.
+  - Request IDs are created only when a new operation is submitted. No response rotates one.
+- **Result.** A's delayed success, uncertain response or refusal after B begins leaves all of B intact: fields, stored payload and request ID, busy state, and no A message. B's own outcome then settles B. An older attempt's 409 while a same-ID retry is pending leaves the retry busy and recoverable, and the retry's replay settles it. After a scope change and return, the owned operation's original success settles it. Immutable payload, durable request ID, same-tab recovery, package/certificate/application isolation and definite-refusal handling are unchanged.
+
+**2. Reference semantics (Product Owner instruction).** Surrounding whitespace is ignored and case is ignored; inner whitespace is significant.
+- `referenceKey` is now trim plus lowercase, and the SQL comparison is `lower(regexp_replace(contractor_reference, '^\s+|\s+$', '', 'g'))`. Both server creation paths use the same `referenceRefusal` (the line service directly; the cumulative register through it), and the client pre-check `norm` uses the same rule.
+- Results: `CV27`, `cv27`, ` CV27`, `CV27 ` and tab/newline-surrounded variants are one reference. `CV27`, `CV 27`, `CV  27` and `CV   27` are four distinct references.
+- Unchanged: transactional protection under the package lock, application scope, later-application claims, stored history (references are never rewritten), request replay and the 079 safeguards.
+
+**3. S25 enforced write quiescence (release and recovery procedure).** *Superseded by §19.15: Codex established that the procedure below is not an enforced write barrier (`BEGIN READ WRITE` overrides the default; suspension and termination do not prevent an overriding client from reconnecting). It is retained as a record only and is not an approved procedure.*
+- **The gap.** Re-running the inventory does not stop writes between the inventory and the rollback.
+- **Mechanisms inspected:**
+  - BuildLite has no maintenance-mode feature, no background workers, scheduled jobs or cron (checked at 068a935 and the current code). Every mutation goes through the API: UI, activation, imports.
+  - Notice dispatch is suspended.
+  - The 068a935 API performs no writes at startup. `/health` only reads the migration ledger.
+  - No API code sets `READ WRITE` or `transaction_read_only`.
+- **Procedure.** Any rollback to an older application (`068a935`) requires an explicit Product Owner approval naming `buildlite_pilot` and these hosted actions:
+  - **Q0. Preflight (read-only).** Confirm the connecting role owns the database, so that `ALTER DATABASE … SET` is permitted [VERIFY on Render]. Confirm that no other service, import or operator session is scheduled.
+  - **Q1. Stop API mutations.** Suspend `buildlite-pilot-api` in Render. This stops UI, activation, import and API writes.
+  - **Q2. Database write block.** Run `ALTER DATABASE buildlite_pilot SET default_transaction_read_only = on`. Then account for in-flight transactions: list `pg_stat_activity` for the database, terminate every other backend (`pg_terminate_backend`, which rolls back any open transaction), and confirm that none remain. In a new session, confirm `SHOW default_transaction_read_only` is `on`, and that a probe `BEGIN; UPDATE clients SET name = name WHERE false;` fails with `25006 read_only_sql_transaction` before it is rolled back.
+  - **Q3. Final database-wide inventory** under this position: `node scripts/po001_rollback_compatibility_readonly.js buildlite_pilot` with no tenant argument. Proceed only if 068a935 is `supported`. If it is not, reset the database default (Q5), resume the current release and use a forward corrective release.
+  - **Q4. Start and verify the rollback target while the write block holds.** Select 068a935 on Render manually and resume the service. Confirm `/health` is `ready` and authenticated read-only checks pass. Publish the matching Netlify baseline build manually.
+  - **Q5. Release the position.** Run `ALTER DATABASE buildlite_pilot RESET default_transaction_read_only`. Restart the API so that its pool opens read-write sessions. In a new session, confirm `SHOW default_transaction_read_only` is `off`. Record the window in the maintenance log (Operations Manual §16.3).
+- **Why this holds the position from Q3 until the target is verified:**
+  - the API is suspended or is the read-only baseline;
+  - the database refuses writes from every new session;
+  - no session that predates the block remains;
+  - activation changes and capability adoption are impossible, because they are writes;
+  - the baseline cannot create PO-001 capabilities after the position is released.
+- **Exclusion.** If any of Q0–Q2 cannot be performed and verified (for example the role cannot alter the database, backends cannot be terminated, or the probe write is not refused), **routine rollback to 068a935 is excluded**. A verbal instruction to users is never a substitute.
+- Forward corrective release and separately authorised Category C recovery are retained. No wider maintenance-mode feature was introduced, and no hosted action is authorised.
+
+**4. Older entry screens (Product Owner decision).** Codex found no active creation bypass:
+- `LegacyCertificateVariationEvidence` is mounted in recovery-only mode;
+- `PaymentApplicationVariations` has editing disabled.
+
+Their missing request identities are accepted as a documented **pre-exposure limitation**. Before either creation control is exposed, it must have equivalent durable operation identity and recovery safeguards. Neither was modified.
+
+**5. Verification (focused).**
+- Client: `ApplicationVariationLineEntry` 21/21, exit 0, no unhandled errors. Before the correction it was 1 failed / 19 passed: Codex's reproduction.
+- Server: targeted `po001VariationGrouping` (Codex, S25 and Slice 7A linkage tests) 19/19, exit 0, no unhandled errors. Server, full focused suites: po001VariationGrouping 40/40 and applicationVariationReconciliation 5/5, both exit 0, no unhandled errors. Two unmodified baseline teardowns (applicationVariationReconciliation, and variationAccountCertificateAssessment in §19.13) leave user triggers disabled, and the first re-applies older migration SQL over the 078 protect_variation_account_identity function. Both were restored on buildlite_test (triggers re-enabled; idempotent 078 re-applied, which 079 does not overlap), and the markers match the pre-run state.
+- 078/079 functions and triggers were checked before and after; they were unchanged, with no disabled triggers.
+- Guarded `buildlite_test` only, sequential. No migration (frontier 079).
+
+**Changed files in this correction** (within the uncommitted Slice 7B set; nothing staged):
+- `client/src/components/ApplicationVariationLineEntry.jsx` (ownership; reference `norm`);
+- `client/src/components/ApplicationVariationLineEntry.test.jsx` (reproduction and variants; reference boundary);
+- `server/services/applicationVariationRepository.js` (reference key and SQL; this also covers the cumulative register, which calls `referenceRefusal`);
+- `server/test/po001VariationGrouping.test.js` (reference boundary on both creation paths);
+- `docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md` §8.6 (write-quiescence condition);
+- this addendum (§19.10 step 5, §19.14), `CURRENT_STATE.md`, `PROJECT_SPINE.md` and the UAT supplement.
+
+**Remaining material limitations.**
+- The write-quiescence procedure depends on the Render database role being able to `ALTER DATABASE` and terminate backends. This is unverified [VERIFY], and without it rollback to 068a935 is excluded.
+- Reference uniqueness is enforced on the application creation paths, not by a database constraint.
+- The older entry screens need durable operation identity before exposure.
+- Session recovery is same-tab only.
+
+**Mandatory Slice 7C gates (retained).**
+- a guarded read-only hosted certificate-history inventory;
+- a contradictory CE/VA linkage inventory;
+- the missing-versus-contradictory interpretation;
+- a backup and recovery checkpoint;
+- the 076–079 sequence;
+- matching API and client deployment;
+- activation-aware and capability-aware rollback;
+- **enforced write quiescence for any incompatible-version rollback** (now: rollback to `068a935` excluded until independently established, §19.15);
+- separate explicit hosted activation approval;
+- independent Valhalla UAT.
+
+CE-003 remains a commercial launch requirement, with focused discovery after PO-001. Master Improvement Register v1.1 and all IDs are preserved. No commit, push, hosted access, migration, deployment, activation or email. Both notice dispatch suspensions remain enabled. Wave C3 remains paused. Contractual notice Slice 4 remains outside scope.
+
+### 19.15 Codex final GO, binding rollback decision and commit (4 December 2026)
+
+**Final independent acceptance (Codex final GO for committing Slice 7B).**
+- The exact delayed-success reproduction passed, and operation and attempt ownership passed. Newer form fields, stored payload, request identity, busy/recovery state and feedback stay protected. Stale refusals and uncertain responses cannot end newer attempts.
+- Reference semantics passed across both server creation paths and the client: surrounding whitespace and case are ignored, and internal whitespace stays significant.
+- All previously accepted commercial and financial findings remain accepted (§19.13, §19.14).
+- Codex verification:
+  - client tests 41/41, exit 0;
+  - focused server tests 5/5, exit 0;
+  - the exact independent race reproduction passed, exit 0;
+  - the 078/079 functions and triggers are intact, with no disabled user triggers;
+  - diff check passed.
+- No additional migration (frontier 079).
+- **TEST-002:** S4 and S24 independently accepted. S25 (capability-aware and activation-aware inventory) independently accepted, subject to the rollback restriction below.
+- All planned PO-001 local development and independent commercial acceptance are complete.
+
+**Binding rollback decision (Product Owner, 4 December 2026).** Routine rollback to `068a935` is **excluded** until enforced write quiescence has been independently established and verified (Product Owner binding decision, 4 December 2026). The previously proposed read-only default procedure (Render API suspension, `default_transaction_read_only`, backend termination and a probe write) is **not** an approved write barrier: `BEGIN READ WRITE` overrides the default, and suspension plus termination does not prevent an overriding client from reconnecting. Forward corrective release is the normal recovery strategy. Category C database recovery requires separate explicit approval. The read-only compatibility inventory (`po001_rollback_compatibility_readonly.js`, database-wide) remains mandatory evidence for any future proposed older-version rollback, but does not authorise one on its own. §19.10 step 5, §19.14 item 3 and Operations Manual §8.6 are amended accordingly. No other rollback mechanism is developed or investigated now. This restriction did not block the Slice 7B commit.
+
+**Commit.** The complete Slice 7B implementation, its tests and this documentation are committed and pushed on `buildlite-V1-1` (one commit on `e7c17da`; 46 files, listed in §19.9, §19.12, §19.13 and §19.14). Not deployed. Hosted `068a935`, frontier 075. Activation off.
+
+**Slice 7C (outstanding; requires separate authorisation).** These gates are retained:
+- a mandatory guarded read-only hosted historical certificate inventory before the new rounding methodology is deployed, covering:
+  - historical monetary evidence and calculation versions;
+  - missing or contradictory evidence, with the affected package and certificate identities;
+- a contradictory CE/VA cost-code linkage inventory;
+- interpretation of missing evidence versus proven financial errors;
+- no automatic historical rewriting;
+- an appropriate backup and recovery checkpoint;
+- the controlled migration sequence 076, 077, 078, 079, all Category B;
+- matching API and client deployment;
+- health and readiness verification;
+- the activation-aware and capability-aware recovery restrictions above;
+- separate explicit hosted activation approval;
+- independent Valhalla UAT.
+
+Also retained:
+- the CVR storyboard presentation observation, for UAT;
+- the older entry screens' durable request identity requirement, before any future exposure;
+- the dormant VO/payment-discovered regularisation pre-exposure safeguards.
+
+CE-003 (proactive responsibility and contra-charge recovery) is the next commercial workstream after PO-001. Master Improvement Register v1.1 and all IDs are preserved. No hosted access, inventory, migration, deployment, activation or email. Both notice dispatch suspensions remain enabled. Wave C3 remains paused. Contractual notice Slice 4 remains outside scope.

@@ -7,6 +7,8 @@ const assessments=require('./variationAccountCertificateAssessmentRepository');
 const workflow=require('./certificateVariationWorkflow');
 const {hashCanonicalJson}=require('./canonicalJsonIntegrity');
 const error=(status,message)=>Object.assign(new Error(message),{status});
+// PO-001 Slice 7B (Codex P1): this route also creates application claim lines, under the package lock.
+async function refuseDuplicateReference(db,clientId,applicationId,reference){const refused=await require('./applicationVariationRepository').referenceRefusal(db,clientId,applicationId,reference);if(refused)throw Object.assign(error(409,refused.message),{refusalCode:refused.code});}
 const actor=a=>[a.userId,a.membershipId,a.providerUserId,a.displayName];
 const uuid=value=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value||'');
 function permission(auth,key){assertServicePermission(auth,key);if(!auth.userId||!auth.membershipId||!auth.providerUserId)throw error(401,'Authenticated identity is required.');}
@@ -100,6 +102,8 @@ async function save(clientId,packageId,certificateId,body,auth){
    const pkg=(await db.query('SELECT * FROM packages WHERE client_id=$1 AND id=$2',[clientId,packageId])).rows[0];
    // Claim history has its own immutable source record; it is not a forecast.
    const seedLine={contractor_reference:body.contractorReference||null,contractor_description:description,contractor_variation_value:cumulativeClaim,id:null};
+   // PO-001 Slice 7B (Codex P1): one contractor reference is one source claim per application.
+   await refuseDuplicateReference(db,clientId,c.app.id,seedLine.contractor_reference);
    // Create the claim before its VA so contractor provenance references a real line.
    line=(await db.query(`INSERT INTO subcontract_payment_application_variation_lines(client_id,application_id,package_id,contractor_reference,contractor_description,contractor_variation_value,previous_claim,current_claim,cumulative_claim,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name) VALUES($1,$2,$3,$4,$5,$6,0,$6,$6,$7,$8,$9,$10) RETURNING *`,[clientId,c.app.id,packageId,seedLine.contractor_reference,description,cumulativeClaim,...actor(auth)])).rows[0];
    if(body.sourceCandidateId){const matched=await workflow.reconcileAndAssessInTransaction(db,clientId,packageId,certificateId,c.app.id,line.id,{candidateId:body.sourceCandidateId,skipAssessment:true,currentAssessment:0,basis:'Canonical formal source linkage'},auth);if(!matched.ok)throw error(matched.status,matched.message);item=(await db.query('SELECT * FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3',[clientId,packageId,matched.variationAccountItemId])).rows[0];}
@@ -115,6 +119,7 @@ async function save(clientId,packageId,certificateId,body,auth){
   const previousClaim=originalRow?.previousClaim??0;
   if(!line&&originalRow.claimLineId)line=c.lines.find(l=>l.id===originalRow.claimLineId);
   const priorLine=line?{...line}:null;
+  if(!line)await refuseDuplicateReference(db,clientId,c.app.id,item.contractor_reference);
   if(!line)line=(await db.query(`INSERT INTO subcontract_payment_application_variation_lines(client_id,application_id,package_id,contractor_reference,contractor_description,contractor_variation_value,previous_claim,current_claim,cumulative_claim,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,[clientId,c.app.id,packageId,item.contractor_reference,item.description,item.current_contractor_value??cumulativeClaim,previousClaim,m(p(cumulativeClaim)-p(previousClaim)),cumulativeClaim,...actor(auth)])).rows[0];
   if(claimChanged||!line.variation_account_item_id){
    line=(await db.query("UPDATE subcontract_payment_application_variation_lines SET previous_claim=$1,current_claim=$2,cumulative_claim=$3,variation_account_item_id=$4,reconciliation_state='matched',updated_at=NOW() WHERE id=$5 RETURNING *",[previousClaim,m(p(cumulativeClaim)-p(previousClaim)),cumulativeClaim,item.id,line.id])).rows[0];
@@ -146,6 +151,6 @@ async function save(clientId,packageId,certificateId,body,auth){
   const result={variationAccountItemId:item.id,claimLineId:line.id,assessment:resultAssessment,reference:item.variation_reference};
   await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name,workflow_request_id) VALUES($1,$2,'cumulative_saved',$3,$4,$5,$6,$7,$8)`,[clientId,line.id,JSON.stringify({packageId,certificateId,digest,result,claimAmendmentReason:String(body.claimAmendmentReason||'').trim()||null,requiredPermissions:[...requiredPermissions],previousClaimEvidenceAvailable:originalRow?.previousClaim!=null,before:originalRow?priorLine:null,after:line,createdVariationAccountItem:newItem,createdClaimLine:!originalRow?.claimLineId,contractorPositionReconciled:reconcile,priorContractorPosition:item.current_contractor_value,newContractorPosition:reconcile?cumulativeClaim:item.current_contractor_value,finalEntitlementAgreed:false}),...actor(auth),body.requestId]);
   await db.query('COMMIT');return {ok:true,status:200,...result};
- }catch(e){await db.query('ROLLBACK');if(e.code==='23505'&&e.constraint==='uq_application_variation_workflow_request')return {ok:false,status:409,message:'This request was recorded by another operation. Refresh saved evidence before retrying.'};if(e.status)return {ok:false,status:e.status,message:e.message};throw e;}finally{db.release();}
+ }catch(e){await db.query('ROLLBACK');if(e.code==='23505'&&e.constraint==='uq_application_variation_workflow_request')return {ok:false,status:409,message:'This request was recorded by another operation. Refresh saved evidence before retrying.'};if(e.status)return {ok:false,status:e.status,message:e.message,...(e.refusalCode?{code:e.refusalCode}:{})};throw e;}finally{db.release();}
 }
 module.exports={read,save};

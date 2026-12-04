@@ -178,6 +178,9 @@ export function getCommercialEventRecoveryPresentation(event, orderKey, options 
 }
 
 export function getRecoveryCommercialStatusForPresentation(event, orderKey) {
+  // PO-001 Slice 7B: the certificate-derived overlay applies only once a recovery is approved
+  // (or closed). A Draft, Submitted or Rejected recovery shows its actual workflow status.
+  if (event?.status !== 'approved' && event?.status !== 'closed') return event?.status;
   const presentation = getCommercialEventRecoveryPresentation(event, orderKey);
   if (!presentation || presentation.unavailable) return event?.status;
   if (

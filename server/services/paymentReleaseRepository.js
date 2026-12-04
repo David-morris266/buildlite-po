@@ -83,7 +83,7 @@ function mapRow(row) {
     development: row.development_name,
     supplierId: row.supplier_id,
     supplier: row.supplier_label,
-    packageTrade: row.package_payload?.description || row.cost_code,
+    packageTrade: row.package_payload?.description || row.cost_code_presentation || row.cost_code,
     costCode: row.cost_code,
     paymentAuthorityDate: row.approved_at,
     paymentAuthorityActor: row.approved_by_display_name,
@@ -98,7 +98,11 @@ function mapRow(row) {
 
 async function listQueue(clientId, auth) {
   requireReleasePermission(auth);
-  return (await loadRows({ query }, clientId)).map(mapRow).sort((a, b) => {
+  // PO-001 Slice 7B: a multi-code account is presented by its codes, never one display code.
+  const { packageCodePresentation } = require('./contractAccountCostCodes');
+  const rows = await loadRows({ query }, clientId);
+  for (const row of rows) if (!row.package_payload?.description) row.cost_code_presentation = await packageCodePresentation({ query }, clientId, row.package_id, row.cost_code);
+  return rows.map(mapRow).sort((a, b) => {
     const rank = { ready: 0, needs_review: 1, released: 2 };
     return rank[a.workflowState] - rank[b.workflowState]
       || String(a.finalPaymentDate || '9999').localeCompare(String(b.finalPaymentDate || '9999'));

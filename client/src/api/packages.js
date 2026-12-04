@@ -103,9 +103,32 @@ export async function getDevelopmentEstablishedCostCodes(developmentId) {
   return Array.isArray(body?.costCodes) ? body.costCodes : [];
 }
 
-/** PO-001 Slice 7A: read-only contractual-package activation state (no write route exists). */
+/** PO-001 Slice 7A: contractual-package activation state (enabled flag only). */
 export async function getContractActivation() {
   const res = await fetch(buildUrl('/api/packages/contract-activation'));
   const body = await handleJson(res);
   return { enabled: body?.enabled === true };
+}
+
+/** PO-001 Slice 7B: activation state with the attributable history (company settings managers). */
+export async function getContractActivationDetail() {
+  const res = await fetch(buildUrl('/api/packages/contract-activation'));
+  const body = await handleJson(res);
+  return { enabled: body?.enabled === true, canManage: body?.canManage === true, history: Array.isArray(body?.history) ? body.history : [] };
+}
+
+/** PO-001 Slice 7B: governed activation or suspension (company_settings.manage, reason required). */
+export async function setContractActivation({ enabled, reason }) {
+  const res = await fetch(buildUrl('/api/packages/contract-activation'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled, reason }),
+  });
+  const body = await handleJson(res);
+  return { enabled: body?.enabled === true, canManage: true, history: Array.isArray(body?.history) ? body.history : [] };
+}
+
+/** PO-001 Slice 7B: governed cost codes of a contractual subcontract account (recovery attribution). */
+export async function getAccountCostCodes(packageId) {
+  const res = await fetch(buildUrl(`/api/packages/${encodeURIComponent(packageId)}/account-cost-codes`));
+  const body = await handleJson(res);
+  return { contract: body?.contract === true, multiCode: body?.multiCode === true, codes: Array.isArray(body?.codes) ? body.codes : [], developmentCodes: Array.isArray(body?.developmentCodes) ? body.developmentCodes : [] };
 }

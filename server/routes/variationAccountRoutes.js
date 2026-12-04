@@ -30,7 +30,7 @@ router.post('/from-commercial-event/:commercialEventId',requirePermission(PERMIS
 const groups=require('../services/variationGroupRepository');
 const groupFailure=(res,result)=>res.status(result.status).json({message:result.message,...(result.code?{code:result.code}:{})});
 router.get('/groups',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_VIEW),async(req,res)=>{
-  try { const result=await groups.listGroups(clientId(req),req.query.packageId,req.buildliteAuth);if(!result.ok)return groupFailure(res,result);res.json({groupingAvailable:result.groupingAvailable,costCodes:result.costCodes,groups:result.groups}); }
+  try { const result=await groups.listGroups(clientId(req),req.query.packageId,req.buildliteAuth);if(!result.ok)return groupFailure(res,result);res.json({groupingAvailable:result.groupingAvailable,multiCodeAccount:result.multiCodeAccount===true,costCodes:result.costCodes,groups:result.groups}); }
   catch(error){res.status(error.status||500).json({message:error.message||'Failed to load variation groups.'});}
 });
 router.post('/groups/pro-rata-proposal',requirePermission(PERMISSIONS.VARIATION_ACCOUNT_VIEW),async(req,res)=>{

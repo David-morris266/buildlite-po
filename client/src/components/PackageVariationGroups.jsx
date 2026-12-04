@@ -153,7 +153,10 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
     return [...existing, ...added];
   }, [form, group, codeLabel]);
 
-  if (!state.groupingAvailable && !state.loading && !state.error) return null;
+  // PO-001 Slice 7B: a single-code account is never offered grouping across cost codes; any
+  // existing groups stay visible as history.
+  const offerGrouping = state.groupingAvailable && state.multiCodeAccount !== false;
+  if (!offerGrouping && !state.groups.length && !state.loading && !state.error) return null;
 
   const claimEntered = form && form.claim !== '';
   const allocatedPence = form ? allocationLines.reduce((sum, line) => sum + (form.allocation[line.ref] === '' || form.allocation[line.ref] == null ? 0 : toPence(form.allocation[line.ref])), 0) : 0;
@@ -326,7 +329,7 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
   return <section className="po-variation-groups" aria-label="Multi-code variations">
     <header className="po-variation-groups__header">
       <div><h3>{certificateMode ? 'Multi-code contractor variations on this certificate' : 'Multi-code variations'}</h3><p>One contractor variation, allocated across the cost codes it affects. Each line is a Variation Account line on its own code; the variation total adds nothing on its own.</p></div>
-      {canCreate && state.groupingAvailable ? <button type="button" className="po-list-btn-secondary" disabled={Boolean(pending) || busy} title={pending ? 'Recover the unconfirmed save first' : undefined} onClick={() => { if (pending || busy) return; setFormError(''); setForm(blankForm()); }}>New multi-code variation</button> : null}
+      {canCreate && offerGrouping ? <button type="button" className="po-list-btn-secondary" disabled={Boolean(pending) || busy} title={pending ? 'Recover the unconfirmed save first' : undefined} onClick={() => { if (pending || busy) return; setFormError(''); setForm(blankForm()); }}>New multi-code variation</button> : null}
     </header>
     {state.error ? <div role="alert" className="po-list-feedback po-list-feedback--error">{state.error}</div> : null}
     {feedback ? <p role="status">{feedback}</p> : null}
@@ -336,10 +339,10 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
       {form ? <p>Any edits you have made since are kept in the form and can be saved after the original is confirmed.</p> : null}
       <button type="button" className="po-list-btn-secondary" disabled={busy} onClick={() => submit(pending)}>Retry original save</button>
     </div> : null}
-    {certificateMode && (applicationLines.length || groupedApplicationLines.length) ? <div className="po-variation-groups__application" aria-label="Contractor application variation lines">
-      {applicationLines.length ? <><p><strong>Application lines awaiting reconciliation.</strong> A claim that spans several cost codes is resolved once into a multi-code variation; it is then not available for separate reconciliation.</p>
+    {certificateMode && ((offerGrouping && applicationLines.length) || groupedApplicationLines.length) ? <div className="po-variation-groups__application" aria-label="Contractor application variation lines">
+      {offerGrouping && applicationLines.length ? <><p><strong>Application lines awaiting reconciliation.</strong> A claim that spans several cost codes is resolved once into a multi-code variation; it is then not available for separate reconciliation.</p>
         <ul>{applicationLines.map(line => <li key={line.id}><span>{line.contractorReference ? `${line.contractorReference} · ` : ''}{line.description} · {money(line.claimToDate)}</span>
-          {canCreate && state.groupingAvailable ? <button type="button" className="po-cert-workspace__link" aria-label={`Group across cost codes ${line.contractorReference || line.description}`} disabled={Boolean(pending) || busy} onClick={() => { if (pending || busy) return; setFormError(''); setForm(blankForm(null, line)); }}>Group across cost codes</button> : null}</li>)}</ul></> : null}
+          {canCreate && offerGrouping ? <button type="button" className="po-cert-workspace__link" aria-label={`Group across cost codes ${line.contractorReference || line.description}`} disabled={Boolean(pending) || busy} onClick={() => { if (pending || busy) return; setFormError(''); setForm(blankForm(null, line)); }}>Group across cost codes</button> : null}</li>)}</ul></> : null}
       {groupedApplicationLines.length ? <ul aria-label="Application lines resolved into multi-code variations">{groupedApplicationLines.map(line => <li key={line.id}>{line.contractorReference ? `${line.contractorReference} · ` : ''}{line.description} · {money(line.claimToDate)}: resolved into <strong>{line.groupReference}</strong> (claim {line.claimSequence})</li>)}</ul> : null}
     </div> : null}
     {state.groups.length ? <div className="po-table-wrap"><table className="po-data-table po-variation-account__table po-variation-groups__table">

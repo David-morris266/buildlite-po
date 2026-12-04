@@ -45,14 +45,56 @@ function validateLine(body){
   if(amount(previousClaim+currentClaim)!==cumulativeClaim)return fail(400,'Previous claim plus this claim must equal cumulative claim.');
   return {ok:true,description,contractorValue,previousClaim,currentClaim,cumulativeClaim};
 }
+// PO-001 Slice 7B (Codex P1): within one contractor application (one application record; a revision
+// is a new record), a contractor variation reference identifies one source claim line. References
+// compare without surrounding whitespace or case; inner whitespace is significant; nothing fuzzier. A later
+// application may carry the same reference with a revised cumulative claim. The check runs inside the
+// caller's transaction after the package lock (`variationCertificationIntegrity.lockPackage`), which
+// every line-creating path takes first, so concurrent creations serialise and cannot both succeed.
+// Unreferenced lines cannot be identified without fuzzy matching and stay unconstrained.
+// Agreed semantics (Product Owner): surrounding whitespace and case are ignored; inner whitespace is significant.
+const referenceKey=value=>text(value).toLowerCase();
+async function referenceRefusal(db,clientId,applicationId,reference){
+  const key=referenceKey(reference);if(!key)return null;
+  const existing=(await db.query(`SELECT * FROM subcontract_payment_application_variation_lines
+    WHERE client_id=$1 AND application_id=$2 AND lower(regexp_replace(contractor_reference,'^\\s+|\\s+$','','g'))=$3 ORDER BY created_at,id LIMIT 1`,[clientId,applicationId,key])).rows[0];
+  if(!existing)return null;
+  const state=existing.reconciliation_state==='grouped'?'grouped into a multi-code variation':existing.variation_account_item_id?'matched to a variation':'awaiting reconciliation';
+  return {...fail(409,`${text(existing.contractor_reference)} is already recorded on this application (${state}). One contractor reference is one claim per application; a revised claim belongs on the next application. Nothing has been recorded.`),code:'application-line-reference-duplicate',existingLineId:existing.id};
+}
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// The exact operation: scope plus every recorded value (the request ID itself excluded).
+const lineDigest=(packageId,applicationId,body,valid)=>require('node:crypto').createHash('sha256').update(JSON.stringify({operation:'record_line',packageId,applicationId,contractorReference:text(body.contractorReference)||null,description:valid.description,contractorValue:valid.contractorValue,previousClaim:valid.previousClaim,currentClaim:valid.currentClaim,cumulativeClaim:valid.cumulativeClaim})).digest('hex');
+const requestConflict=()=>({...fail(409,'This request ID belongs to a different operation or payload. Nothing has been recorded; refresh the application lines and record the claim as a new operation if it is still missing.'),code:'request-conflict'});
 async function addLine(clientId,packageId,applicationId,body,auth){
-  requirePermission(auth,PERMISSIONS.VARIATION_ACCOUNT_CREATE);const valid=validateLine(body);if(!valid.ok)return valid;const db=await pool.connect();
-  try{await db.query('BEGIN');const app=await loadEditableApplication(db,clientId,packageId,applicationId);if(app.error){await db.query('ROLLBACK');return app.error;}
+  requirePermission(auth,PERMISSIONS.VARIATION_ACCOUNT_CREATE);const valid=validateLine(body);if(!valid.ok)return valid;
+  // Durable request identity (optional for legacy callers; the Slice 7B entry always sends one). The
+  // receipt is the line's own 'recorded' audit row (075 workflow_request_id, unique per tenant).
+  const requestId=body.requestId==null||body.requestId===''?null:String(body.requestId);
+  if(requestId&&!UUID.test(requestId))return fail(400,'The request ID must be a UUID.');
+  const digest=requestId?lineDigest(packageId,applicationId,body,valid):null;
+  const db=await pool.connect();
+  try{await db.query('BEGIN');
+    if(requestId){
+      await require('./variationCertificationIntegrity').lockPackage(db,clientId,packageId);
+      const receipt=(await db.query('SELECT * FROM subcontract_payment_application_variation_audit WHERE client_id=$1 AND workflow_request_id=$2',[clientId,requestId])).rows[0];
+      if(receipt){
+        const d=receipt.detail||{};
+        if(receipt.action!=='recorded'||d.operation!=='record_line'||d.digest!==digest||d.packageId!==packageId||d.applicationId!==applicationId){await db.query('ROLLBACK');return requestConflict();}
+        const row=(await db.query('SELECT * FROM subcontract_payment_application_variation_lines WHERE client_id=$1 AND id=$2',[clientId,receipt.line_id])).rows[0];
+        await db.query('COMMIT');return {ok:true,status:200,replayed:true,line:mapLine(row)};
+      }
+    }
+    const app=await loadEditableApplication(db,clientId,packageId,applicationId);if(app.error){await db.query('ROLLBACK');return app.error;}
+    const duplicate=await referenceRefusal(db,clientId,applicationId,body.contractorReference);if(duplicate){await db.query('ROLLBACK');return duplicate;}
     const row=(await db.query(`INSERT INTO subcontract_payment_application_variation_lines
       (client_id,application_id,package_id,contractor_reference,contractor_description,contractor_variation_value,previous_claim,current_claim,cumulative_claim,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,[clientId,applicationId,packageId,text(body.contractorReference)||null,valid.description,valid.contractorValue,valid.previousClaim,valid.currentClaim,valid.cumulativeClaim,...actor(auth)])).rows[0];
-    await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,'recorded',$3,$4,$5,$6,$7)`,[clientId,row.id,JSON.stringify({applicationRevision:app.row.revision_number}),...actor(auth)]);await db.query('COMMIT');return {ok:true,status:201,line:mapLine(row)};
-  }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+    await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name,workflow_request_id) VALUES($1,$2,'recorded',$3,$4,$5,$6,$7,$8)`,[clientId,row.id,JSON.stringify({applicationRevision:app.row.revision_number,...(requestId?{operation:'record_line',digest,packageId,applicationId}:{})}),...actor(auth),requestId]);await db.query('COMMIT');return {ok:true,status:201,line:mapLine(row)};
+  }catch(e){await db.query('ROLLBACK');
+    // The same identity committed concurrently under another package lock: a different operation.
+    if(e.code==='23505'&&e.constraint==='uq_application_variation_workflow_request')return requestConflict();
+    throw e;}finally{db.release();}
 }
 // PO-001 Slice 7A (migration 079): a line resolved into a variation group is never matched,
 // reconciled into a separate Variation Account item or re-confirmed individually.
@@ -86,4 +128,4 @@ async function confirmContractorPosition(clientId,packageId,applicationId,lineId
     await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,'contractor_position_confirmed',$3,$4,$5,$6,$7)`,[clientId,lineId,JSON.stringify({variationAccountItemId:item.id,priorContractorValue:item.current_contractor_value,newContractorValue:lock.row.contractor_variation_value,itemVersion:next}),...actor(auth)]);await db.query('COMMIT');return {ok:true,status:200};
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
 }
-module.exports={listLines,addLine,matchLine,createVariation,confirmContractorPosition,mapLine,groupedRefusal};
+module.exports={listLines,addLine,matchLine,createVariation,confirmContractorPosition,mapLine,groupedRefusal,referenceRefusal,referenceKey};

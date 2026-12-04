@@ -5,7 +5,7 @@
 // imported from, production code. Tests compare production results to these literals.
 //
 // status:
-//   executable  - fully exercised by the capabilities available to date (Slices 0–5)
+//   executable  - fully exercised by the capabilities available to date (Slices 0–7B)
 //   partial     - the parts available now are exercised; named parts await a later slice
 //   awaiting    - needs functionality from the named later slice; not run, never reported as passing
 
@@ -32,7 +32,7 @@ const SCENARIOS = Object.freeze([
   { id: 'S3', title: 'Certificate 2 with exceptional Payment Authority variation', status: 'executable', slice: 1,
     expected: { gross: 351000, retention: 17550, netBeforeVat: 333450, cumulativeGross: 561000, cumulativeRetention: 28050,
       grossByCode: { 5510: 110000, 5520: 86000, 5110: 75000, 5120: 80000 } } },
-  { id: 'S4', title: 'Certificate 3 with credit and signed correction', status: 'partial', slice: 1, awaiting: 'Slice 2 signed progress entry and Slice 6 credit retirement workflow; arithmetic and attribution executable now',
+  { id: 'S4', title: 'Certificate 3 with credit and signed correction', status: 'executable', slice: 1, suite: 'test002CommercialIntegrity.test.js; po001VariationGrouping.test.js', note: 'arithmetic here; Slice 7B real signed correction, credit retirement and combined recovery operations in po001VariationGrouping',
     expected: { gross: 151000, retention: 7550, netBeforeVat: 143450, cumulativeGross: 712000, cumulativeRetention: 35600,
       grossByCode: { 5510: 60000, 5520: -2000, 5110: -5000, 5120: 68000, 5530: 30000 },
       cumulativeByCode: { 5510: 260000, 5520: 154000, 5110: 120000, 5120: 148000, 5530: 30000 } } },
@@ -82,8 +82,8 @@ const SCENARIOS = Object.freeze([
     note: 'Slice 1 verifies summation of supplied rounded cells; Slice 2 adds executable percentage-to-rounded-cell coverage through the locked certificate workflow; Slice 5 reconciles the frozen code schedule to 50,000.01 with no penny adjustment.', expected: { cellValues: [16666.67, 16666.67, 16666.67], gross: 50000.01, byCode: { 5510: 50000.01 } } },
   { id: 'S22', title: 'Concurrent and replayed joining', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { memberships: 1 } },
   { id: 'S23', title: 'Terms change between submission and approval', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js', expected: { joinRejected: true } },
-  { id: 'S24', title: 'Activation off and API bypass', status: 'partial', slice: 3, suite: 'po001ContractPackageIdentity.test.js', awaiting: 'Slice 7 activation route and import UI; Slices 4–6 certificates, notices and variations on multi-code contract packages while off. Server activation gate, submission/approval, materialisation and direct-write rejection executable now', expected: { rejected: true } },
-  { id: 'S25', title: 'Compatible rollback', status: 'awaiting', slice: 7, expected: { contractRecordsReadable: true } },
+  { id: 'S24', title: 'Activation off and API bypass', status: 'executable', slice: 3, suite: 'po001ContractPackageIdentity.test.js; po001VariationGrouping.test.js', note: 'Slice 7B permissioned, attributed, tenant-isolated activation and suspension; existing accounts continue while off', expected: { rejected: true } },
+  { id: 'S25', title: 'Compatible rollback', status: 'executable', slice: 7, suite: 'po001VariationGrouping.test.js', note: 'Slice 7B capability-aware inventory: 068a935 refused once 076–079 capabilities are in use; current release supported; read-only', expected: { contractRecordsReadable: true } },
   { id: 'S26', title: 'Group save rollback and uncertain replay', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js', expected: { partialWrites: 0 } },
   { id: 'S27', title: 'Pro-rata pennies and forecast edge cases', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js; po001VariationProRata.test.js', expected: { proposal: [3333.34, 3333.33, 3333.33] } },
   { id: 'S28', title: 'Claim-only save', status: 'executable', slice: 6, suite: 'po001VariationGrouping.test.js', expected: { assessmentsCreated: 0 } },

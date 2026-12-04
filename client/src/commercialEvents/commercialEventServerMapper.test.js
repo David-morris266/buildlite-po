@@ -129,4 +129,12 @@ describe('commercialEventServerMapper', () => {
     expect(events).toHaveLength(1);
     expect(events[0].packageId).toBe(ORDER_KEY);
   });
+
+  it('keeps the server cost-code selection evidence (PO-001 Slice 7B recovery attribution)', () => {
+    const selection = { costCodeId: 'cc-5520', provenance: 'explicit', selectedAt: '2026-12-03T18:40:18.855Z', selectedBy: 'QS', costCodeKey: '5520' };
+    const mapped = normalizeServerCommercialEvent({ id: 'ce-5', packageId: ORDER_KEY, eventType: 'contraCharge', financialTreatment: 'recoverableDeduction', value: -3000, status: 'draft', costCode: '5520', costCodeSelection: selection });
+    expect(mapped.costCode).toBe('5520');
+    expect(mapped.costCodeSelection).toEqual(selection);
+    expect(normalizeServerCommercialEvent({ id: 'ce-6', packageId: ORDER_KEY, status: 'draft', costCode: '' }).costCodeSelection).toBeNull();
+  });
 });

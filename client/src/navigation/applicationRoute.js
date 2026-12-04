@@ -31,7 +31,7 @@ const PACKAGE_TABS = new Set([
 ]);
 
 const CVR_SUBVIEWS = new Set(['summary', 'worksheet', 'movements', 'exceptions', 'commentary']);
-const COMPANY_TABS = new Set(['identity', 'financial', 'commercial-defaults', 'numbering', 'branding']);
+const COMPANY_TABS = new Set(['identity', 'financial', 'commercial-defaults', 'numbering', 'branding', 'subcontract-accounts']);
 const CERTIFICATE_STATUSES = new Set(['draft', 'submitted', 'locked']);
 const CERTIFICATE_SORTS = new Set(['newest', 'oldest', 'certificate_desc']);
 

@@ -607,6 +607,16 @@ if (!isDbConfigured()) {
     return approved.body;
   }
   const recoveryLine = (event, amount) => ({ commercialEventId: event.id, lineType: 'recoveryDeduction', amountThisCertificate: amount, sourceEventNumber: event.eventNumber, sourceEventType: event.eventType, description: event.description });
+  // PO-001 Slice 7B (Product Owner decision B): an unattributed multi-code recovery can no longer be
+  // submitted. The certification-stage safeguard is retained for one approved before that gate,
+  // simulated exactly as approval records it (status and recovery status only).
+  async function approvedBeforeGate(event) {
+    const refused = await request(app).post(`/api/commercial-events/${event.id}/submit`).send({});
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.code, 'commercial-event-cost-code-required');
+    await pool.query("UPDATE commercial_events SET status='approved', recovery_status='outstanding' WHERE id=$1", [event.id]);
+    return (await request(app).get(`/api/commercial-events/${event.id}`)).body;
+  }
 
   async function resetState() {
     const packages = created.packages;
@@ -757,7 +767,9 @@ if (!isDbConfigured()) {
   test('S17 through the API: governed recovery code; display-code fallback recovery is refused; separate schedules', async () => {
     const expected = expectedFor('S17');
     const { packageId, development, orderKey } = await percentPackage({ 5510: 100000, 5520: 100000 });
-    const fallback = await approvedEvent(development, orderKey, { description: 'Uncoded contra' });
+    const uncoded = await request(app).post('/api/commercial-events').send({ developmentId: development.id, packageId: orderKey, eventType: 'contraCharge', category: 'design', responsibility: 'subcontractor', description: 'Uncoded contra', value: -3000, financialTreatment: 'recoverableDeduction' });
+    assert.equal(uncoded.status, 201, JSON.stringify(uncoded.body));
+    const fallback = await approvedBeforeGate(uncoded.body);
     const governed = await approvedEvent(development, orderKey, { description: 'Sewer damage contra', costCode: label('5520') });
     assert.equal(fallback.costCodeSelection.provenance, schedules.CE_CODE_PROVENANCE.packageDefault);
     assert.equal(governed.costCodeSelection.provenance, schedules.CE_CODE_PROVENANCE.explicit);
@@ -965,7 +977,7 @@ if (!isDbConfigured()) {
       assert.equal(event.costCodeSelection, undefined, `still unconfirmed after ${JSON.stringify(body)}`);
       assert.deepEqual(forgedKeys(await storedPayload(event.id)), [], 'no client provenance stored at any depth');
     }
-    const approved = await approveEvent(event);
+    const approved = await approvedBeforeGate(event);
     const saved = await certificateWithRecovery(packageId, approved);
     assert.equal(saved.costCodeAttribution.recovery.reconciled, false);
     const refused = await submit(packageId, saved);

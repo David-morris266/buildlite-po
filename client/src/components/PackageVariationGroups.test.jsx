@@ -73,6 +73,26 @@ describe('multi-code variation grouping panel', () => {
     expect(host.textContent).toBe('');
   });
 
+  it('PO-001 Slice 7B: a single-code contractual account is not offered grouping across cost codes; existing groups stay visible', async () => {
+    const pendingLine = { id: 'line-1', contractorReference: 'CV40', description: 'Fence extension', claimToDate: 1200 };
+    const certificate = { id: 'cert-1', status: 'draft', version: 1 };
+    mocks.list.mockResolvedValue({ groupingAvailable: true, multiCodeAccount: false, costCodes: codes, groups: [] });
+    await render({ certificate, applicationLines: [pendingLine] });
+    expect(host.textContent).toBe('');
+    mocks.list.mockResolvedValue({ groupingAvailable: true, multiCodeAccount: false, costCodes: codes, groups: [cv27] });
+    await act(async () => root.unmount()); root = createRoot(host);
+    await render({ certificate, applicationLines: [pendingLine] });
+    expect(host.querySelector('[data-variation-group="CV-0027"]')).toBeTruthy();
+    expect(button('New multi-code variation')).toBeUndefined();
+    expect(el('Group across cost codes CV40')).toBeNull();
+    expect(host.textContent).not.toContain('Application lines awaiting reconciliation');
+    mocks.list.mockResolvedValue({ groupingAvailable: true, multiCodeAccount: true, costCodes: codes, groups: [cv27] });
+    await act(async () => root.unmount()); root = createRoot(host);
+    await render({ certificate, applicationLines: [pendingLine] });
+    expect(button('New multi-code variation')).toBeTruthy();
+    expect(el('Group across cost codes CV40')).toBeTruthy();
+  });
+
   it('shows one variation with claim, allocation and certification together, expanding to its lines', async () => {
     const info = vi.fn();
     await render({ onGroupingInfo: info });

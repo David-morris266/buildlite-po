@@ -659,6 +659,8 @@ Product Owner subsequently confirmed deployment of `e99576907426e9acd7e3f5e60e14
 - The safest rollback target is the **exact pair** (API commit, schema ledger) that previously ran together in that environment and was verified. Record that pair in §12 for every release.
 - If compatibility cannot be shown, do not roll back. Fix forward, or restore.
 
+**PO-001 incompatible-version rollback (076–079 schema; binding Product Owner decision, 4 December 2026).** Routine rollback to `068a935` is **excluded** until enforced write quiescence has been independently established and verified (Product Owner binding decision, 4 December 2026). The previously proposed read-only default procedure (Render API suspension, `default_transaction_read_only`, backend termination and a probe write) is **not** an approved write barrier: `BEGIN READ WRITE` overrides the default, and suspension plus termination does not prevent an overriding client from reconnecting. Forward corrective release is the normal recovery strategy. Category C database recovery requires separate explicit approval. The read-only compatibility inventory (`po001_rollback_compatibility_readonly.js`, database-wide) remains mandatory evidence for any future proposed older-version rollback, but does not authorise one on its own. See PO-001 Design Addendum §19.15.
+
 There are no down migrations. Restoring a database discards all writes made after the backup, so it is a Product Owner decision.
 
 ---

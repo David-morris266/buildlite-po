@@ -157,6 +157,8 @@ async function listGroups(clientId, packageId, auth, db = null) {
   return {
     ok: true, status: 200,
     groupingAvailable: pkg.identity_basis === 'contract',
+    // PO-001 Slice 7B: grouping across cost codes is offered only on a multi-code account.
+    multiCodeAccount: (await require('./contractAccountCostCodes').accountCostCodes(db || { query }, clientId, pkg.id)).multiCode,
     costCodes,
     groups: groups.map((group) => presentGroup(group, items, evidence)),
   };

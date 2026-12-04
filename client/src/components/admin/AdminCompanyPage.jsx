@@ -3,6 +3,7 @@ import { getCompanySettings, loadCompanyLogo, removeCompanyLogo, saveCompanySett
 import { cacheAuthoritativeCompanySettings, CVR_PERIOD_OPTIONS, FORECAST_BEHAVIOUR_OPTIONS } from '../../admin/companyStore';
 import AdminPageShell from './AdminPageShell';
 import { AdminButton, AdminKpiGrid, AdminSectionNav } from './adminUi';
+import ContractActivationPanel from './ContractActivationPanel';
 
 const NUMBERING_FIELDS = [
   ['development', 'Development'],
@@ -19,6 +20,7 @@ const SECTIONS = [
   { id: 'commercial-defaults', label: 'Commercial Defaults' },
   { id: 'numbering', label: 'Numbering' },
   { id: 'branding', label: 'Branding' },
+  { id: 'subcontract-accounts', label: 'Subcontract Accounts' },
 ];
 
 export default function AdminCompanyPage({ onBack, initialSection = 'identity', onSectionChange }) {
@@ -200,6 +202,13 @@ export default function AdminCompanyPage({ onBack, initialSection = 'identity', 
               <small>PNG, JPEG or WebP. Maximum 2 MB. The image is validated and prepared for BuildLite documents.</small>
               {logoMessage?<div role="status" className="po-list-feedback">{logoMessage}</div>:null}
             </div>
+          </section>
+        ) : null}
+
+        {activeSection === 'subcontract-accounts' ? (
+          <section className="po-module-card admin-panel admin-fade-in">
+            <h2 className="admin-panel__title">Contractual Subcontract Accounts</h2>
+            <ContractActivationPanel />
           </section>
         ) : null}
 

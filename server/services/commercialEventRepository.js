@@ -19,6 +19,7 @@ const {
   COMMERCIAL_EVENT_STATUSES,
   COMMERCIAL_EVENT_RECOVERY_STATUSES,
   isRecoveryRelationshipType,
+  isRecoveryCommercialEvent,
   canSubmitCommercialEvent,
   canApproveCommercialEvent,
   canRejectCommercialEvent,
@@ -44,6 +45,7 @@ const {
 const { parseSubcontractOrderKey } = require("./packageKey");
 const { CE_CODE_PROVENANCE } = require("./certificateCostCodeSchedule");
 const { normaliseCostCodeKey } = require("./cvrCloseFormulas");
+const { accountCostCodes, selectionOutsideAccount, selectionOutsideDevelopment, attributionRefusal } = require("./contractAccountCostCodes");
 
 function isUniqueViolation(err) {
   return err && err.code === "23505";
@@ -584,6 +586,16 @@ async function createCommercialEvent(clientId, body = {}, { actor = null, auth =
   });
   if (!decided.ok) return decided;
   if (decided.costCode) document.costCode = decided.costCode;
+  // PO-001 Slice 7B (Product Owner decisions B and C): on a multi-code contractual account a
+  // selected recovery code must be one of the account's codes and any other event's code must be
+  // established in the development. An unselected event records no code at all (never the
+  // package display code); it may stay a Draft but cannot be submitted until a code is selected.
+  const account = await accountCostCodes({ query }, clientId, packageResolution.packageRow.id);
+  const outside = isRecoveryCommercialEvent(document)
+    ? selectionOutsideAccount(account, decided.selection)
+    : await selectionOutsideDevelopment({ query }, clientId, developmentId, account, decided.selection);
+  if (outside) return outside;
+  if (account.multiCode && decided.selection?.provenance !== CE_CODE_PROVENANCE.explicit) document.costCode = "";
   document.payload = { ...document.payload, costCodeSelection: decided.selection };
 
   const db = await pool.connect();
@@ -678,15 +690,23 @@ async function updateCommercialEventDraft(
   );
 
   const nextValue = patch.value != null ? Number(treated.value) : existing.value;
+  // PO-001 Slice 7B: an unselected event on a multi-code account stores no code; resending the
+  // package display code (as older clients do) is still not a selection.
+  const account = await accountCostCodes({ query }, clientId, existing.packageUuid);
   const costCodeDecision = await decideCostCodeSelection(null, clientId, {
     instruction: patch.selectCostCode,
     suppliedCode: patch.costCode,
-    defaultCode: existing.costCode,
+    defaultCode: existing.costCode || (account.multiCode ? account.displayCode : ""),
     existingSelection: existing.costCodeSelection ?? null,
     actor,
   });
   if (!costCodeDecision.ok) return costCodeDecision;
-  const nextCostCode = costCodeDecision.costCode || patch.costCode || existing.costCode || "";
+  const outsideAccount = isRecoveryCommercialEvent(merged)
+    ? selectionOutsideAccount(account, costCodeDecision.selection)
+    : await selectionOutsideDevelopment({ query }, clientId, existing.developmentId, account, costCodeDecision.selection);
+  if (outsideAccount) return outsideAccount;
+  const unselectedMultiCode = account.multiCode && costCodeDecision.selection?.provenance !== CE_CODE_PROVENANCE.explicit;
+  const nextCostCode = unselectedMultiCode ? (existing.costCode || "") : (costCodeDecision.costCode || patch.costCode || existing.costCode || "");
   const nextFinancialTreatment =
     treated.financialTreatment ?? existing.financialTreatment ?? null;
   const nextRelationshipType = treated.relationshipType ?? existing.relationshipType ?? null;
@@ -818,6 +838,7 @@ async function applyWorkflowAction(
     actor = null,
     comment = "",
     applyRecoveryOnApprove = false,
+    attributionStage = null,
   }
 ) {
   const existing = await findCommercialEventById(clientId, id);
@@ -845,6 +866,12 @@ async function applyWorkflowAction(
     if(sourcePackage?.package_id)await require('./variationCertificationIntegrity').lockPackage(db,clientId,sourcePackage.package_id);
     const fresh=(await db.query('SELECT status,version FROM commercial_events WHERE client_id=$1 AND id=$2 FOR UPDATE',[clientId,id])).rows[0];
     if(!fresh||fresh.status!==existing.status||Number(fresh.version)!==Number(existing.version))throw Object.assign(new Error('Commercial Event changed before workflow action; refresh and retry.'),{status:409});
+    // PO-001 Slice 7B (Product Owner decision B/C): governed attribution is mandatory before
+    // submission, and re-checked at approval, on a multi-code contractual account.
+    if (attributionStage) {
+      const refusal = await attributionRefusal(db, clientId, existing, { stage: attributionStage, isRecovery: isRecoveryCommercialEvent(existing) });
+      if (refusal) { await db.query("ROLLBACK"); return refusal; }
+    }
 
     const { rows, rowCount } = await db.query(
       `
@@ -903,6 +930,7 @@ async function submitCommercialEvent(clientId, id, { actor = null, comment = "" 
     auditAction: "SUBMITTED",
     actor,
     comment,
+    attributionStage: "submit",
   });
 }
 
@@ -916,6 +944,7 @@ async function approveCommercialEvent(clientId, id, { actor = null, comment = ""
     actor,
     comment,
     applyRecoveryOnApprove: true,
+    attributionStage: "approve",
   });
 }
 
@@ -1128,6 +1157,12 @@ async function createLinkedRecoveryFromOrigin(
       await db.query("ROLLBACK");
       return recoverySelection;
     }
+    const recoveryAccount = await accountCostCodes(db, clientId, recoveryPackageRow.id);
+    const recoveryOutside = selectionOutsideAccount(recoveryAccount, recoverySelection.selection);
+    if (recoveryOutside) {
+      await db.query("ROLLBACK");
+      return recoveryOutside;
+    }
     const recoveryId = generateCommercialEventId();
     const recoveryEventNumber = await allocateNextEventNumber(db, clientId);
     const absoluteOriginValue = Math.abs(Number(origin.value) || 0);
@@ -1162,7 +1197,8 @@ async function createLinkedRecoveryFromOrigin(
       // PO-001 Slice 5 (§14.3): a deliberately recorded recovery cost code is governed
       // evidence; the package display-code fallback is recorded as such and is never
       // authoritative attribution on a multi-code contractual package.
-      costCode: String(costCode ?? "").trim() || parsedPackage?.costCode || recoveryPackageRow.cost_code,
+      // Slice 7B: on a multi-code account an unselected recovery records no code (selection required).
+      costCode: String(costCode ?? "").trim() || (recoveryAccount.multiCode ? "" : (parsedPackage?.costCode || recoveryPackageRow.cost_code)),
       createdBy: actor,
       updatedBy: actor,
       payload: { costCodeSelection: recoverySelection.selection },

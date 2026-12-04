@@ -12,6 +12,12 @@ import {
   listEligibleRecoveryEvents,
 } from '../payments/certificateRecoveryLines';
 
+// PO-001 Slice 7B (Product Owner decision D): the recovery's governed cost code is shown wherever
+// the QS chooses or reviews a deduction, so a multi-code account's combined attribution is visible.
+function recoveryCostCode(event) {
+  return String(event?.costCode || '').trim() || '—';
+}
+
 function formatMagnitude(value) {
   const amount = Math.abs(Number(value) || 0);
   if (amount === 0) return '£0.00';
@@ -169,7 +175,7 @@ export default function PaymentCertificateRecoveryDeductions({
           <h3 className="po-matrix-section__title">Recovery / Contra Deductions</h3>
           <p className="po-cert-detail__matrix-lead">
             {editable
-              ? 'Select an approved recovery and enter the amount to deduct from this certificate.'
+              ? 'Select an approved recovery and enter the amount to deduct from this certificate. The deduction reduces net payment only — not gross works or retention — and is attributed to the recovery\'s cost code.'
               : 'Recovery deductions recorded on this certificate. These reduce net payment only — not gross works or retention.'}
           </p>
         </div>
@@ -212,7 +218,7 @@ export default function PaymentCertificateRecoveryDeductions({
               <option value="">Select recovery event…</option>
               {eligibleEvents.map((event) => (
                 <option key={event.id} value={event.id}>
-                  {formatEligibleRecoveryOptionLabel(event, orderKey, certificate.id)}
+                  {`${formatEligibleRecoveryOptionLabel(event, orderKey, certificate.id)} — cost code ${recoveryCostCode(event)}`}
                 </option>
               ))}
             </select>
@@ -243,6 +249,10 @@ export default function PaymentCertificateRecoveryDeductions({
           {selectedEventPreview ? (
             <dl className="po-cert-ce-add__preview">
               <div className="po-cert-ce-add__preview-row">
+                <dt>Cost code:</dt>
+                <dd>{recoveryCostCode(selectedEvent)}</dd>
+              </div>
+              <div className="po-cert-ce-add__preview-row">
                 <dt>Recovery value:</dt>
                 <dd>{selectedEventPreview.recoveryValueFormatted}</dd>
               </div>
@@ -271,6 +281,7 @@ export default function PaymentCertificateRecoveryDeductions({
             <tr>
               <th>Event No.</th>
               <th>Description</th>
+              <th>Cost Code</th>
               <th className="po-cert-ce-table__money">Recovery Value</th>
               <th className="po-cert-ce-table__money">Previously Recovered</th>
               <th className="po-cert-ce-table__money">This Certificate</th>
@@ -289,6 +300,7 @@ export default function PaymentCertificateRecoveryDeductions({
                     ) : null}
                   </td>
                   <td>{row.description || '—'}</td>
+                  <td>{recoveryCostCode(row.liveEvent)}</td>
                   <td className="po-cert-ce-table__money">{formatMagnitude(row.recoveryValue)}</td>
                   <td className="po-cert-ce-table__money">
                     {formatMagnitude(row.previouslyRecovered)}
@@ -334,7 +346,7 @@ export default function PaymentCertificateRecoveryDeductions({
               ))
             ) : (
               <tr>
-                <td colSpan={editable ? 7 : 6} className="po-cert-ce-table__empty">
+                <td colSpan={editable ? 8 : 7} className="po-cert-ce-table__empty">
                   No recovery deductions on this certificate yet.
                 </td>
               </tr>
