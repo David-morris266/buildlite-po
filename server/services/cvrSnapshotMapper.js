@@ -68,9 +68,11 @@ function snapshotRowToDocument(row) {
     actualCost: toNumber(row.actual_cost, 0),
     currentCost,
     recognisedObligation,
+    // Valhalla UAT S0019: a row whose recorded overlap evidence released formal variation authority keeps
+    // that uncommitted allowance; every other (and every earlier) row is read exactly as before.
     uncommittedForecast: calculateUncommittedForecast(
       toNumberOrNull(row.current_budget),
-      recognisedObligation
+      metadata.forecastOverlap?.budgetAllowanceRelease?.baseObligation ?? recognisedObligation
     ),
     systemForecast: toNumber(row.system_forecast, 0),
     expectedLiability: toNumberOrNull(row.expected_liability),

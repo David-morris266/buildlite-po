@@ -222,7 +222,9 @@ export function normalizeCvrSnapshotRow(document) {
     actualCost: moneyFrom(document, 'actualCost', 'actual_cost', 0),
     currentCost,
     recognisedObligation,
-    uncommittedForecast: calculateUncommittedForecast(currentBudget, recognisedObligation),
+    // Valhalla UAT S0019: a row whose recorded overlap evidence released formal variation authority keeps
+    // that uncommitted allowance; every other (and every earlier) row is read exactly as before.
+    uncommittedForecast: calculateUncommittedForecast(currentBudget, metadata.forecastOverlap?.budgetAllowanceRelease?.baseObligation ?? recognisedObligation),
     changeExposure: frozenChangeExposure == null
       ? (liveChangeExposure == null ? null : Number(liveChangeExposure))
       : Number(frozenChangeExposure.amount || 0),

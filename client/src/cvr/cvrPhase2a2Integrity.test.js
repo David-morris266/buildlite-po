@@ -20,7 +20,7 @@ describe('Phase 2A.2 client/server commercial parity',()=>{
  });
  it('independently specified A-F remain stable through certification/formalisation',()=>{
   for(const certified of [0,2000,5000,8000])for(const formal of [0,4000,8000])for(const [input,expected] of [[{certified,formal},8000],[{budget:100000,commitment:100000,ordered:100000,certified,formal},108000],[{budget:100000,commitment:100000,ordered:50000,certified,formal},108000],[{budget:100000,commitment:90000,certified,formal,adjustment:-10000},98000],[{budget:100000,commitment:90000,certified,formal,adjustment:-8000},100000]]){
-   const row=source(input),a=enrichCvrForecastRow(row),b=server.enrichCvrForecastRow(row);expect(a.finalForecast).toBe(expected);expect(b.finalForecast).toBe(expected);expect(a.uncommittedForecast).toBe(Math.max(input.budget-a.recognisedObligation,0)||0);expect(a.changeExposure).toBe(b.changeExposure);
+   const row=source(input),a=enrichCvrForecastRow(row),b=server.enrichCvrForecastRow(row);expect(a.finalForecast).toBe(expected);expect(b.finalForecast).toBe(expected);/* Valhalla UAT S0019 (PO decision 7 Dec 2026): formal variation authority, and the certification it covers, does not consume the uncommitted allowance. */const base=Math.max(input.commitment||0,(input.ordered||0)+certified-Math.min(certified,formal),0);expect(a.uncommittedForecast).toBe(Math.max((input.budget||0)-base,0));expect(b.uncommittedForecast).toBe(a.uncommittedForecast);expect(a.changeExposure).toBe(b.changeExposure);
   }
  });
  it('uncertain accounting remains evidence plus QS judgement, not an invented match',()=>{

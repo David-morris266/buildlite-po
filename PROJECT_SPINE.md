@@ -1,8 +1,26 @@
 # BuildLite Project Spine
 
-## Current checkpoint - 7 December 2026 (S0019 multi-code Variation Order)
+## Current checkpoint - 7 December 2026 (S0019 CVR formal variation overlap)
 
 Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint.
+
+- **S0019 CVR formal variation overlap (PO-001):** Codex final GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
+  - Formalising an identified variation moves it from unresolved exposure to commitment without consuming the uncommitted budget allowance, so the EFC is unchanged on issue.
+  - Explicit Site Start absorption, payment-discovered certification and actual cost keep their existing rules.
+  - Lock reconciliation recomputes the recorded release; historical snapshots are unchanged.
+- **Release:** Category A, application only. The Product Owner deploys manually: Render commit selection, then Netlify publication.
+- **Unchanged:** existing draft and Locked certificates and locked CVR snapshots; the Site Start Budget and Projected Adjustments; Valhalla's activation state and both notice dispatch suspensions.
+- **Retained observations (not developed):**
+  - Raise VO is still visible on fully formalised variations.
+  - Actual VO PDF output is for independent hosted UAT.
+  - House type in the certificate grid.
+  - "Unknown Development" package header.
+  - Bulk plot selection usability.
+- **Next:** manual deployment, then resumed independent Valhalla UAT. Start new assignments from the current `buildlite-V1-1` head.
+
+## Previous checkpoint - 7 December 2026 (S0019 multi-code Variation Order)
+
+Historical except where the CVR formal variation overlap checkpoint above changes it.
 
 - **S0019 multi-code Variation Order (PO-001):** Codex GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
   - One formal VO may span several active company cost codes.

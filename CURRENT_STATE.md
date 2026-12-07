@@ -1,8 +1,40 @@
 # BuildLite Current State
 
-## Current checkpoint - 7 December 2026 (S0019 multi-code Variation Order: Codex GO, committed, awaiting manual release)
+## Current checkpoint - 7 December 2026 (S0019 CVR formal variation overlap: Codex final GO, committed, awaiting manual release)
 
 Read this section first. The earlier 7 December and 4 December checkpoints below remain in force except where this section changes it.
+
+- **What.** A correction to the development CVR's variation overlap, from hosted Valhalla UAT after `33aa69f` (PO-001, S0019; Product Owner decision, 7 December 2026).
+  - **Defect.** After S0019/VO-0001 was issued, the draft CVR showed the formalised liability both as commitment and as change exposure: 3380 exposure £2,500, 3410 exposure £5,000.
+  - **Root cause.** The overlap step restarted from the full VA envelope and removed the formalised part only when the system forecast exceeded budget. With budget headroom, the VO commitment consumed the uncommitted allowance instead. The 33aa69f acceptance fixture had zero budgets on those codes, so it did not show this.
+  - **Correction.** Formal authority (an issued VO line or approved CE in the current contract) that formalises an identified variation, and the certification it covers, no longer consumes the uncommitted allowance. Unresolved exposure falls by that authority and the EFC is unchanged on formalisation.
+  - **Unchanged by design.** Actual cost, payment-discovered certification without formal authority, held or excluded treatments and explicit Site Start absorption keep their existing rules. Additional/Replaces and signed correction safeguards are untouched.
+  - **Recorded evidence.** The release is recorded in the row's overlap evidence. Lock-time reconciliation recomputes it independently, and the snapshot mappers read it back. Rows and snapshots without it behave exactly as before.
+  - Detail: the 27 Nov UAT supplement, 7 December 2026 S0019 CVR variation overlap section.
+- **Independent acceptance.** Codex final GO on 7 December 2026. Accepted:
+  - positive-budget S0019 full and partial formalisation;
+  - correct Uncommitted allowance, retirement of unresolved exposure and unchanged EFC;
+  - subsequent certification, zero-budget, explicit absorption and payment-discovered cases;
+  - client/server calculation parity;
+  - actual CVR submission, approval, locking and repository read-back;
+  - falsified release evidence rejected with `CVR_SNAPSHOT_RECONCILIATION_FAILED`;
+  - historical snapshot compatibility;
+  - unchanged Site Start Budget and Projected Adjustments.
+  - Codex ran 29 server and 17 client tests, all passing, and `git diff --check` passed.
+- **Commit.** Committed and pushed on `buildlite-V1-1`. No migration; the frontier stays at 079.
+- **Release.** Category A, application only. The Product Owner manually selects the commit on Render and then publishes the matching Netlify build.
+- **Unchanged.** Existing draft and Locked certificates and locked CVR snapshots, Valhalla's contractual activation state and both notice dispatch suspensions are preserved. Rollback to `068a935` remains excluded.
+- **Outstanding non-blocking observations (not developed):**
+  - Raise VO remains visible against fully formalised variations.
+  - Actual VO PDF output remains for independent hosted UAT.
+  - House type is missing from the certificate grid.
+  - The package header shows "Unknown Development".
+  - Review bulk plot selection usability during independent UAT.
+- **Next.** Product Owner manual deployment, then resumed independent Valhalla UAT, including re-checking the S0019 draft CVR.
+
+## Previous checkpoint - 7 December 2026 (S0019 multi-code Variation Order: Codex GO, committed, awaiting manual release)
+
+Historical except where the CVR formal variation overlap checkpoint above changes it.
 
 - **What.** Multi-code Variation Orders from Valhalla UAT S0019 (PO-001; Product Owner decision, 7 December 2026).
   - One formal VO may carry several cost-code lines on any valid active company cost code. Neither an existing budget nor an existing commitment is required.

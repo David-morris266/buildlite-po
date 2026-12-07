@@ -16,7 +16,10 @@ const {
   calculateOutstandingCertified,
   calculateRecognisedObligation,
   calculateSystemForecast,
+  calculateUncommittedForecast,
   calculateVariance,
+  formalVariationBudgetRelease,
+  roundMoney,
 } = require("./cvrCloseFormulas");
 const { snapshotHeaderToDocument } = require("./cvrSnapshotMapper");
 
@@ -555,10 +558,17 @@ function verifyPersistedSnapshotInternal(header, insertedRows, insertedPlots, sn
       currentCost: persisted.current_cost,
     });
     assertSameMoney(candidate.recognisedObligation, recognisedObligation, `${persisted.cost_code_key}.recognisedObligation`, "row_recognised_obligation_formula");
-    const systemForecast = calculateSystemForecast({
-      currentBudget: persisted.current_budget,
-      recognisedObligation,
-    });
+    // Valhalla UAT S0019: where the candidate's overlap evidence released formal variation authority,
+    // the release is recomputed independently from the row's own exposure evidence and facts.
+    const recordedRelease = candidate.displayMetadata?.forecastOverlap?.budgetAllowanceRelease || null;
+    const release = recordedRelease ? formalVariationBudgetRelease({ ...candidate, committed: persisted.committed, certified: persisted.certified }, persisted.current_cost) : null;
+    if (recordedRelease) assertSameMoney(recordedRelease.baseObligation, release?.baseObligation, `${persisted.cost_code_key}.budgetAllowanceRelease`, "row_formal_variation_release");
+    const systemForecast = release
+      ? roundMoney(recognisedObligation + calculateUncommittedForecast(persisted.current_budget, release.baseObligation))
+      : calculateSystemForecast({
+          currentBudget: persisted.current_budget,
+          recognisedObligation,
+        });
     assertSameMoney(candidate.systemForecast, systemForecast, `${persisted.cost_code_key}.systemForecast formula`, "row_system_forecast_formula");
     assertSameMoney(
       persisted.display_metadata?.changeExposure?.amount,

@@ -241,6 +241,35 @@ function variationForecastOverlap(row, recognised, system, currentCost) {
   return {calculationVersion:'cvr_va_overlap_v1',minimumOnly:evidence.some(e=>e.va?.finalForecastPending),rawChangeExposure:m(raw),fullIncrementalExposure:m(full),formalAuthority:m(formal),certifiedVariation:m(certified),systemOverlap:m(overlap),netChangeExposure:m(change),forecastFloor:m(floor),accountingOverlapUncertain:row.actualCost==null||p(currentCost)>nonAccountingBase,reason:evidence.some(e=>e.va?.finalForecastPending)?'Known minimum liability only; final QS Forecast remains unassessed. Accounting overlap, where relevant, still requires QS judgement.':row.actualCost==null||p(currentCost)>nonAccountingBase?'Accounting/accrual overlap with anticipated variation liability is unverified. QS Projected Adjustment and reason may reconcile it; accounting evidence is unchanged.':null,variationIds:[...seen]};
 }
 
+// Valhalla UAT S0019 (7 December 2026). Formal authority (an issued VO line or approved CE in the
+// current contract) that formalises an identified variation is already counted once as variation
+// liability additional to budget. Formalising it must not consume the budget's uncommitted
+// allowance (which would silently absorb the variation and change the EFC); it moves the liability
+// from unresolved exposure to commitment. Only the part of each variation not explicitly absorbed at
+// Site Start is released, and only certification covered by that formal authority. Actual cost,
+// payment-discovered certification without formal authority, held/excluded treatments and
+// absorbed amounts keep their existing rule, so no allowance already consumed is released.
+function formalVariationBudgetRelease(row, currentCost) {
+  const p=v=>Math.round((Number(v)||0)*100), m=v=>v/100;
+  const within=(value,cap)=>!value||!cap||Math.sign(value)!==Math.sign(cap)?0:(value>0?Math.min(value,cap):Math.max(value,cap));
+  const seen=new Set();let formal=0,certified=0;
+  for(const e of row.changeExposureEvidence||[]){
+    if(!(e.va&&(e.va.effectiveVaExposure??e.va.knownMinimumExposure)!=null&&e.va.cumulativeLockedCertification!=null))continue;
+    const id=e.va.variationAccountItemId||e.va.id;if(!id||seen.has(id))return null;seen.add(id);
+    if(e.suppressedByTreatment)continue;
+    let envelope=p(e.va.effectiveVaExposure??e.va.knownMinimumExposure);
+    const expected=p(e.expectedLiability);
+    if(expected){if(envelope&&Math.sign(expected)!==Math.sign(envelope))return null;envelope=expected>0?Math.max(envelope,expected):Math.min(envelope,expected);}
+    const absorbed=p(e.absorbedAtSiteStart);
+    const additional=!absorbed||Math.sign(envelope)!==Math.sign(absorbed)?envelope:(envelope>0?Math.max(0,envelope-absorbed):Math.min(0,envelope-absorbed));
+    const formalItem=within(p(e.va.authorityAlreadyInCurrentContract),additional);
+    formal+=formalItem;certified+=within(p(e.va.cumulativeLockedCertification),formalItem);
+  }
+  if(!formal)return null;
+  return {calculationVersion:'cvr_formal_variation_release_v1',formalAuthority:m(formal),coveredCertification:m(certified),
+    baseObligation:calculateRecognisedObligation({committed:m(p(row.committed)-formal),certified:m(p(row.certified)-certified),currentCost})};
+}
+
 function enrichCvrForecastRow(row) {
   const manualAccrual = roundMoney(row.manualAccrual) ?? 0;
   const currentCost = calculateIncurredCost(row.actualCost, manualAccrual);
@@ -249,8 +278,8 @@ function enrichCvrForecastRow(row) {
     certified: row.certified,
     currentCost,
   });
-  const uncommittedForecast = calculateUncommittedForecast(row.currentBudget, recognisedObligation);
-  const systemForecast = calculateSystemForecast({
+  let uncommittedForecast = calculateUncommittedForecast(row.currentBudget, recognisedObligation);
+  let systemForecast = calculateSystemForecast({
     currentBudget: row.currentBudget,
     recognisedObligation,
   });
@@ -259,7 +288,14 @@ function enrichCvrForecastRow(row) {
   const expectedLiability = roundMoney(row.expectedLiability) ?? 0;
   const vaExposureUplift = roundMoney(row.vaExposureUplift) ?? 0;
   let changeExposure = row.changeExposure == null ? roundMoney(expectedLiability + vaExposureUplift) ?? 0 : roundMoney(row.changeExposure) ?? 0;
-  const overlap=variationForecastOverlap(row,recognisedObligation,systemForecast,currentCost);
+  let overlap=variationForecastOverlap(row,recognisedObligation,systemForecast,currentCost);
+  const release=overlap?formalVariationBudgetRelease(row,currentCost):null;
+  if(release){
+    const releasedUncommitted=calculateUncommittedForecast(row.currentBudget,release.baseObligation);
+    const releasedSystem=roundMoney(recognisedObligation+releasedUncommitted);
+    const releasedOverlap=variationForecastOverlap(row,recognisedObligation,releasedSystem,currentCost);
+    if(releasedOverlap){uncommittedForecast=releasedUncommitted;systemForecast=releasedSystem;overlap={...releasedOverlap,budgetAllowanceRelease:release};}
+  }
   if(overlap)changeExposure=overlap.netChangeExposure;
   const finalForecast = calculateFinalForecast(
     systemForecast,
@@ -323,6 +359,7 @@ function buildCvrTotals(rows) {
 }
 
 module.exports = {
+  formalVariationBudgetRelease,
   roundMoney,
   moneyValueExists,
   toNumber,

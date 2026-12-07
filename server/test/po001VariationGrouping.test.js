@@ -213,7 +213,7 @@ if (!isDbConfigured()) {
 
   // CVR close candidate from the live sources (POs, CEs, VOs, certificates, VA exposure) with
   // the TEST-002 Site Start budget per code.
-  async function cvr(development, { requireReady = true, budgets = BUDGET_BY_CODE } = {}) {
+  async function cvr(development, { requireReady = true, budgets = BUDGET_BY_CODE, absorbed = null } = {}) {
     const certificates = (await pool.query('SELECT * FROM package_payment_certificates WHERE client_id = $1 AND development_id = $2 ORDER BY order_key ASC, certificate_number ASC', [clientId, development.id])).rows.map((row) => certificateRowToDocument(row, []));
     const ok = (value) => ({ loaded: true, ready: true, value });
     const inputs = Object.entries(budgets).map(([code, budget]) => ({ costCodeKey: code, costCodeLabel: LABELS[code] ? label(code) : code, originalBudget: budget, currentBudget: budget, commercialAdjustment: 0, adjustmentReason: '' }));
@@ -227,6 +227,9 @@ if (!isDbConfigured()) {
     const candidate = await buildCvrCloseCandidate({
       clientId, developmentId: development.id, periodId: 'p-slice6', loadSources: async () => ({ ok: true, sources }),
       variationExposureDocument: { items: await loadVariationExposureFacts(pool, clientId, development.id) },
+      // Site Start budget authority with explicit QS absorption of named variation exposure.
+      ...(absorbed ? { developmentBudgetDocument: { positions: Object.entries(budgets).map(([code, budget]) => ({ costCode: code, description: LABELS[code] || code, originalPence: Math.round(budget * 100), currentPence: Math.round(budget * 100) })),
+        absorbedChangeExposure: absorbed.map(([itemId, amount]) => ({ identity: `va:${itemId}`, amountPence: Math.round(amount * 100) })) } } : {}),
     });
     if (!requireReady) return candidate;
     assert.equal(candidate.ready, true, JSON.stringify(candidate.blockers || []));
@@ -2513,6 +2516,26 @@ if (!isDbConfigured()) {
     assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
     return voApi().post(`/api/variation-orders/${submitted.body.id}/approve-and-issue`).send({ version: submitted.body.version, comment: 'Formal instruction approved and issued.' });
   }
+  // The actual S0019 Site Start budget allowances on the two variation codes.
+  const S19_SITE_START = { ...S19_BUDGETS, 3380: 27500, 3410: 62500 };
+  const cvrFull = (rows, codes) => Object.fromEntries(codes.map((code) => [code, { committed: rows[code]?.committed ?? 0, uncommitted: rows[code]?.uncommittedForecast ?? 0, exposure: rows[code]?.changeExposure ?? 0, efc: rows[code]?.finalForecast ?? 0 }]));
+  // Every row must satisfy the lock-time reconciliation formulas and read back unchanged from a
+  // persisted snapshot row (the release is recomputed from the row's own evidence).
+  function assertLockable(rows) {
+    const formulas = require('../services/cvrCloseFormulas');
+    const { snapshotRowToDocument } = require('../services/cvrSnapshotMapper');
+    for (const row of Object.values(rows)) {
+      const recognised = formulas.calculateRecognisedObligation({ committed: row.committed, certified: row.certified, currentCost: row.currentCost });
+      const recorded = row.displayMetadata?.forecastOverlap?.budgetAllowanceRelease || null;
+      const release = recorded ? formulas.formalVariationBudgetRelease(row, row.currentCost) : null;
+      if (recorded) assert.equal(release.baseObligation, recorded.baseObligation, row.costCodeKey);
+      const system = release ? formulas.roundMoney(recognised + formulas.calculateUncommittedForecast(row.currentBudget, release.baseObligation)) : formulas.calculateSystemForecast({ currentBudget: row.currentBudget, recognisedObligation: recognised });
+      assert.equal(row.systemForecast, system, `${row.costCodeKey} system forecast`);
+      assert.equal(row.finalForecast, formulas.calculateFinalForecast(row.systemForecast, row.commercialAdjustment, row.expectedLiability, row.vaExposureUplift, recognised, row.changeExposure), `${row.costCodeKey} final forecast`);
+      const read = snapshotRowToDocument({ cost_code_key: row.costCodeKey, current_budget: row.currentBudget, committed: row.committed, certified: row.certified, current_cost: row.currentCost, system_forecast: row.systemForecast, display_metadata: row.displayMetadata });
+      assert.equal(read.uncommittedForecast, row.uncommittedForecast, `${row.costCodeKey} snapshot uncommitted`);
+    }
+  }
   const cvrCodes = (rows, codes) => Object.fromEntries(codes.map((code) => [code, { committed: rows[code]?.committed ?? 0, exposure: rows[code]?.changeExposure ?? 0, efc: rows[code]?.finalForecast ?? 0 }]));
 
   test('Valhalla S0019: CV-0001 is formalised by one £7,500 VO with both cost-code lines; formal contract £865,500, exposure £0, forecast unchanged; per-code CVR; later certification', async () => {
@@ -2521,6 +2544,9 @@ if (!isDbConfigured()) {
     assert.deepEqual(await position(fixture), { formal: 858000, exposure: 7500, forecast: 865500, certified: 163959.94, remaining: 701540.06 });
     const before = cvrCodes(await cvr(fixture.development, { budgets: S19_BUDGETS }), ['3380', '3410']);
     assert.deepEqual(before, { 3380: { committed: 0, exposure: 2500, efc: 2500 }, 3410: { committed: 0, exposure: 5000, efc: 5000 } });
+    // Hosted UAT (7 Dec 2026): the same, against the actual Site Start budget allowances.
+    const budgetedBefore = await cvr(fixture.development, { budgets: S19_SITE_START });
+    assert.deepEqual(cvrFull(budgetedBefore, ['3380', '3410']), { 3380: { committed: 0, uncommitted: 27500, exposure: 2500, efc: 30000 }, 3410: { committed: 0, uncommitted: 62500, exposure: 5000, efc: 67500 } });
 
     const created = await directVo(fixture, { lines: [{ code: '3380', value: 2500 }, { code: '3410', value: 5000 }], links: fixture.items });
     assert.equal(created.status, 201, JSON.stringify(created.body));
@@ -2546,6 +2572,14 @@ if (!isDbConfigured()) {
     assert.deepEqual(cvrCodes(rows, ['3380', '3410']), { 3380: { committed: 2500, exposure: 0, efc: 2500 }, 3410: { committed: 5000, exposure: 0, efc: 5000 } });
     assert.equal(Object.keys(S19).reduce((sum, code) => sum + (rows[code]?.committed ?? 0), 0), 865500);
     assert.equal(Object.keys(S19).reduce((sum, code) => sum + (rows[code]?.changeExposure ?? 0), 0), 0);
+    assertLockable(rows);
+    // Hosted UAT defect (7 Dec 2026): with budget headroom the formalised liability was counted again as
+    // exposure (3380 exposure £2,500, 3410 £5,000). Formalisation moves it to commitment, keeps the
+    // allowance and leaves EFC unchanged; nothing is absorbed into the budget.
+    const budgeted = await cvr(fixture.development, { budgets: S19_SITE_START });
+    assert.deepEqual(cvrFull(budgeted, ['3380', '3410']), { 3380: { committed: 2500, uncommitted: 27500, exposure: 0, efc: 30000 }, 3410: { committed: 5000, uncommitted: 62500, exposure: 0, efc: 67500 } });
+    assert.deepEqual(efc(budgeted, Object.keys(S19)), efc(budgetedBefore, Object.keys(S19)));
+    assertLockable(budgeted);
 
     // The issued VO is the formal document: both lines, one VO; it is immutable.
     const reopened = await voApi().get(`/api/variation-orders/${created.body.id}`);
@@ -2563,6 +2597,13 @@ if (!isDbConfigured()) {
     assert.deepEqual(after, { formal: 865500, exposure: 0, forecast: 865500, certified: 166459.94, remaining: 699040.06 });
     const ready = (await voApi().get(`/api/variation-orders/certificate-readiness/${fixture.packageId}`)).body.lines.find((line) => line.costCode === '3380');
     assert.deepEqual([ready.previouslyCertifiedValue, ready.remainingCertifiableValue, ready.eligible], [2500, 0, false]);
+    // Certification after formalisation renews no exposure and releases no further allowance.
+    const certifiedRows = await cvr(fixture.development, { budgets: S19_SITE_START });
+    assert.deepEqual(cvrFull(certifiedRows, ['3380', '3410']), { 3380: { committed: 2500, uncommitted: 27500, exposure: 0, efc: 30000 }, 3410: { committed: 5000, uncommitted: 62500, exposure: 0, efc: 67500 } });
+    assert.equal(certifiedRows['3380'].certified, 2500);
+    assertLockable(certifiedRows);
+    const zeroCertified = await cvr(fixture.development, { budgets: S19_BUDGETS });
+    assert.deepEqual(cvrFull(zeroCertified, ['3380']), { 3380: { committed: 2500, uncommitted: 0, exposure: 0, efc: 2500 } });
   });
 
   test('Valhalla S0019: partial formalisation leaves the remaining exposure; existing authority is not silently replaced; links are validated server-side', async () => {
@@ -2574,6 +2615,9 @@ if (!isDbConfigured()) {
     assert.deepEqual(await position(fixture), { formal: 860000, exposure: 5500, forecast: 865500, certified: 0, remaining: 865500 });
     let rows = await cvr(fixture.development, { budgets: S19_BUDGETS });
     assert.deepEqual(cvrCodes(rows, ['3380', '3410']), { 3380: { committed: 2000, exposure: 500, efc: 2500 }, 3410: { committed: 0, exposure: 5000, efc: 5000 } });
+    const partialBudgeted = await cvr(fixture.development, { budgets: S19_SITE_START });
+    assert.deepEqual(cvrFull(partialBudgeted, ['3380', '3410']), { 3380: { committed: 2000, uncommitted: 27500, exposure: 500, efc: 30000 }, 3410: { committed: 0, uncommitted: 62500, exposure: 5000, efc: 67500 } });
+    assertLockable(partialBudgeted);
 
     // A second VO on VA-0001 cannot silently replace its live VO authority; nothing changes.
     const again = await directVo(fixture, { lines: [{ code: '3380', value: 500 }, { code: '3410', value: 5000 }], links: fixture.items });
@@ -2609,6 +2653,39 @@ if (!isDbConfigured()) {
     const moved = await voApi().put(`/api/variation-orders/${draft.id}`).send({ version: draft.version, description: draft.description, lines: [{ ...draft.lines[0], costCodeId: await codeId('3410'), costCode: '3410' }] });
     assert.equal(moved.status, 409);
     assert.equal((await voApi().get(`/api/variation-orders/${draft.id}`)).body.lines[0].costCode, '3380');
+  });
+
+  test('Valhalla S0019 CVR: explicit Site Start absorption and payment-discovered certification keep their rules; formalisation never changes the EFC', async () => {
+    const fixture = await s0019();
+    const [clean, skips] = fixture.items;
+    // QS absorbed all of VA-0001 and £1,000 of VA-0002 within the Site Start budget.
+    const absorbed = [[clean, 2500], [skips, 1000]];
+    const before = await cvr(fixture.development, { budgets: S19_SITE_START, absorbed });
+    assert.deepEqual(cvrFull(before, ['3380', '3410']), { 3380: { committed: 0, uncommitted: 27500, exposure: 0, efc: 27500 }, 3410: { committed: 0, uncommitted: 62500, exposure: 4000, efc: 66500 } });
+    const created = await directVo(fixture, { lines: [{ code: '3380', value: 2500 }, { code: '3410', value: 5000 }], links: fixture.items });
+    assert.equal((await issue(created.body)).status, 200);
+    const after = await cvr(fixture.development, { budgets: S19_SITE_START, absorbed });
+    // Absorbed amounts consume the allowance as the QS decided; only the additional £4,000 keeps its allowance.
+    assert.deepEqual(cvrFull(after, ['3380', '3410']), { 3380: { committed: 2500, uncommitted: 25000, exposure: 0, efc: 27500 }, 3410: { committed: 5000, uncommitted: 61500, exposure: 0, efc: 66500 } });
+    assertLockable(after);
+
+    // Payment-discovered certification (no formal authority) keeps its existing treatment; a VO issued
+    // afterwards formalises it without changing the EFC or duplicating the allowance.
+    const second = await s0019();
+    const cert = await draftCertificate(second.packageId);
+    const assessed = await groupSave({ packageId: second.packageId, groupId: second.group.groupId, expectedVersion: second.group.group.version, certificateId: cert.id,
+      assessments: [{ ref: second.items[1], currentAssessment: 5000, basis: 'Skips certified before instruction' }] });
+    assert.equal(assessed.status, 200, JSON.stringify(assessed.body));
+    await submitCertificate(second.packageId, cert.id);
+    await lockCertificate(second.packageId, cert.id);
+    const discovered = await cvr(second.development, { budgets: S19_SITE_START });
+    assert.deepEqual(cvrFull(discovered, ['3410']), { 3410: { committed: 0, uncommitted: 57500, exposure: 5000, efc: 67500 } });
+    assert.equal(discovered['3410'].certified, 5000);
+    const formalised = await directVo(second, { lines: [{ code: '3410', value: 5000 }], links: [second.items[1]] });
+    assert.equal((await issue(formalised.body)).status, 200);
+    const later = await cvr(second.development, { budgets: S19_SITE_START });
+    assert.deepEqual(cvrFull(later, ['3380', '3410']), { 3380: { committed: 0, uncommitted: 27500, exposure: 2500, efc: 30000 }, 3410: { committed: 5000, uncommitted: 62500, exposure: 0, efc: 67500 } });
+    assertLockable(later);
   });
 
   test('Valhalla S0019: a direct VO without VA or CE may carry several active company codes, including codes outside the order; invalid codes are refused', async () => {

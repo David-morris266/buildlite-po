@@ -80,7 +80,9 @@ test('accounting/accrual uncertainty permits reasoned reconciliation and preserv
 });
 test('procurement saving remains a QS judgement after variation certification and formalisation',async()=>{
  for(const variationCertified of [0,2000,5000,8000])for(const formal of [0,4000,8000])for(const [adjustment,expected] of [[-10000,98000],[-8000,100000]]){
-  const row=await candidate({budget:100000,commitment:90000,variationCertified,formal,adjustment});assert.equal(row.finalForecast,expected);assert.equal(row.uncommittedForecast,Math.max(100000-row.recognisedObligation,0));
+  const row=await candidate({budget:100000,commitment:90000,variationCertified,formal,adjustment});assert.equal(row.finalForecast,expected);
+  // Valhalla UAT S0019 (PO decision 7 Dec 2026): formal variation authority, and the certification it covers, does not consume the uncommitted allowance.
+  assert.equal(row.uncommittedForecast,Math.max(100000-Math.max(90000,variationCertified-Math.min(variationCertified,formal)),0));
  }
 });
 test('budget absorption is applied to the full liability once, including subsequent formalisation',async()=>{

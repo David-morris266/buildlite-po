@@ -2264,3 +2264,81 @@ Two observations are retained as non-blocking:
 - Actual VO PDF output remains for independent hosted UAT.
 
 **Status.** Committed and pushed on `buildlite-V1-1` as a Category A, application-only release. The Product Owner deploys manually: Render commit selection, then the matching Netlify publication. Valhalla's contractual account activation and both notice dispatch suspensions are preserved. Frontier remains 079. Master Improvement Register v1.1 is unchanged. Retained UAT observations (house type in the certificate grid, "Unknown Development" header, bulk plot selection) are not developed.
+
+### 7 December 2026: hosted Valhalla UAT after 33aa69f, S0019 CVR variation overlap correction (PO approved; Codex final GO; committed, awaiting manual release)
+
+**Hosted finding.** After S0019/VO-0001 (£7,500) was approved and issued, formalising CV-0001, the hosted draft development CVR showed the formalised liability twice:
+
+| Code | Budget | Commitment | Uncommitted | Change exposure | EFC |
+|---|---|---|---|---|---|
+| 3380 | £27,500 | £2,500 | £25,000 | £2,500 | £30,000 |
+| 3410 | £62,500 | £5,000 | £57,500 | £5,000 | £67,500 |
+
+The formal VO document and the package position were correct.
+
+**Demonstrated root cause.**
+- Per-line VA authority reached the CVR correctly. After issue, each VA item's `vaExposureUplift` (forecast − formal authority in the current contract) was £0, so `buildChangeExposureByCostCode` gave £0 on both codes.
+- `enrichCvrForecastRow` then replaces that figure with `variationForecastOverlap(...).netChangeExposure` (server `cvrCloseFormulas.js`, client mirror `cvrForecastEngine.js`).
+- That function restarts from the item's full VA envelope (£2,500). It removes the formal part as "overlap" only when the system forecast exceeds the budget.
+- With budget headroom, Uncommitted = budget − obligation. The VO commitment therefore consumed the allowance, the system forecast stayed at the budget, the overlap was £0, and the full £2,500 returned as exposure.
+- The package view uses forecast − authority directly and was unaffected.
+- **Why acceptance missed it.** The 33aa69f acceptance test did run the authoritative development CVR calculation, but its fixture gave 3380 and 3410 a zero budget. With no headroom, the commitment raised the system forecast, the overlap removed it and exposure was £0.
+- **Reproduction.** The same scenario with the actual Site Start budgets (£27,500 / £62,500) reproduced the hosted figures exactly on the guarded test database.
+
+**Decision (Product Owner, 7 December 2026).**
+- Formalising an existing forecast liability must not itself change the EFC.
+- Unresolved exposure must fall by the corresponding formal authority.
+- The system must not automatically absorb additional variation expenditure into the original budget because a VO is issued.
+- QS forecast ownership and Projected Adjustments are preserved.
+- No change to the Site Start Budget, Projected Adjustments or locked CVR snapshots; no migration or historical rewrite.
+
+**Correction implemented (local, uncommitted).**
+- **New calculation.** `formalVariationBudgetRelease` (server and client, identical) finds the formal authority in the current contract that formalises an identified variation. It counts only the part not explicitly absorbed at Site Start, capped at that variation's own envelope, together with the locked certification that authority covers.
+- **Uncommitted and System Forecast.** That authority no longer consumes the uncommitted allowance: Uncommitted = max(budget − obligation excluding it, 0), and System Forecast = obligation + Uncommitted. The existing overlap step then recognises the formalised liability as already in the forecast, so unresolved exposure falls by exactly that authority and the EFC is unchanged.
+- **Unchanged by design:**
+  - Actual cost, which may already contain variation work; the existing accounting-uncertainty evidence still applies.
+  - Payment-discovered certification without formal authority.
+  - Held or excluded treatments.
+  - Amounts the QS absorbed at Site Start, which continue to consume the allowance as decided.
+  - Signed omissions, Additional/Replaces and corrective safeguards, which act through the existing authority projection and are untouched.
+- **Recorded evidence.** The release is recorded in the row's overlap evidence (`budgetAllowanceRelease`, `cvr_formal_variation_release_v1`).
+  - The lock-time snapshot reconciliation recomputes it independently from the row's own evidence and facts before checking System Forecast.
+  - The server and client snapshot mappers use it when reading back Uncommitted.
+  - Rows without it, including every existing snapshot, compute and read exactly as before.
+
+**Acceptance.**
+- **Server tests** (`po001VariationGrouping.test.js`, authoritative `buildCvrCloseCandidate` with live VA exposure facts, sequential on `buildlite_test`). Each S0019 scenario also asserts the lock-time System Forecast and Final Forecast invariants and the snapshot read-back of Uncommitted.
+  - **Positive budget (3380 £27,500 / 3410 £62,500).**
+    - Before issue: 3380 committed £0, uncommitted £27,500, exposure £2,500, EFC £30,000; 3410 exposure £5,000, EFC £67,500.
+    - After full issue: 3380 committed £2,500, uncommitted £27,500, exposure £0, EFC £30,000; 3410 committed £5,000, uncommitted £62,500, exposure £0, EFC £67,500. All EFCs are unchanged.
+  - **Zero budget.** The original assertions are retained: committed £2,500, exposure £0, EFC £2,500.
+  - **Partial formalisation.** £2,000 against 3380: committed £2,000, uncommitted £27,500, exposure £500, EFC £30,000.
+  - **Subsequent certification.** £2,500 on VA-0001 renews no exposure and releases no further allowance: uncommitted £27,500, exposure £0, EFC £30,000.
+  - **Explicit Site Start absorption.** VA-0001 was fully absorbed and VA-0002 £1,000 absorbed.
+    - Before issue: 3380 EFC £27,500 with £0 exposure; 3410 exposure £4,000, EFC £66,500.
+    - After issue: 3380 uncommitted £25,000 (absorbed, as decided), EFC £27,500; 3410 uncommitted £61,500, exposure £0, EFC £66,500.
+  - **Payment-discovered certification.** £5,000 on VA-0002 without a VO keeps its existing treatment (exposure £5,000, EFC £67,500). A VO issued afterwards gives committed £5,000, uncommitted £62,500, exposure £0, EFC £67,500.
+- **Client tests.**
+  - New `cvrFormalVariationRelease.test.js` covers the same ten cases. Client and server give identical recognised obligation, Uncommitted, System Forecast, change exposure, EFC and variance, plus an identical release record. A released snapshot row reads back unchanged, and an unreleased row reads as before.
+  - In the existing Phase 2A.2 parity matrix every independently specified EFC is unchanged. Its blanket Uncommitted = budget − obligation assertion now expects formal variation authority (and the certification it covers) to leave the allowance intact.
+  - The server twin of that matrix (`phase2a2CommercialIntegrityAcceptance.test.js`, procurement saving after variation certification and formalisation, including payment authority replaced by a VO) is updated the same way. Every specified EFC (£98,000 / £100,000) is unchanged.
+- **Regression** (server, sequential on `buildlite_test`): 30 related suites, all passing.
+  - The CVR close engine, formulas, commercial close and evidence, development and Site Start budget, expected liability and forecast onboarding suites.
+  - The lock snapshot suite (`cvrPeriodApproveSnapshot`, 62/62), report service and Site Start exposure absorption.
+  - The variation exposure and lifecycle suites and the Phase 2A.2 acceptance suite (24/24).
+  - The variation account, certification integrity, VO foundation, payment authority (95/95) and PO-001 variation grouping (45/45) suites.
+- **Client.** The CVR suites give 528 of 528, including the new parity file (11/11) and Phase 2A.2 (6/6).
+
+**Final independent acceptance.** Codex final GO on 7 December 2026. Accepted:
+- positive-budget S0019 full and partial formalisation;
+- correct Uncommitted allowance, retirement of unresolved exposure and unchanged EFC;
+- subsequent certification, zero-budget, explicit absorption and payment-discovered cases;
+- client/server calculation parity;
+- actual CVR submission, approval, locking and repository read-back;
+- falsified release evidence rejected with `CVR_SNAPSHOT_RECONCILIATION_FAILED`;
+- historical snapshot compatibility;
+- unchanged Site Start Budget and Projected Adjustments.
+
+Codex's independent results: 29 server and 17 client tests passed, and `git diff --check` passed.
+
+**Status.** Committed and pushed on `buildlite-V1-1` as a Category A, application-only release. The Product Owner deploys manually: Render commit selection, then the matching Netlify publication. Frontier remains 079. Valhalla's contractual activation and both notice dispatch suspensions are preserved. The VO PDF output observation remains for independent hosted UAT.
