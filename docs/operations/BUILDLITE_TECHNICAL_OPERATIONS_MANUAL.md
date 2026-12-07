@@ -3,11 +3,11 @@
 | Item | Value |
 |---|---|
 | Version | 1.3 |
-| Date | 1 December 2026 |
+| Date | 4 December 2026 |
 | Repository | GitHub `David-morris266/buildlite-po` (historic name `dmcc-cvr-system`) |
 | Branch | `buildlite-V1-1` |
-| Release checkpoint | `f823be82ab669726032494beee8bdfbeab72119f`; Main Render and Netlify reported deployed [O]. Earlier source descriptions retain their dated evidence; see section 12 |
-| Migration frontier in repository | `075_cumulative_variation_assessment.sql` (Main `buildlite_pilot` reported at 075 [O]) |
+| Release checkpoint | `9c7bb9d` (PO-001 Slices 3-7B); Main Render and Netlify reported deployed 4 December 2026 [O]. Earlier source descriptions retain their dated evidence; see section 12 |
+| Migration frontier in repository | `079_application_variation_grouping.sql` (Main `buildlite_pilot` verified read-only at 079 on 4 December 2026 [O]) |
 | Audience | Product Owner; a software engineer taking over BuildLite |
 | Owner | Product Owner (David Morris) |
 
@@ -64,7 +64,7 @@ Section 8 is the single authoritative release procedure, settled by the Product 
 
 ### 0.3 Historical operational instructions
 
-README, DATABASE and migration documentation now refer to section 8. Older phase-0 logs, continuity checkpoints and exported manual editions are historical only: never follow their hosted seed steps or universal fresh-restore requirements. Existing environments must never be seeded as part of deployment. The current migration frontier is 075; earlier frontiers elsewhere in this manual describe dated incidents, not today's release target.
+README, DATABASE and migration documentation now refer to section 8. Older phase-0 logs, continuity checkpoints and exported manual editions are historical only: never follow their hosted seed steps or universal fresh-restore requirements. Existing environments must never be seeded as part of deployment. The current migration frontier is 079 (4 December 2026); earlier frontiers elsewhere in this manual describe dated incidents, not today's release target.
 
 ---
 
@@ -465,6 +465,8 @@ A successful isolated restore of the 26 November 13:25 Render export and matchin
 
 When a logical export is needed, use the existing provider export or compatible `pg_dump` tooling. Keep customer backups outside Git in restricted, encrypted storage; record environment, date, frontier and archive checksum. Restore using section 7.5, never over an existing database.
 
+The 4 December 2026 category B release (076-079) used a fresh Render manual export (17:06 GMT) plus 3-day PITR as its backup checkpoint [O]; no isolated restore was performed for it.
+
 #### 7.4.1 Backup assurance levels
 
 | Level | Name | What has been proven | How | Sufficient for |
@@ -780,6 +782,16 @@ BuildLite is **not externally pilot-ready** (`CURRENT_STATE.md`, GP-PILOT-05) [O
 
 ## 12. Current deployment / release matrix
 
+### 4 December 2026 current Main release [O]
+
+The Product Owner deployed `9c7bb9d` (PO-001 Slices 3-7B) as a **Category B** release. Migrations 076-079 are additive.
+
+- **Backup checkpoint:** fresh manual export of `buildlite-pilot-db` at 17:06 GMT, plus 3-day point-in-time recovery.
+- **Release steps:** Render commit selected manually and Live; `npm run migrate` from the deployed code applied 076-079; `/health` ready at `requiredFrontier` 079; matching Netlify build published manually. The Product Owner approved this API-before-migration order for this release only: readiness reports but does not gate routes, the migrations were additive and the tenants inactive. The §8 order is otherwise unchanged.
+- **Read-only verification:** ledger 79; 17/17 protection triggers enabled; 0 contractual activation events; both notice dispatch suspensions (environment and company policy) enabled.
+- **Recovery:** routine rollback to `068a935` is excluded, and forward correction is the recovery route. Category C recovery requires separate approval.
+- **Contractual activation:** authorised for Valhalla Homes Ltd only, performed by the Product Owner through Administration → Company → Contractual Subcontract Accounts.
+
 ### 1 December 2026 infrastructure housekeeping [O]
 
 Product Owner retired the JB Homes demonstration environment, the Oregon `buildlite-po` services and database, the original Netlify PO application, the demo Clerk application and the demo DNS records. Main is now the only hosted environment: Render project BuildLite - Production (`buildlite-pilot-api`, `buildlite-pilot-db`, Frankfurt, database `buildlite_pilot`) and Netlify `app.buildlite.co.uk`. Application `f823be8` and frontier 075 are unchanged; API health, sign-in and Welford Road operation confirmed. Inventory in §3. Release, backup and recovery procedures are unchanged.
@@ -1008,6 +1020,10 @@ Each item must be answered from the provider dashboards or by the Product Owner.
 ---
 
 ## 16. Maintenance procedure and log
+
+### 4 December 2026 - PO-001 Slices 3-7B release record
+
+Recorded the Product Owner-reported deployment of `9c7bb9d` and frontier 079 in the header, §0, §7.4 and §12. Documentation only; no procedure, gate or configuration change.
 
 ### 1 December 2026 - infrastructure housekeeping record
 

@@ -1944,7 +1944,7 @@ Each correction has a focused test.
 - Recording a payment application with a variation line. This was the §18.3 blocker route; it is now exercised in §18.8.
 - Extending the matrix for the joined order.
 - A pro-rata allocation.
-- The per-line PO cost-code picker listed all active company codes. **Resolved by Product Owner decision (§18.8):** development-established codes only, server-enforced.
+- The per-line PO cost-code picker listed all active company codes. **Resolved by Product Owner decision (§18.8):** development-established codes only, server-enforced. *Superseded for procurement on 7 December 2026 (§20).*
 - Below about 1,000 px the multi-code variation form's two columns left narrow numeric inputs. **Resolved by Product Owner decision (§18.8)** for about 1,000–1,280 px.
 - The Developments list shows "Packages: Unavailable" for every row, legacy included. This is pre-existing and not Slice 7A.
 
@@ -1987,7 +1987,7 @@ Slice 7A adds migration **079** (`server/migrations/079_application_variation_gr
 - full hosted Valhalla UAT.
 
 **Product Owner choices: decided (3 December 2026) and implemented in §18.8:**
-- the per-line PO code picker offers development-established codes only (including zero-budget CVR codes), with server enforcement and governed onboarding for other codes;
+- the per-line PO code picker offers development-established codes only (including zero-budget CVR codes), with server enforcement and governed onboarding for other codes (*superseded for procurement on 7 December 2026, §20*);
 - the multi-code variation form must be usable at about 1,000–1,280 px, without a wider redesign.
 
 The Developments list's "Packages: Unavailable" is recorded against existing evidence as pre-existing; it is not a Slice 7A defect.
@@ -2094,7 +2094,7 @@ This is not a client-side loop.
 
 **Lifecycle and authority semantics preserved.** Draft-only, the submitted and locked protections, isolation, the package fence, replay, ordinary VA administration, claim vs assessment, explicit zero and rejection, signed cumulative assessment, formal and exceptional Payment Authority, Additional vs Replaces, credit retirement, frozen attribution and the separate gross and recovery schedules are all unchanged. A claim or allocation confers no authority to certify.
 
-**Product Owner decision: multi-code order and variation pickers.**
+**Product Owner decision: multi-code order and variation pickers.** *The order-picker and order-save parts below are superseded by the 7 December 2026 procurement eligibility decision (§20); the variation allocation gate is unchanged.*
 - New `GET /api/po/development-cost-codes?developmentId=` lists the codes established in the development:
   - its budget authority lines;
   - its CVR cost-code members, including zero-budget codes;
@@ -2929,3 +2929,98 @@ Also retained:
 - the dormant VO/payment-discovered regularisation pre-exposure safeguards.
 
 CE-003 (proactive responsibility and contra-charge recovery) is the next commercial workstream after PO-001. Master Improvement Register v1.1 and all IDs are preserved. No hosted access, inventory, migration, deployment, activation or email. Both notice dispatch suspensions remain enabled. Wave C3 remains paused. Contractual notice Slice 4 remains outside scope.
+
+## 20. Hosted Valhalla UAT corrections and procurement eligibility decision (7 December 2026; Codex GO, committed)
+
+**Independent acceptance (Codex GO, 7 December 2026).** Codex accepted all four commercial requirements:
+- company-master procurement eligibility without budget or CVR prerequisites;
+- correct CVR recognition of unbudgeted commitments, preserving the locked Site Start Budget, and null budget values where the budget is unestablished;
+- refusal of unsupported multi-code procurement routes, including activation suspension before approval;
+- the CVR description fallback, with no financial or historical snapshot changes.
+
+Independent verification passed 6 database tests, 1 label test and 19 client tests, all exit 0. The corrections are committed and pushed on `buildlite-V1-1` as a Category A application-only release, awaiting the Product Owner's manual Render and Netlify deployment.
+
+**Product Owner decision (7 December 2026).** The company cost-code master is the authority for procurement eligibility, not the development budget. It supersedes the §18.8 development-established restriction for purchase orders.
+- **Eligible codes.** Every active, unique Company Cost Code of the tenant may be used on single- and multi-code orders.
+- **No prerequisites.** No development budget, CVR membership, previous order, onboarding action, mandatory reason or navigation to the CVR.
+- **Retained.** Tenant isolation, canonical cost-code identity, active-code validation and PO approval authority.
+- **Unchanged.** Variation, CE and VO allocation (the §A allocation gate) is not changed by this decision.
+
+**Implementation.**
+- **Server rule.** At save and amend, `multiCodeOrderRefusal` requires every distinct line code of a split order to resolve through `resolveCanonicalCostCode` to exactly one active Company Cost Code of the tenant. Otherwise it returns 409 `cost-code-not-active`, naming each code as not in Company Cost Codes, inactive, or ambiguous. Nothing is saved.
+- **Approval checks.** At contractual submission and approval the existing canonical attribution gate keeps precedence: approval freezes canonical order lines (`freezeOrderLines`) and refuses any line without a unique active Company Cost Code with 409 `order-lines-not-attributable` and per-line detail. This includes a code deactivated after submission. Nothing is recorded.
+- **Development list.** `establishedCodes` and `GET /api/po/development-cost-codes` remain, informational only, for recovery attribution. Their labels now carry the cost-code description.
+- **Client.** Line pickers use the same company-master picker as the header: number, description, trade and element search; codes already on the order are listed first. There is no development fetch and no greyed or blocked codes.
+- **Kept from the hosted UAT corrections.** The explicit Single / Multiple cost code choice in Order Details, description labels, and the fix for the lost first keystroke when typing over a chosen code.
+
+**CVR recognition (existing mechanism reused; nothing new written).** The governed CVR engine builds its rows from the union of commitment, certificate, actual, input and budget keys. An approved commitment on any code therefore becomes a CVR row with no onboarding.
+- **Development with an authority budget.** A code with no allowance takes original and current budget 0 from the live budget document, which is read only.
+- **Development with no budget authority.** The budget stays null (unestablished); no zero budget is manufactured.
+- **Unchanged.** Historical CVR snapshots and approved evidence.
+
+**Verification (guarded `buildlite_test`).**
+- **Saving orders.**
+  - Any active code saves on an established development without onboarding.
+  - On a development with no budget, CVR or orders, multi- and single-code orders save, and no CVR period or budget is created.
+  - A missing, inactive or other-tenant code, or an amendment to one, returns 409 and nothing is saved.
+- **CVR with a Site Start Budget** (5510 £100,000, 5520 £50,000), order 5510 £20,000 + 5590 £8,000 approved as a contractual account:
+  - frozen lines are 5510 £20,000 and 5590 £8,000;
+  - CVR 5510 is committed £20,000 against a £100,000 budget;
+  - 5520 is £0 against £50,000;
+  - 5590 is committed £8,000 against £0 original / £0 current budget;
+  - budget authority is unchanged at 1 event, 2 lines, £150,000.
+- **CVR with no budget,** 5520 £1,200 + 5590 £300: both are committed with a null budget, and there are 0 budget events.
+- **Approval-time checks.** A code deactivated after submission is refused at approval by the canonical gate (`order-lines-not-attributable`), with nothing committed. The legacy route with activation off is unchanged.
+- **Regression (sequential).**
+  - `po001ContractPackageIdentity` 28/28, including the canonical-gate precedence tests 13 and 20;
+  - `po001VariationGrouping` 40/40, `po001CertificateAttribution` 31/31, `po001MixedValuation` 18/18;
+  - `poApprovalPackage` 15/15, `purchaseOrderTenantNumbering` 6/6, `rbacIdentityFoundation` 17/17;
+  - `criticalApplicationContainment` 16/16 (an earlier run had one transient failure in its concurrency-race test).
+  - Client: 31/31.
+- **Local browser acceptance.** Real client and API on the guarded `buildlite_test`, with description-only codes shaped like the Valhalla chart:
+  - **Single code, development with no budget and no CVR.** Searching "enabl" found 4101 — Enabling Works, which was selectable. Order S0093 for £12,000 was submitted and approved, and froze 4101 £12,000. The CVR register still says the first CVR cannot be started (unestablished). There are 0 budget events. The live CVR shows 4101 committed £12,000 with a null budget.
+  - **Multiple codes, Site Start Budget on 5470 / 5545 / 5571 only (£125,000).** The line pickers offered 4110 — Demolition (not in the budget) and 5470 — Plot Drainage with no greying. "Net by cost code" showed 4110 £5,000 and 5470 £20,000. Order S0094 was approved; its frozen lines match.
+  - **Draft CVR P01 worksheet for S0094.**
+    - 4110: budget £0, committed £5,000, EFC £5,000, variance −£5,000.
+    - 5470: budget £42,000, committed £20,000, uncommitted £22,000.
+    - Totals: original budget £125,000 (unchanged), committed £25,000, EFC £130,000.
+    - Budget authority is unchanged at 1 event, 3 lines, £125,000.
+  - **Cleanup.** The harness and fixtures were removed, including the orders, packages, CVR period, budget, codes and the local activation event. Activation is back to its prior state (off).
+- **Observation.** The CVR worksheet Description came only from manual CVR inputs or budget lines, so a code recognised only through a commitment showed "—" (here 4110). Corrected in §20.1.
+
+**Known pre-existing limitation.** Non-contractual multi-code orders (materials or plant, or subcontract orders on the legacy route with activation off) are committed in the CVR to the order's header code. Only contractual accounts attribute commitment line by line. Resolved for this release by §20.1 (Multiple mode restricted).
+
+### 20.1 Release closeout (Product Owner, 7 December 2026)
+
+The procurement eligibility principle and the browser results above were accepted. Two bounded corrections were made, with no migration and no hosted data change.
+
+**1. Multiple cost codes only on contractual subcontract orders.** Multiple mode is offered only where the CVR attributes commitment line by line: a subcontract order while contractual accounts are active.
+- **Client.** The Single / Multiple choice appears only for such an order. Materials, plant, and subcontract orders while contractual accounts are off show the single cost-code picker, as before Slice 7A.
+- **Existing split orders are never collapsed.** For example, an older draft, or a draft whose type is changed away from Subcontract. The lines keep their codes and the Multiple option is disabled. A message says Multiple is available only on contractual subcontract orders, and the user must put every line on one code and choose Single before saving. The existing Multiple → Single guard still refuses while lines differ.
+- **Server** (`multiCodeModeRefusal` / `assertMultiCodeModeSupported`): a split order (two or more distinct codes) returns 409 `multi-code-not-supported` with an actionable message:
+  - at save and amend, unless it is a subcontract order with contractual accounts active;
+  - at submission, unless the recorded submission mode is contractual (the refusal rolls back the intent, and the draft is unchanged);
+  - at approval, unless the pending order's intent is contractual. A split order already pending on the legacy route is therefore not approved into header-code attribution. It can still be rejected and amended, and nothing is rewritten.
+- **Historical records.** Approved orders, packages and CVR snapshots are not re-checked or changed.
+- **Unchanged.** Single-code orders, including multi-line orders on one code, keep their existing routes.
+- **Future development.** Multi-code allocation for materials, plant and other non-contractual procurement is recorded as an Improvement Register candidate. The long-term intention is correct multi-code allocation on all appropriate order types.
+
+**2. CVR description fallback.** A live CVR row with no manual input description and no budget description now takes the company cost-code master description. The engine reads it from the commercial hierarchy document it already receives: `costCodeLabel`, which is `cost_codes.description`.
+- **Source of the description.** A Draft period uses the live company master. Lock uses the hierarchy document captured at submission. Locked snapshots are read as stored, so historical descriptions are preserved.
+- **Unchanged.** Cost-code identity, the label, original budget and every financial value.
+
+**Verification (focused, sequential, guarded `buildlite_test`).**
+- **Server.**
+  - `po001VariationGrouping` 41/41. A new allocation-mode test covers: materials and plant split saves refused; single-code multi-line orders unchanged; a contractual split order saves; with activation off, the save and the amendment of an existing split draft are refused with the draft unchanged.
+  - The legacy block now covers: submission refused and the draft not collapsed; a pending legacy split order refused at approval with nothing committed, and still rejectable.
+  - The CVR assertions check that 5590 (commitment only) shows the company description "Attenuation", that the 5510 budget description is kept, and that the values are unchanged.
+  - `po001ContractPackageIdentity` 28/28. In S24 a single-code multi-line legacy order keeps the legacy route, and a multi-code one is refused at submission, unchanged, with no intent.
+  - Also passing: `po001CertificateAttribution` 31/31, `po001MixedValuation` 18/18, `poApprovalPackage` 15/15, `cvrCloseEngine` 20/20, `cvrCommercialEvidence` 10/10, `cvrPeriodApproveSnapshot` 62/62, `cvrDevelopmentBudgetOverlay` 1/1.
+  - `cvrCommercialHierarchyAuthority` 2/4: tests 3 and 4 fail on the test fixture's "Permission required: cvr.submit". This is identical with the committed engine, so it is pre-existing and not caused by this change.
+- **Client.** 33/33. New tests cover: no allocation choice for materials or plant, or for subcontract orders with activation off; an existing split kept, Multiple disabled, an explanation shown and saving blocked after a type change; Single still refused while lines differ.
+- **Local browser** (real client and API):
+  - Materials and Plant show only the single cost-code picker. Subcontract with contractual accounts active offers Single / Multiple.
+  - A split order (4110 £5,000 / 5470 £20,000) changed to Materials kept its lines and "Net by cost code". Multiple was disabled and the explanation shown. Save Draft was blocked with no request sent.
+  - The Draft CVR worksheet for an approved contractual order showed 4110 "Demolition" (budget £0, committed £5,000) beside 5470 "Plot Drainage" (£42,000 / £20,000). Totals were £125,000 budget and £25,000 committed, unchanged.
+  - Fixtures and harness removed; activation restored to off.
+

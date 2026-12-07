@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { listActiveCostCodesForSelect } from '../admin/costCodeMasterStore';
 import { subscribeMasterDataChanged } from '../admin/masterDataEvents';
+import { normaliseCostCodeKey } from '../cvr/cvrCalculations';
 
 /**
  * CostCodeSelect (autocomplete)
@@ -12,9 +13,20 @@ import { subscribeMasterDataChanged } from '../admin/masterDataEvents';
  *  - onChange: (fullLabel, fullObj) => void
  *  - showLabel: boolean
  *  - options: optional restricted list (same row shape). When given, only these codes are
- *    offered and the company master is not loaded (PO-001 Slice 7A multi-code order lines).
+ *    offered and the company master is not loaded.
+ *  - priorityCodes: codes listed first (for example the codes already on this order).
+ *  - inputLabel: accessible name for the input when showLabel is false.
  */
-export default function CostCodeSelect({ value, onChange, showLabel = true, options = null }) {
+const codeKey = (value) => normaliseCostCodeKey(value);
+
+export default function CostCodeSelect({
+  value,
+  onChange,
+  showLabel = true,
+  options = null,
+  priorityCodes = null,
+  inputLabel = '',
+}) {
   const restricted = Array.isArray(options);
   const [codes, setCodes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -26,9 +38,14 @@ export default function CostCodeSelect({ value, onChange, showLabel = true, opti
   const wrapRef = useRef(null);
   const inputRef = useRef(null);
 
-  // Keep input text in sync if parent changes value externally
+  // Keep input text in sync if parent changes value externally. Typing clears the stored value
+  // upstream; that echo must not wipe what is being typed (hosted UAT 7 Dec 2026: typing "41" over
+  // a chosen code lost the "4" and searched for "1").
+  const emittedRef = useRef(null);
   useEffect(() => {
-    setQuery(value || '');
+    const echo = emittedRef.current !== null && (value || '') === emittedRef.current;
+    emittedRef.current = null;
+    if (!echo) setQuery(value || '');
   }, [value]);
 
   useEffect(() => {
@@ -68,28 +85,40 @@ export default function CostCodeSelect({ value, onChange, showLabel = true, opti
         const subHeading = String(c.subHeading ?? c['Sub-Heading'] ?? c['Sub Heading'] ?? '').trim();
         const trade = String(c.trade ?? c.Trade ?? '').trim();
         const element = String(c.element ?? c.Element ?? '').trim();
+        const description = String(c.description ?? c.Description ?? '').trim();
+        const reportingGroup = String(c.reportingGroup ?? '').trim();
 
         // If your JSON already has label, use it; else build it.
         const label =
           String(c.label ?? '').trim() ||
-          [code, trade, element].filter(Boolean).join(' — ');
+          [code, trade, element || description].filter(Boolean).join(' — ');
 
-        return { raw: c, code, subHeading, trade, element, label };
+        return { raw: c, code, subHeading, trade, element, description, reportingGroup, label };
       })
       // drop header-ish row + blanks
       .filter((x) => x.code && x.code.toLowerCase() !== 'cost code');
   }, [codes, options, restricted]);
 
+  // Codes listed first, by normalised code key (label-form references compare on their code part).
+  const priorityKey = (Array.isArray(priorityCodes) ? priorityCodes : []).map(codeKey).filter(Boolean).join('|');
+
 const filtered = useMemo(() => {
   const q = (query || "").trim().toLowerCase();
 
-  // When no search term, show ALL cost codes
-  if (!q) return normalised;
+  // When no search term, show ALL cost codes (codes already on this order first)
+  if (!q) {
+    if (!priorityKey) return normalised;
+    const first = new Set(priorityKey.split('|'));
+    return [...normalised.filter((x) => first.has(codeKey(x.code))), ...normalised.filter((x) => !first.has(codeKey(x.code)))];
+  }
 
   const res = normalised.filter((x) => {
     const hay = [
       x.code,
       x.element,
+      x.description,
+      x.trade,
+      x.reportingGroup,
       x.subHeading,
       x.label,
     ]
@@ -102,7 +131,7 @@ const filtered = useMemo(() => {
 
   // Only cap when searching (protects performance for very large libraries)
   return res.slice(0, 200);
-}, [normalised, query]);
+}, [normalised, query, priorityKey]);
 
 
   const selectItem = (item) => {
@@ -169,7 +198,9 @@ const filtered = useMemo(() => {
       <input
         ref={inputRef}
         type="text"
-        placeholder={loading ? 'Loading cost codes…' : 'Search code, trade, element…'}
+        placeholder={loading ? 'Loading cost codes…' : 'Search code, description, trade…'}
+        aria-label={showLabel ? undefined : (inputLabel || 'Cost code')}
+        title={query || undefined}
         value={query}
         disabled={loading}
         onFocus={() => setOpen(true)}
@@ -179,6 +210,7 @@ const filtered = useMemo(() => {
           setActiveIdx(-1);
           // If they start typing again, clear stored value upstream
           // (optional but usually desired)
+          emittedRef.current = '';
           onChange?.('', null);
         }}
         onKeyDown={onKeyDown}
@@ -212,6 +244,8 @@ const filtered = useMemo(() => {
               return (
                 <div
                   key={`${item.code}-${idx}`}
+                  role="option"
+                  aria-selected={active}
                   onMouseEnter={() => setActiveIdx(idx)}
                   onMouseDown={(e) => {
                     // mouseDown so it selects before input blur

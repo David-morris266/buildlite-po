@@ -742,3 +742,22 @@
 .po-lines-table .po-line-code {
   margin-top: 6px;
 }
+
+/* Hosted UAT 7 Dec 2026: explicit Single / Multiple cost code allocation in Order Details. */
+.po-form-grid > .po-allocation-mode,
+.po-form-grid > .po-allocation-mode__note,
+.po-form-grid > .po-allocation-code { grid-column: 1 / -1; }
+.po-form-container .po-allocation-mode { border: 0; margin: 0; padding: 0; min-width: 0; }
+.po-allocation-mode legend { font-size: 13px; font-weight: 600; margin-bottom: 6px; padding: 0; }
+.po-allocation-mode__options { display: inline-flex; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 10px; overflow: hidden; }
+.po-form-container .po-allocation-mode .po-allocation-mode__option {
+  display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; padding: 8px 16px;
+  cursor: pointer; font-weight: 500; font-size: 14px; color: var(--muted, #b8c6d5);
+}
+.po-allocation-mode__option + .po-allocation-mode__option { border-left: 1px solid rgba(255, 255, 255, 0.18); }
+.po-allocation-mode__option.is-selected { background: rgba(120, 255, 120, 0.14); color: inherit; font-weight: 700; }
+.po-form-container .po-allocation-mode .po-allocation-mode__option input[type="radio"] { width: auto; height: auto; min-height: 0; margin: 0; padding: 0; flex: 0 0 auto; }
+.po-allocation-mode__note { font-size: 13px; color: var(--muted, #b8c6d5); padding: 8px 12px; border-left: 3px solid rgba(120, 255, 120, 0.5); background: rgba(120, 255, 120, 0.05); border-radius: 4px; }
+.po-allocation-mode__note strong { color: inherit; }
+/* Line pickers sit in a narrow column: give their results room to show descriptions. */
+.po-lines-table .po-line-code .field > div:last-child { min-width: 380px; }

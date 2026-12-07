@@ -1,11 +1,9 @@
 'use strict';
 
-// PO-001 Slice 7A (Codex P1): a new contractual multi-code commitment is approved only when its
-// split cost codes are already established in the development (budget authority, CVR cost-code
-// membership including zero-budget codes, or other approved orders). Production reaches that state
-// through governed onboarding before the order is raised; these fixtures do the same, through CVR
-// cost-code membership on one open Draft period per development (Product Owner decision A), before
-// the order is submitted. Guarded local test database only.
+// Test fixtures: CVR cost-code membership of a development (one open Draft period per development),
+// for example zero-budget codes for variation allocation. Since the Product Owner decision of
+// 7 December 2026 procurement no longer requires it (the active company cost-code master is the
+// authority); order fixtures may still add membership. Guarded local test database only.
 
 const { normaliseCostCodeKey } = require('../../services/cvrCloseFormulas');
 

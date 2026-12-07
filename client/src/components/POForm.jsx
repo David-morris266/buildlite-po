@@ -23,7 +23,6 @@ import {
   getActiveBrand,
 } from '../api';
 import { notifyCommercialChanged } from '../commercial/commercialEvents';
-import { getDevelopmentEstablishedCostCodes } from '../api/packages';
 import { normaliseCostCodeKey } from '../cvr/cvrCalculations';
 import {
   buildRequestApprovalBody,
@@ -47,6 +46,7 @@ import {
 import POSaveJourneyPanel from './POSaveJourneyPanel';
 import POPageHeader from './POPageHeader';
 import ContractPackageJoinChoice, { NEW_ACCOUNT, contractJoinProblem, contractJoinRequest } from './ContractPackageJoinChoice';
+import { getContractActivation } from '../api/packages';
 import './POForm.css';
 
 const toNumber = (v) => {
@@ -142,9 +142,23 @@ export default function POForm({
   // PO-001 Slice 7A (design §3 "Split across cost codes"): optional per-line cost codes. Off by
   // default, so a single-code order is unchanged; a line without its own code uses the header code.
   const [splitCodes, setSplitCodes] = useState(false);
-  // PO-001 Slice 7A (Product Owner decision): split lines offer only codes established in the
-  // development (budget, CVR cost codes incl. zero-budget, approved orders); never every company code.
-  const [developmentCodes, setDevelopmentCodes] = useState({ developmentId: '', loading: false, error: '', rows: [] });
+  // Hosted UAT (7 Dec 2026): a mode switch that would move money between codes is refused here.
+  const [allocationMessage, setAllocationMessage] = useState('');
+  // PO closeout (7 Dec 2026): Multiple cost codes only where the CVR attributes line by line, i.e. a
+  // contractual subcontract order (subcontract type while contractual accounts are active). null = loading.
+  const [contractActive, setContractActive] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    getContractActivation()
+      .then((state) => { if (alive) setContractActive(state?.enabled === true); })
+      .catch(() => { if (alive) setContractActive(false); });
+    return () => { alive = false; };
+  }, []);
+  const multipleAvailable = type === 'S' && contractActive === true;
+  // An order already split on a kind that cannot carry it (an older draft, or the type changed) is
+  // never collapsed silently: the user is told and must choose Single cost code deliberately.
+  const multipleUnsupported = splitCodes && contractActive !== null && !multipleAvailable;
+  const MULTIPLE_UNSUPPORTED = 'Multiple cost codes are available only on contractual subcontract orders. Put every line on the same cost code and choose Single cost code before saving.';
 
   // ---- Clause state (for sub-contract / plant) ----
   const [clauseTender, setClauseTender] = useState(false);
@@ -192,24 +206,41 @@ export default function POForm({
     });
   };
 
-  useEffect(() => {
-    if (!splitCodes || !developmentId) return undefined;
-    let cancelled = false;
-    setDevelopmentCodes((prev) => ({ ...prev, developmentId, loading: true, error: '' }));
-    getDevelopmentEstablishedCostCodes(developmentId)
-      .then((rows) => { if (!cancelled) setDevelopmentCodes({ developmentId, loading: false, error: '', rows }); })
-      .catch((error) => { if (!cancelled) setDevelopmentCodes({ developmentId, loading: false, error: error?.message || 'Development cost codes could not be loaded.', rows: [] }); });
-    return () => { cancelled = true; };
-  }, [splitCodes, developmentId]);
-
   const subtotal = lines.reduce((s, r) => s + toNumber(r.amount), 0);
   const headerCodeLabel = typeof costCode === 'string' ? costCode : (costCode && costCode.code) || '';
-  const lineCodeLabel = (r) => (splitCodes && String(r.costCode || '').trim()) || headerCodeLabel;
-  // Codes already on this order first (readily accessible), then the development's other codes.
-  const onOrderKeys = new Set([headerCodeLabel, ...lines.map((r) => r.costCode)].map((code) => normaliseCostCodeKey(code)).filter(Boolean));
-  const lineCodeOptions = developmentCodes.developmentId === developmentId
-    ? [...developmentCodes.rows].sort((a, b) => Number(!onOrderKeys.has(normaliseCostCodeKey(a.code))) - Number(!onOrderKeys.has(normaliseCostCodeKey(b.code))))
-    : [];
+  const lineCodeLabel = (r) => (splitCodes ? String(r.costCode || '').trim() : headerCodeLabel);
+  const lineInUse = (r) => Boolean(r.description || toNumber(r.amount));
+  // Multiple cost codes (PO decision 7 Dec 2026): every line picker offers all active Company Cost
+  // Codes, exactly like the single-code picker. No development budget, CVR membership or previous
+  // order is a prerequisite; the server validates active, canonical company codes.
+  const onOrderCodes = [...new Set(lines.map((r) => String(r.costCode || '').trim()).filter(Boolean))];
+  // The header code sent with a multiple-code order: the carried order code when a line still uses
+  // it, otherwise the first line's code. Never a code no line carries.
+  const multiHeaderCode = () => {
+    const used = lines.filter(lineInUse).map((r) => String(r.costCode || '').trim()).filter(Boolean);
+    const carriedKey = normaliseCostCodeKey(headerCodeLabel);
+    return (carriedKey && used.find((code) => normaliseCostCodeKey(code) === carriedKey)) || used[0] || '';
+  };
+  const chooseAllocationMode = (multiple) => {
+    setAllocationMessage('');
+    if (multiple === splitCodes) return;
+    if (multiple && !multipleAvailable) return;
+    if (multiple) {
+      // Every line is on the order's code in single-code mode; make that explicit per line.
+      setLines((prev) => prev.map((r) => ({ ...r, costCode: headerCodeLabel })));
+      setSplitCodes(true);
+      return;
+    }
+    const used = lines.filter(lineInUse).map((r) => String(r.costCode || '').trim());
+    const keys = new Set(used.map((code) => normaliseCostCodeKey(code)).filter(Boolean));
+    if (keys.size > 1 || (keys.size === 1 && used.some((code) => !code))) {
+      setAllocationMessage('These lines use more than one cost code. Put every line on the same cost code before switching to a single cost code, so no value moves between codes.');
+      return;
+    }
+    if (keys.size === 1) setCostCode(used[0]);
+    setLines((prev) => prev.map((r) => ({ ...r, costCode: '' })));
+    setSplitCodes(false);
+  };
   const subtotalsByCode = splitCodes
     ? [...lines.reduce((map, r) => {
         if (!r.description && !toNumber(r.amount)) return map;
@@ -413,8 +444,9 @@ export default function POForm({
 
   // ===== Common validation =====
   function validate() {
-    const costCodeString =
-      typeof costCode === 'string'
+    const costCodeString = splitCodes
+      ? multiHeaderCode()
+      : typeof costCode === 'string'
         ? costCode
         : (costCode && costCode.code) || '';
 
@@ -426,12 +458,18 @@ export default function POForm({
     if (!developmentId) {
       errors.development = 'Development is required.';
     }
-    if (!costCodeString || !costCodeString.trim()) {
+    if (multipleUnsupported) {
+      errors.allocation = MULTIPLE_UNSUPPORTED;
+    } else if (splitCodes) {
+      if (lines.some((l) => lineInUse(l) && !String(l.costCode || '').trim())) {
+        errors.lines = 'Choose a cost code for every line.';
+      }
+    } else if (!costCodeString || !costCodeString.trim()) {
       errors.costCode = 'Cost code is required.';
     }
     if (
       lines.length === 0 ||
-      lines.every((l) => !l.description && !toNumber(l.amount))
+      lines.every((l) => !lineInUse(l))
     ) {
       errors.lines = 'Add at least one order line.';
     }
@@ -899,7 +937,30 @@ export default function POForm({
                 />
               </div>
 
-              <div className={formErrors.costCode ? 'po-field--error' : ''}>
+              {multipleAvailable || splitCodes ? (
+              <fieldset className="po-allocation-mode" aria-label="Cost code allocation">
+                <legend>Cost code allocation</legend>
+                <div className="po-allocation-mode__options" role="radiogroup">
+                  <label className={`po-allocation-mode__option${!splitCodes ? ' is-selected' : ''}`}>
+                    <input type="radio" name="po-allocation-mode" value="single" checked={!splitCodes} onChange={() => chooseAllocationMode(false)} />
+                    <span>Single cost code</span>
+                  </label>
+                  <label className={`po-allocation-mode__option${splitCodes ? ' is-selected' : ''}`}>
+                    <input type="radio" name="po-allocation-mode" value="multiple" checked={splitCodes} disabled={!multipleAvailable} onChange={() => chooseAllocationMode(true)} />
+                    <span>Multiple cost codes</span>
+                  </label>
+                </div>
+                {allocationMessage ? <p className="po-field__inline-error" role="alert">{allocationMessage}</p> : null}
+                {multipleUnsupported ? <p className="po-field__inline-error" role="alert" data-testid="po-multiple-unsupported">{MULTIPLE_UNSUPPORTED}</p> : null}
+              </fieldset>
+              ) : null}
+
+              {splitCodes ? (
+                <div className="po-allocation-mode__note" data-testid="po-split-hint">
+                  <strong>Each line has its own cost code</strong> (see Line items). Search by number, description or trade.
+                </div>
+              ) : (
+              <div className={`po-allocation-code${formErrors.costCode ? ' po-field--error' : ''}`}>
                 <CostCodeSelect
                   value={costCode}
                   onChange={(label) => {
@@ -917,6 +978,7 @@ export default function POForm({
                   <p className="po-field__inline-error">{formErrors.costCode}</p>
                 ) : null}
               </div>
+              )}
             </div>
           </section>
 
@@ -936,28 +998,10 @@ export default function POForm({
               <button type="button" className="quiet" onClick={addLine}>
                 + Add Line
               </button>
-              <button
-                type="button"
-                className="quiet"
-                aria-pressed={splitCodes}
-                onClick={() => setSplitCodes((on) => !on)}
-              >
-                {splitCodes ? 'Use one cost code' : 'Split across cost codes'}
-              </button>
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                 Tip: use Tab to move across, Enter to add more lines.
               </div>
             </div>
-            {splitCodes ? (
-              <p className="po-split-hint" data-testid="po-split-hint" role={developmentCodes.error ? 'alert' : undefined}>
-                {!developmentId
-                  ? 'Choose the development first: split lines use the cost codes established in that development.'
-                  : developmentCodes.error
-                    ? developmentCodes.error
-                    : "Line codes are limited to codes established in this development (its budget, CVR cost codes including zero-budget codes, and its approved orders). To use another code, add it to the development's CVR cost codes first."}
-              </p>
-            ) : null}
-
             <div className={`po-lines-card${splitCodes ? ' po-lines-card--split' : ''}${formErrors.lines ? ' po-field--error' : ''}`}>
               {formErrors.lines ? (
                 <p className="po-field__inline-error" style={{ padding: '8px 12px 0' }}>
@@ -989,12 +1033,10 @@ export default function POForm({
                             <CostCodeSelect
                               value={r.costCode || ''}
                               showLabel={false}
-                              options={lineCodeOptions}
+                              inputLabel={`Cost code for line ${idx + 1}`}
+                              priorityCodes={onOrderCodes}
                               onChange={(label) => updateLine(idx, 'costCode', label)}
                             />
-                            {!r.costCode && headerCodeLabel ? (
-                              <div style={{ fontSize: 11, color: 'var(--muted)' }}>Uses header code {headerCodeLabel}</div>
-                            ) : null}
                           </div>
                         ) : null}
                       </td>

@@ -1,6 +1,34 @@
 # BuildLite Project Spine
 
-## Current checkpoint - 3 December 2026
+## Current checkpoint - 7 December 2026
+
+Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint.
+
+- **Hosted Valhalla UAT corrections (PO-001):** Codex GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
+  - Company-master procurement eligibility.
+  - CVR recognition of unbudgeted commitments.
+  - Multiple cost codes only on contractual subcontract orders.
+  - CVR description fallback.
+  - Picker usability fixes.
+- **Release:** Category A, application only, deployed manually by the Product Owner: Render commit selection, then Netlify publication. Until then the deployed baseline is `9c7bb9d`.
+- **Unchanged:** Valhalla's activation state and both notice dispatch suspensions.
+- **Next:** manual deployment, then resumed independent Valhalla UAT. Start new assignments from the current `buildlite-V1-1` head.
+
+## Previous checkpoint - 4 December 2026
+
+Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint.
+
+- **Baseline:** `9c7bb9d` (PO-001 Slices 3-7B) deployed by the Product Owner on 4 December 2026 as a Category B release.
+  - Render was selected manually, then `npm run migrate` applied 076-079, then Netlify was published manually.
+  - Frontier is **079**. Read-only verification passed: 17/17 protection triggers enabled.
+  - Contractual activation was off at deployment, and both notice dispatch suspensions are enabled.
+  - Start new assignments from the current `buildlite-V1-1` head.
+- **Authorised:** contractual subcontract account activation for Valhalla Homes Ltd only. The Product Owner does this through Administration → Company → Contractual Subcontract Accounts.
+- **Next:** Product Owner independent Valhalla UAT of PO-001.
+  - No further development, deployment, migration or broad regression is authorised.
+  - Rollback to `068a935` is excluded; forward correction is the recovery route.
+
+## Previous checkpoint - 3 December 2026
 
 Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint; the prioritised backlog is the Master Improvement Register v1.1 (`docs/Improvement Register/BuildLite_Master_Improvement_Register_v1_1.xlsx`); evidence is in the dated UAT supplement.
 

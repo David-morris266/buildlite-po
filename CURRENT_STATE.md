@@ -1,6 +1,67 @@
 # BuildLite Current State
 
-## Current checkpoint - 3 December 2026
+## Current checkpoint - 7 December 2026 (hosted Valhalla UAT corrections: Codex GO, committed, awaiting manual release)
+
+Read this section first. The 4 December checkpoint below remains in force except where this section changes it.
+
+- **What.** Corrections from the Product Owner's hosted Valhalla UAT of PO-001:
+  - an explicit Single / Multiple cost-code choice, code descriptions and word search in the pickers, and the fix for the lost first keystroke;
+  - procurement eligibility from the company cost-code master, with no budget or CVR prerequisite (PO decision, 7 December 2026);
+  - CVR recognition of unbudgeted commitments: £0 original budget against an established Site Start Budget, left unestablished where there is none;
+  - Multiple cost codes restricted to contractual subcontract orders, refused server-side at save, amend, submission and approval, including activation suspension before approval;
+  - the CVR description fallback from the company cost-code master.
+  - Detail: PO-001 Design Addendum §20 and §20.1, and the 27 Nov UAT supplement (7 December 2026 section).
+- **Independent acceptance.** Codex GO on 7 December 2026 accepted all four commercial requirements. Its independent verification passed 6 database suites, 1 label test and 19 client tests, all exit 0.
+- **Commit.** Committed and pushed on `buildlite-V1-1` on 7 December 2026: 17 files, no migration (frontier stays 079).
+- **Release.** Category A, application only. No migration, backup exercise or hosted diagnostic is required. The Product Owner manually selects the commit on Render and publishes the matching Netlify build. Until then the deployed baseline remains `9c7bb9d`.
+- **Unchanged.** Valhalla's existing contractual activation state and both notice dispatch suspensions are preserved. Rollback to `068a935` remains excluded.
+- **Next.** Product Owner manual deployment, then resumed independent Valhalla UAT.
+  - Improvement Register candidates, recorded and not developed: multi-code allocation for non-contractual procurement, and editing development status.
+
+## Previous checkpoint - 4 December 2026 (PO-001 Slices 3-7B deployed)
+
+Historical for the deployed baseline, except where the 7 December checkpoint above changes it.
+
+**Deployed baseline.** `buildlite-V1-1` at `9c7bb9d` (PO-001 Slices 3-7B, migrations 076-079) is deployed and is the current authorised development and deployed baseline. Product Owner-reported evidence, 4 December 2026:
+
+- **Category B release (Operations Manual §8).** Backup checkpoint for `buildlite-pilot-db`: fresh manual export 4 December 2026 17:06 GMT, plus 3-day point-in-time recovery.
+- **Order.** Render `9c7bb9d` was selected manually and went Live. `npm run migrate` from the deployed code then applied 076-079. `/health` returned ready with `requiredFrontier` 079. The matching Netlify build was then published manually.
+  - The Product Owner approved this order for this release. Readiness reports but does not gate routes, the migrations are additive and tenants were inactive.
+- **Read-only verification (`BL7C2 VERIFY`).**
+  - Database `buildlite_pilot`, read-only.
+  - Ledger 79, frontier `079_application_variation_grouping.sql`.
+  - 17/17 protection triggers present and enabled.
+  - 0 activation events and 0 tenants activated.
+  - Environment notice dispatch suspension `true`.
+  - 1/1 company notice policies suspended.
+  - Commit `9c7bb9d`.
+- **Pre-release hosted inventory (Slice 7C.1, read-only at 068a935/075): GO.**
+  - Scope: 3 tenants, data only in Valhalla Homes Ltd (Welford Road): 18 packages, 12 certificates, 675 matrix cells evaluated.
+  - Findings were grade A or B only; no C or D.
+  - B items for UAT awareness:
+    - S0016 certificates 3 and 4 have no contractual valuation date.
+    - S0018 draft has no matrix or VO confirmation.
+    - CE-0001 (approved, £750, S0004) and CE-0002 (draft, £8,500, S0014) are not linked to a Variation Account.
+  - The S0016 Plot 10 Gates 1p drift is accepted (A).
+  - No historical commercial data was rewritten.
+  - The hosted extract and 7C diagnostic files are local evidence only and are never committed.
+
+**Standing restrictions.**
+
+- Both notice dispatch suspensions remain enabled.
+- Routine rollback to `068a935` is excluded: the 076-079 schema is not reversed by redeploying old code.
+- Forward corrective release is the normal recovery strategy.
+- Category C recovery needs separate approval.
+
+**Contractual activation.** Off at deployment. On 4 December 2026 the Product Owner explicitly authorised contractual subcontract account activation for **Valhalla Homes Ltd only**.
+
+The Product Owner performs the activation in the application: Administration → Company → Contractual Subcontract Accounts → reason → Enable contractual accounts. This requires the company-settings permission, applies only to the signed-in company, and records an append-only event with actor and reason. It does not change either notice dispatch suspension. No other tenant is authorised.
+
+**Next.** Product Owner independent Valhalla UAT of PO-001 on hosted.
+
+No further development, deployment, migration or broad regression is authorised. Also parked: CE-003 discovery, Wave C3, contractual notice Slice 4 and email dispatch. Master Improvement Register v1.1 is unchanged.
+
+## Previous checkpoint - 3 December 2026
 
 Read this section first. Entries below it are dated history. The current prioritised backlog is the [Master Improvement Register v1.1](docs/Improvement%20Register/BuildLite_Master_Improvement_Register_v1_1.xlsx) (consolidated 1 December 2026). Detailed implementation and acceptance evidence remains in the dated UAT supplement [`BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md`](docs/Improvement%20Register/BuildLite_Valhalla_Notice_UAT_Delta_27_Nov_2026.md); this section summarises and references it rather than duplicating it.
 

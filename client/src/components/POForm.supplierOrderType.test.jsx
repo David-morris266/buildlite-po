@@ -52,9 +52,9 @@ vi.mock('./DevelopmentSummaryCard', () => ({ default: () => <div>Development sel
 
 vi.mock('./CostCodeSelect', () => ({
   // Header picker (showLabel default) chooses 1100; a per-line picker chooses a label-form code.
-  default: ({ onChange, showLabel = true, options = null }) => (showLabel
+  default: ({ onChange, showLabel = true, options = null, priorityCodes = null, inputLabel = '', ...rest }) => (showLabel
     ? <button type="button" onClick={() => onChange('1100')}>Choose Cost Code</button>
-    : <button type="button" data-options={JSON.stringify(Array.isArray(options) ? options.map((option) => option.code) : null)} onClick={() => onChange('5571 — Groundworks — Drainage')}>Choose line code</button>),
+    : <button type="button" aria-label={inputLabel} data-options={JSON.stringify(options)} data-gating={JSON.stringify(Object.keys(rest).filter((key) => key !== 'value' && key !== 'onChange'))} data-priority={JSON.stringify(priorityCodes)} onClick={() => onChange('5571 — Groundworks — Drainage')}>Choose line code</button>),
 }));
 
 vi.mock('./SupplierSelect', async () => {
@@ -277,24 +277,57 @@ describe('PO supplier classification and order type', () => {
     expect(mocks.savePO.mock.calls[0][0].items.map((item) => item.costCode)).toEqual(['1100']);
   });
 
-  it('Slice 7A: "Split across cost codes" gives each line its own code with live subtotals; a line without one keeps the header code', async () => {
+  // PO closeout 7 Dec: Multiple cost codes are offered only on a contractual subcontract order, so
+  // these tests remount the form with contractual accounts active (read once on mount).
+  async function contractual() {
+    mocks.activation = { enabled: true };
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(<POForm />));
+    await settle();
+  }
+  const radio = (label) => [...container.querySelectorAll('.po-allocation-mode label')].find((node) => node.textContent.trim() === label).querySelector('input');
+  const amounts = (idx, qty, rate) => {
+    const row = container.querySelectorAll('.po-lines-table tbody tr')[idx];
+    const inputs = row.querySelectorAll('input[inputmode="decimal"]');
+    setValue(inputs[0], qty);
+    setValue(inputs[1], rate);
+  };
+
+  it('UAT 7 Dec: Order Details offers an explicit Single / Multiple cost code choice; single shows the header picker only', async () => {
+    await contractual();
     await completeRequiredFields('S');
-    const amounts = (idx, qty, rate) => {
-      const row = container.querySelectorAll('.po-lines-table tbody tr')[idx];
-      const inputs = row.querySelectorAll('input[inputmode="decimal"]');
-      setValue(inputs[0], qty);
-      setValue(inputs[1], rate);
-    };
+    const group = container.querySelector('[aria-label="Cost code allocation"]');
+    expect(group.textContent).toContain('Single cost code');
+    expect(group.textContent).toContain('Multiple cost codes');
+    expect(radio('Single cost code').checked).toBe(true);
+    expect(button('Choose Cost Code')).toBeTruthy();
+    expect(container.querySelector('.po-line-code')).toBeNull();
+    // The old inconspicuous toolbar toggle has gone.
+    expect([...container.querySelectorAll('button')].some((node) => /Split across cost codes/.test(node.textContent))).toBe(false);
+
+    await act(async () => radio('Multiple cost codes').click());
+    expect(radio('Multiple cost codes').checked).toBe(true);
+    expect(button('Choose Cost Code')).toBeUndefined();
+    expect(container.querySelectorAll('.po-line-code')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="po-split-hint"]').textContent).toContain('Each line has its own cost code');
+  });
+
+  it('UAT 7 Dec: switching to Multiple keeps descriptions, quantities and rates and puts every line on the order code; each line can then take its own code', async () => {
+    await contractual();
+    await completeRequiredFields('S');
     await act(async () => amounts(0, '1', '60000'));
     await act(async () => button('+ Add Line').click());
     await act(async () => setValue(container.querySelectorAll('input[placeholder="e.g. C30 concrete"]')[1], 'Drainage runs'));
     await act(async () => amounts(1, '1', '15000'));
-    await act(async () => button('Split across cost codes').click());
+    await act(async () => radio('Multiple cost codes').click());
+    await settle();
     expect(container.querySelectorAll('.po-line-code')).toHaveLength(2);
-    expect(container.querySelector('[data-testid="po-line-cost-code-0"]').textContent).toContain('Uses header code 1100');
+    expect(container.querySelectorAll('input[placeholder="e.g. C30 concrete"]')[1].value).toBe('Drainage runs');
+    let subtotals = container.querySelector('[aria-label="Subtotals by cost code"]');
+    expect(subtotals.textContent).toContain('1100£75,000.00');
     await act(async () => container.querySelector('[data-testid="po-line-cost-code-1"] button').click());
-
-    const subtotals = container.querySelector('[aria-label="Subtotals by cost code"]');
+    subtotals = container.querySelector('[aria-label="Subtotals by cost code"]');
     expect(subtotals.textContent).toContain('1100£60,000.00');
     expect(subtotals.textContent).toContain('5571 — Groundworks — Drainage£15,000.00');
     expect(subtotals.textContent).toContain('Total£75,000.00');
@@ -305,35 +338,80 @@ describe('PO supplier classification and order type', () => {
     });
     const body = mocks.savePO.mock.calls[0][0];
     expect(body.costRef.costCode).toBe('1100');
-    expect(body.items.map((item) => [item.costCode, item.amount])).toEqual([['1100', 60000], ['5571 — Groundworks — Drainage', 15000]]);
+    expect(body.items.map((item) => [item.description, item.costCode, item.amount])).toEqual([
+      [expect.any(String), '1100', 60000],
+      ['Drainage runs', '5571 — Groundworks — Drainage', 15000],
+    ]);
     expect(body.amount).toBe(75000);
   });
 
-  it('Slice 7A PO decision: split lines offer only codes established in the development, codes on this order first — never every company code', async () => {
-    await completeRequiredFields('S');
-    await act(async () => button('Split across cost codes').click());
-    await settle();
-    expect(mocks.developmentCodes).toHaveBeenCalledWith('dev-consultant-test');
-    const picker = container.querySelector('[data-testid="po-line-cost-code-0"] button');
-    expect(JSON.parse(picker.getAttribute('data-options'))).toEqual(['1100', '5590', '5571']);
-    expect(container.querySelector('[data-testid="po-split-hint"]').textContent).toContain('established in this development');
-    await act(async () => picker.click());
-    // The line's own code is now on this order and is listed first.
-    expect(JSON.parse(container.querySelector('[data-testid="po-line-cost-code-0"] button').getAttribute('data-options'))).toEqual(['5571', '1100', '5590']);
+  it('PO decision 7 Dec: line pickers offer the whole company master (no development budget, CVR or order prerequisite)', async () => {
+    await contractual();
     mocks.developmentCodes.mockClear();
+    await completeRequiredFields('S');
+    await act(async () => radio('Multiple cost codes').click());
+    await settle();
+    expect(mocks.developmentCodes).not.toHaveBeenCalled();
+    const picker = container.querySelector('[data-testid="po-line-cost-code-0"] button');
+    expect(JSON.parse(picker.getAttribute('data-options'))).toBeNull();
+    expect(JSON.parse(picker.getAttribute('data-gating'))).toEqual([]);
+    expect(picker.getAttribute('aria-label')).toBe('Cost code for line 1');
+    expect(JSON.parse(picker.getAttribute('data-priority'))).toEqual(['1100']);
+    expect(container.querySelector('[data-testid="po-split-hint"]').textContent).not.toMatch(/CVR|onboarding|established/);
   });
 
-  it('Slice 7A: switching back to one cost code sends the header code on every line', async () => {
+  it('UAT 7 Dec: a new line in Multiple mode must be given a cost code before saving', async () => {
+    await contractual();
     await completeRequiredFields('S');
-    await act(async () => button('Split across cost codes').click());
+    await act(async () => radio('Multiple cost codes').click());
+    await act(async () => button('+ Add Line').click());
+    await act(async () => setValue(container.querySelectorAll('input[placeholder="e.g. C30 concrete"]')[1], 'Extra item'));
+    await act(async () => {
+      button('Save Draft').click();
+      await Promise.resolve();
+    });
+    expect(mocks.savePO).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Choose a cost code for every line.');
+  });
+
+  it('UAT 7 Dec: Multiple → Single is refused while lines use different codes (no value moves silently), and keeps the one code when they agree', async () => {
+    await contractual();
+    await completeRequiredFields('S');
+    await act(async () => amounts(0, '1', '100'));
+    await act(async () => button('+ Add Line').click());
+    await act(async () => setValue(container.querySelectorAll('input[placeholder="e.g. C30 concrete"]')[1], 'Second'));
+    await act(async () => amounts(1, '1', '50'));
+    await act(async () => radio('Multiple cost codes').click());
+    await act(async () => container.querySelector('[data-testid="po-line-cost-code-1"] button').click());
+    await act(async () => radio('Single cost code').click());
+    expect(radio('Multiple cost codes').checked).toBe(true);
+    expect(container.querySelector('[role="alert"]').textContent).toContain('more than one cost code');
+
     await act(async () => container.querySelector('[data-testid="po-line-cost-code-0"] button').click());
-    await act(async () => button('Use one cost code').click());
+    await act(async () => radio('Single cost code').click());
+    expect(radio('Single cost code').checked).toBe(true);
     expect(container.querySelector('.po-line-code')).toBeNull();
     await act(async () => {
       button('Save Draft').click();
       await Promise.resolve();
     });
-    expect(mocks.savePO.mock.calls[0][0].items.map((item) => item.costCode)).toEqual(['1100']);
+    const body = mocks.savePO.mock.calls[0][0];
+    expect(body.costRef.costCode).toBe('5571 — Groundworks — Drainage');
+    expect(body.items.map((item) => [item.costCode, item.amount])).toEqual([['5571 — Groundworks — Drainage', 100], ['5571 — Groundworks — Drainage', 50]]);
+  });
+
+  it('UAT 7 Dec: when no line keeps the carried order code, the first line\'s code becomes the order code', async () => {
+    await contractual();
+    await completeRequiredFields('S');
+    await act(async () => radio('Multiple cost codes').click());
+    await act(async () => container.querySelector('[data-testid="po-line-cost-code-0"] button').click());
+    await act(async () => {
+      button('Save Draft').click();
+      await Promise.resolve();
+    });
+    const body = mocks.savePO.mock.calls[0][0];
+    expect(body.costRef.costCode).toBe('5571 — Groundworks — Drainage');
+    expect(body.items.map((item) => item.costCode)).toEqual(['5571 — Groundworks — Drainage']);
   });
 
   it('Slice 7A: a materials order never offers or sends a subcontract account choice', async () => {
@@ -344,5 +422,44 @@ describe('PO supplier classification and order type', () => {
     expect(container.querySelector('[aria-label="Subcontract account"]')).toBeNull();
     await sendSubcontract();
     expect(mocks.requestApproval.mock.calls[0][1].contractPackage).toBeUndefined();
+  });
+
+  it('PO closeout 7 Dec: Multiple cost codes are not offered for materials, plant, or subcontract orders while contractual accounts are off', async () => {
+    await completeRequiredFields('S');
+    expect(container.querySelector('[aria-label="Cost code allocation"]')).toBeNull();
+    expect(button('Choose Cost Code')).toBeTruthy();
+    for (const orderType of ['M', 'P']) {
+      await contractual();
+      const select = await completeRequiredFields(orderType);
+      expect(select.value).toBe(orderType);
+      expect(container.querySelector('[aria-label="Cost code allocation"]')).toBeNull();
+      expect(container.querySelector('.po-line-code')).toBeNull();
+    }
+    await contractual();
+    await completeRequiredFields('S');
+    expect(radio('Multiple cost codes').disabled).toBe(false);
+  });
+
+  it('PO closeout 7 Dec: an order already split on an unsupported type is never collapsed silently; it must be made single before saving', async () => {
+    await contractual();
+    const select = await completeRequiredFields('S');
+    await act(async () => amounts(0, '1', '60000'));
+    await act(async () => button('+ Add Line').click());
+    await act(async () => setValue(container.querySelectorAll('input[placeholder="e.g. C30 concrete"]')[1], 'Drainage runs'));
+    await act(async () => amounts(1, '1', '15000'));
+    await act(async () => radio('Multiple cost codes').click());
+    await act(async () => container.querySelector('[data-testid="po-line-cost-code-1"] button').click());
+    await act(async () => setValue(select, 'M'));
+    // The split stays visible, with its codes, and the user is told why it cannot be saved.
+    expect(radio('Multiple cost codes').checked).toBe(true);
+    expect(radio('Multiple cost codes').disabled).toBe(true);
+    expect(container.querySelector('[data-testid="po-multiple-unsupported"]').textContent).toContain('only on contractual subcontract orders');
+    expect(container.querySelector('[aria-label="Subtotals by cost code"]').textContent).toContain('5571 — Groundworks — Drainage£15,000.00');
+    await act(async () => { button('Save Draft').click(); await Promise.resolve(); });
+    expect(mocks.savePO).not.toHaveBeenCalled();
+    // Single is refused while the lines differ, so no value moves between codes without a deliberate edit.
+    await act(async () => radio('Single cost code').click());
+    expect(radio('Multiple cost codes').checked).toBe(true);
+    expect(container.textContent).toContain('These lines use more than one cost code');
   });
 });

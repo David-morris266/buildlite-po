@@ -1,20 +1,26 @@
 'use strict';
 
-// PO-001 Slice 7A (Product Owner decision, 3 December 2026): cost codes a QS may choose for the
-// individual lines of a multi-code order. The picker offers the codes legitimately established in
-// the development, never every company code:
-//   - a line of the development's budget authority (development_budget_event_lines);
-//   - a CVR cost-code member of the development (zero-budget codes qualify here);
-//   - a code already on an approved order of the development (its package order codes).
-// A code outside the development goes through governed onboarding (add it to the development's
-// CVR cost codes) before it can be split onto an order line. Ordinary single-code orders are
-// unchanged: the order's own header code follows the established single-code workflow, which is
-// also how a development's codes are first established.
+// Codes established in a development: its budget authority lines, its CVR cost-code members
+// (zero-budget codes qualify) and the codes on its approved orders. Used to offer a contractual
+// account's codes for recovery attribution (contractAccountCostCodes) and listed by
+// GET /api/po/development-cost-codes.
+//
+// Procurement eligibility (Product Owner decision, 7 December 2026, superseding the Slice 7A
+// development-established restriction of 3 December): the company cost-code master is the authority.
+// Any active, unique Company Cost Code of the tenant may be used on a single- or multi-code order,
+// with no prerequisite budget, CVR membership, previous order or onboarding step. An approved
+// commitment is then recognised in the development's CVR through its existing union of cost-code
+// sources (zero original budget where the Site Start Budget has no allowance; nothing is written to
+// the budget or the locked benchmark).
 
 const { normaliseCostCodeKey } = require('./cvrCloseFormulas');
+const { resolveCanonicalCostCode } = require('./costCodeIdentity');
+const { isSubcontractPoType } = require('./packagePoExtract');
 
 const text = (value) => String(value ?? '').trim();
-const labelOf = (row) => [row.code, row.trade, row.element || row.sub_heading].map(text).filter(Boolean).join(' — ');
+// Hosted UAT (7 Dec 2026): client charts imported through onboarding keep their wording in
+// `description` (trade/element empty), so the label must carry it, as the company picker does.
+const labelOf = (row) => [row.code, row.trade, row.description || row.element || row.sub_heading].map(text).filter(Boolean).join(' — ');
 
 // `excludePoNumber` removes one order's own evidence: an order under approval (or already marked
 // Approved inside its approval transaction) can never establish the codes it is being checked for.
@@ -38,7 +44,7 @@ async function establishedCodes(db, clientId, developmentId, { excludePoNumber =
                    AND po.po_number IS DISTINCT FROM $3) codes
                WHERE code IS NOT NULL AND btrim(code)<>''`, [clientId, id, exclude || null]),
   ]);
-  const { rows } = await db.query('SELECT id, code, sub_heading, trade, element FROM cost_codes WHERE client_id=$1 AND is_active=true ORDER BY code', [clientId]);
+  const { rows } = await db.query('SELECT id, code, description, sub_heading, trade, element FROM cost_codes WHERE client_id=$1 AND is_active=true ORDER BY code', [clientId]);
   const byKey = new Map();
   for (const row of rows) {
     const key = normaliseCostCodeKey(row.code);
@@ -48,7 +54,7 @@ async function establishedCodes(db, clientId, developmentId, { excludePoNumber =
   const out = new Map();
   const add = (row, source) => {
     if (!row) return;
-    const entry = out.get(row.id) || { costCodeId: row.id, code: row.code, label: labelOf(row), subHeading: row.sub_heading || '', trade: row.trade || '', element: row.element || '', sources: [] };
+    const entry = out.get(row.id) || { costCodeId: row.id, code: row.code, label: labelOf(row), description: row.description || '', subHeading: row.sub_heading || '', trade: row.trade || '', element: row.element || '', sources: [] };
     if (!entry.sources.includes(source)) entry.sources.push(source);
     out.set(row.id, entry);
   };
@@ -61,55 +67,94 @@ async function establishedCodes(db, clientId, developmentId, { excludePoNumber =
   return [...out.values()].sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }));
 }
 
-// Server enforcement for order saves. Returns null when acceptable, else an actionable refusal.
-// An order is split only when its header and lines carry two or more distinct codes; a single-code
-// order (however its code is recorded) and the header code of a split order keep the ordinary
-// workflow. Orders not attributed to a development (job-based) are outside this rule.
-async function multiCodeOrderRefusal(db, clientId, { developmentId, headerCode, items, excludePoNumber = null, stage = 'save' }) {
+// Server enforcement for order saves, submission and approval. Returns null when acceptable, else an
+// actionable refusal. Every distinct line code of a split order (header and lines carry two or more
+// distinct codes) must resolve to exactly one active Company Cost Code of this tenant (canonical
+// identity, tenant-isolated). A single-code order keeps its existing workflow unchanged.
+async function multiCodeOrderRefusal(db, clientId, { headerCode, items, stage = 'save' }) {
   const headerKey = normaliseCostCodeKey(headerCode);
   const lineCodes = [...new Set((Array.isArray(items) ? items : []).map((item) => text(item?.costCode)).filter(Boolean))];
   const keys = new Set([headerKey, ...lineCodes.map((code) => normaliseCostCodeKey(code))].filter(Boolean));
-  if (keys.size <= 1 || !text(developmentId)) return null;
-  const split = lineCodes.filter((code) => normaliseCostCodeKey(code) !== headerKey);
-  const established = new Set((await establishedCodes(db, clientId, developmentId, { excludePoNumber })).map((entry) => normaliseCostCodeKey(entry.code)));
-  let outside = [...new Set(split.map((code) => normaliseCostCodeKey(code)).filter((key) => !established.has(key)))];
-  if (outside.length && stage === 'request-approval') {
-    // The early submission check leaves a code with no unique active Company Cost Code to the
-    // existing canonical attribution gate at approval, which gives its own actionable reason.
-    const { rows } = await db.query('SELECT code FROM cost_codes WHERE client_id=$1 AND is_active=true', [clientId]);
-    const counts = new Map();
-    for (const row of rows) { const key = normaliseCostCodeKey(row.code); counts.set(key, (counts.get(key) || 0) + 1); }
-    outside = outside.filter((key) => counts.get(key) === 1);
+  if (keys.size <= 1) return null;
+  // At submission and approval the existing canonical attribution gate (freezeOrderLines at approval:
+  // 409 order-lines-not-attributable with per-line detail) keeps precedence for a code with no unique
+  // active Company Cost Code, so this check refuses only at save, where it gives the early message.
+  if (stage !== 'save') return null;
+  const seen = new Set();
+  const problems = [];
+  for (const code of lineCodes) {
+    const key = normaliseCostCodeKey(code);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const resolution = await resolveCanonicalCostCode(db, clientId, code);
+    if (resolution.state !== 'resolved') problems.push({ code: key, state: resolution.state });
   }
-  if (!outside.length) return null;
-  const plural = outside.length > 1;
-  const them = plural ? 'them' : 'it';
-  const route = `Add ${them} to the development's CVR cost codes (governed onboarding)`;
+  if (!problems.length) return null;
+  const reason = (state) => (state === 'inactive' ? 'is inactive in Company Cost Codes'
+    : state === 'ambiguous' ? 'matches more than one active Company Cost Code'
+      : 'is not in Company Cost Codes');
+  const detail = problems.map((problem) => `${problem.code} ${reason(problem.state)}`).join('; ');
   const tail = stage === 'save'
-    ? `${route} before splitting an order line onto ${them}, or keep the line on the order's header code. Nothing has been saved.`
+    ? 'Choose an active Company Cost Code for those lines. Nothing has been saved.'
     : stage === 'request-approval'
-      ? `${route}, or amend the order to keep those lines on its header code, then send it for approval again. The order has not been sent for approval.`
-      : `${route}, or reject the order and amend those lines onto its header code. The order has not been approved: no package, membership or commitment was recorded.`;
+      ? 'Amend those lines to active Company Cost Codes, then send the order for approval again. The order has not been sent for approval.'
+      : 'Reject the order and amend those lines to active Company Cost Codes. The order has not been approved: no package, membership or commitment was recorded.';
   return {
     status: 409,
-    code: 'cost-code-onboarding-required',
-    costCodes: outside,
-    message: `Cost code${plural ? 's' : ''} ${outside.join(', ')} ${plural ? 'are' : 'is'} not yet part of this development. ${tail}`,
+    code: 'cost-code-not-active',
+    costCodes: problems.map((problem) => problem.code),
+    message: `Cost code ${detail}. ${tail}`,
   };
 }
 
-// PO-001 Slice 7A (Codex P1): approval-time revalidation. The candidate order's own evidence is
-// excluded, so the approval cannot establish a code and thereby satisfy its own check.
+// Product Owner closeout, 7 December 2026: Multiple cost-code allocation is offered only where the CVR
+// attributes commitment line by line, i.e. a contractual subcontract order (subcontract type while
+// contractual accounts are active). Materials, plant and legacy-route subcontract orders still
+// commit to the header code, so a split order of those kinds is refused (never silently collapsed);
+// the user chooses Single cost code. Approved historical orders are never re-checked or changed.
+function isSplitOrder(headerCode, items) {
+  const keys = new Set([normaliseCostCodeKey(headerCode),
+    ...(Array.isArray(items) ? items : []).map((item) => normaliseCostCodeKey(text(item?.costCode)))].filter(Boolean));
+  return keys.size > 1;
+}
+
+async function multiCodeModeRefusal(db, clientId, { po, stage = 'save', contractual = null }) {
+  if (!isSplitOrder(po?.costRef?.costCode, po?.items)) return null;
+  let supported = contractual;
+  if (supported == null) {
+    supported = isSubcontractPoType(po)
+      // Lazy require: contractPackageIdentity requires this module.
+      ? (await require('./contractPackageIdentity').getActivation(db, clientId)).enabled
+      : false;
+  }
+  if (supported) return null;
+  const tail = stage === 'save'
+    ? 'Choose Single cost code, or put every line on the same cost code. Nothing has been saved.'
+    : stage === 'request-approval'
+      ? 'Amend the order to a single cost code, then send it for approval again. The order has not been sent for approval.'
+      : 'Reject the order and amend it to a single cost code. The order has not been approved and nothing was committed.';
+  return {
+    status: 409,
+    code: 'multi-code-not-supported',
+    message: `Multiple cost codes are available only on contractual subcontract orders. ${tail}`,
+  };
+}
+
+async function assertMultiCodeModeSupported(db, clientId, po, options = {}) {
+  const refusal = await multiCodeModeRefusal(db, clientId, { po, ...options });
+  if (!refusal) return;
+  throw Object.assign(new Error(refusal.message), { status: refusal.status, reason: refusal.code });
+}
+
+// PO-001 Slice 7A (Codex P1): approval-time revalidation (active company codes at approval).
 async function assertOrderCodesEligible(db, clientId, po, { stage = 'approve' } = {}) {
   const refusal = await multiCodeOrderRefusal(db, clientId, {
-    developmentId: po?.developmentId || po?.costRef?.developmentId,
     headerCode: po?.costRef?.costCode,
     items: po?.items,
-    excludePoNumber: po?.poNumber,
     stage,
   });
   if (!refusal) return;
   throw Object.assign(new Error(refusal.message), { status: refusal.status, reason: refusal.code, detail: { costCodes: refusal.costCodes } });
 }
 
-module.exports = { establishedCodes, multiCodeOrderRefusal, assertOrderCodesEligible };
+module.exports = { establishedCodes, multiCodeOrderRefusal, assertOrderCodesEligible, isSplitOrder, multiCodeModeRefusal, assertMultiCodeModeSupported };

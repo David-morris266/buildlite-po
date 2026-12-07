@@ -1893,3 +1893,101 @@ Detail: [PO-001 Design Addendum §19.15](../design/PO-001_Design_Addendum_01_Dec
 - **Binding rollback decision:** Routine rollback to `068a935` is **excluded** until enforced write quiescence has been independently established and verified (Product Owner binding decision, 4 December 2026). The previously proposed read-only default procedure (Render API suspension, `default_transaction_read_only`, backend termination and a probe write) is **not** an approved write barrier: `BEGIN READ WRITE` overrides the default, and suspension plus termination does not prevent an overriding client from reconnecting. Forward corrective release is the normal recovery strategy. Category C database recovery requires separate explicit approval. The read-only compatibility inventory (`po001_rollback_compatibility_readonly.js`, database-wide) remains mandatory evidence for any future proposed older-version rollback, but does not authorise one on its own.
 - **Committed and pushed** on `buildlite-V1-1` (not deployed). Slice 7C awaits separate authorisation, with every gate retained (addendum §19.15).
 - Retained: the CVR storyboard observation (UAT), the older entry-screen request identity requirement and the dormant VO regularisation safeguards. CE-003 follows PO-001. Master Improvement Register v1.1 is unchanged.
+
+
+### 7 December 2026: hosted Valhalla UAT, multi-cost-code PO entry corrections (Codex GO; committed; Category A, awaiting manual release)
+
+**Independent acceptance.** Codex GO, 7 December 2026, accepting all four commercial requirements:
+- company-master procurement eligibility;
+- CVR recognition of unbudgeted commitments, with the locked Site Start Budget and unestablished null budgets preserved;
+- refusal of unsupported multi-code routes, including activation suspension before approval;
+- the CVR description fallback, with no financial or snapshot changes.
+
+Independent verification: 6 database tests, 1 label test and 19 client tests passed, all exit 0. Committed and pushed on `buildlite-V1-1`. Valhalla's activation state and both notice dispatch suspensions are unchanged.
+
+Hosted `9c7bb9d` / frontier 079, Valhalla Homes Ltd, Welford Road. These are bounded corrections under the existing **PO-001** entry. There is no migration, no eligibility rule change and no hosted data change.
+
+| Finding | Register | Root cause | Correction |
+|---|---|---|---|
+| UAT7-01 Unclear allocation mode | PO-001 (UX-014 standard) | The header picker sat in Order Details, while an inconspicuous "Split across cost codes" toggle sat in Line items. | See UAT7-01 below. |
+| UAT7-02 Numbers without descriptions; word search fails | PO-001 | Two causes, see UAT7-02 below. | See UAT7-02 below. |
+| UAT7-03 Codes beginning with 4 not found | PO-001 | Two contributing causes; one hosted fact outstanding. See UAT7-03 below. | See UAT7-03 below. |
+
+**UAT7-01 correction.** Order Details now has an explicit **Single cost code / Multiple cost codes** choice.
+- Single mode shows the header picker. Multiple mode shows a picker on each line and an explanatory note.
+- Switching to Multiple keeps descriptions, quantities and rates, and puts every line explicitly on the order's code.
+- Switching back to Single is refused while lines use different codes, so no value moves between codes. When all lines share one code, that code becomes the order code.
+- In Multiple mode every line must have a code.
+- The order header sent is the carried order code when a line still uses it, otherwise the first line's code. This matches the server's existing header-code rule.
+
+**UAT7-02 root cause.** The Valhalla chart was imported through onboarding and keeps its wording in `cost_codes.description`. Its `trade` and `element` columns are empty: 444 active codes per the 7C.1 extract, for example 4101 "Enabling Works".
+- The Slice 7A line picker used a separate server list whose labels were built from `trade`/`element` only, so each label collapsed to the bare number.
+- It also searched only those fields.
+- Reproduced: the released service labels a description-only fixture `['5470', '5545', '5571']`.
+
+**UAT7-02 correction.** The line picker now reuses the established company picker data and search: number, description, trade and element, with the same "code — description" presentation. The server label also carries the description, which corrects the recovery-attribution picker too.
+
+**UAT7-03 contributing causes.**
+1. Typing over an already chosen code lost the first keystroke. The picker cleared the stored value and then re-synchronised the input, so typing "41" searched for "1". This was reproduced in the browser and is fixed in the shared picker; it applied to the header picker too.
+2. Line codes are limited, by the Product Owner's 3 December decision, to codes established in the development: budget lines, CVR cost-code membership and approved orders. Every approved Welford Road order is on a 5-series code (7C.1 extract).
+
+**UAT7-03 correction.** Superseded by the Product Owner decision below. The interim greyed treatment of codes outside the development has been removed. No hosted diagnostic was needed.
+
+**Verification.**
+- Vitest: `POForm.supplierOrderType` 17/17 and `CostCodeSelect` 4/4, using production-shaped description-only codes.
+- Server: a new label unit test (1/1) and `po001VariationGrouping` 40/40 on the guarded `buildlite_test`.
+- Local browser, real app and API, Valhalla-shaped fixture:
+  - single-code header search for "demol" finds 4110 — Demolition;
+  - switching to Multiple keeps the lines;
+  - "drain" finds 5470 — Plot Drainage;
+  - Net by cost code is 5571 £60,000 + 5470 £15,000 = £75,000;
+  - Multiple → Single is refused;
+  - Save Draft returns 201 with header 5571 and line codes 5571/5470, and the order reloads in Multiple mode.
+
+**Separate non-blocking observation (not implemented).** Development status can be chosen at creation, but there is no obvious route to edit it afterwards; Welford Road remains Planning. No existing register ID covers this; DEV-001 (retirement/supersession) is related but distinct. Recorded as a candidate for the next register update: review whether status has a functional purpose before adding an editing route. Master Improvement Register v1.1 is unchanged.
+
+**Product Owner decision, 7 December 2026: procurement eligibility (supersedes the 3 December development-established restriction for purchase orders).**
+- **Eligible codes.** Every active, unique Company Cost Code of the tenant may be used on single- and multi-code orders.
+- **No prerequisites.** No budget, CVR membership, previous order or onboarding step.
+- **Retained.** Tenant isolation, canonical identity, active-code validation and approval authority.
+
+**Correction.**
+- The server checks every split-order line code against the active company master at save and amend (409 `cost-code-not-active` otherwise). At submission and approval the existing canonical attribution gate keeps precedence (409 `order-lines-not-attributable`, per-line detail).
+- Line pickers offer the full company master, with no greyed codes.
+- **Kept from the hosted UAT corrections.** The Single/Multiple choice, descriptions and search fixes.
+- **CVR recognition.** This reuses the existing CVR engine (rows from the union of committed, budget and other sources):
+  - a code missing from an established Site Start Budget is recognised at £0 original budget, with the locked benchmark unchanged;
+  - with no budget authority the budget stays unestablished.
+
+**Verification.**
+- **Tests.** New server tests: 3, in `po001VariationGrouping` 40/40. Client tests: 31/31.
+- **CVR figures.**
+  - 5590 committed £8,000 at £0 / £0 budget beside SSB 5510 £100,000 (committed £20,000); budget authority unchanged.
+  - Without a budget: 5520 £1,200 and 5590 £300 committed with null budget, and 0 budget events.
+- **Regression.** `po001ContractPackageIdentity` 28/28 and six further focused suites passed sequentially.
+- **Local browser.**
+  - Single code 4101 on a development with no budget or CVR: approved, £12,000 committed with the budget still unestablished.
+  - Multiple codes 4110 £5,000 (not in the budget) + 5470 £20,000 against a £125,000 Site Start Budget: approved.
+  - Draft CVR shows 4110 at £0 budget, £5,000 committed, −£5,000 variance. Original budget unchanged at £125,000.
+  - Fixtures removed.
+- **Observation.** The CVR worksheet Description was blank ("—") for a code recognised only through a commitment. Corrected in the release closeout below.
+- **Detail.** [PO-001 Design Addendum §20](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+**Release closeout (Product Owner, 7 December 2026).** The eligibility principle and browser results were accepted. Two bounded corrections were made, with no migration and no hosted data change.
+- **Multiple mode restricted to contractual subcontract orders.** A contractual subcontract order is a subcontract order while contractual accounts are active.
+  - **Client.** The Single / Multiple choice is offered only for such an order. An existing split order on another kind is shown unchanged with an explanation, never collapsed, and must be made single deliberately before saving.
+  - **Server.** 409 `multi-code-not-supported` at save, amend, submission and approval. A split order already pending on the legacy route can be rejected but not approved.
+  - **Unchanged.** Approved historical records and single-code orders.
+- **CVR description fallback.** A live CVR row with no input or budget description takes the company cost-code master description. Locked snapshots, identity, budgets and values are unchanged.
+- **Verification.**
+  - Server: `po001VariationGrouping` 41/41, `po001ContractPackageIdentity` 28/28, and the focused CVR suites passed.
+  - `cvrCommercialHierarchyAuthority` tests 3 and 4 fail identically with the committed engine (test fixture: "Permission required: cvr.submit"), so they are pre-existing.
+  - Client 33/33.
+  - In the browser, Materials and Plant offered no Multiple choice. A split order changed to Materials was kept, explained and blocked. The CVR worksheet showed 4110 "Demolition".
+- **Detail.** [PO-001 Design Addendum §20.1](../design/PO-001_Design_Addendum_01_Dec_2026.md).
+
+**Improvement Register candidate (for the next register update; no existing ID): multi-code allocation for non-contractual procurement.**
+- **Today.** Materials, plant and other non-contractual orders cannot use Multiple cost codes, because their CVR commitment is attributed to the order's header code.
+- **Long-term intention.** Correct line-by-line multi-code allocation across all appropriate order types.
+- **Status.** Not developed now. Master Improvement Register v1.1 is unchanged.
+

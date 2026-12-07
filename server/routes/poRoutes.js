@@ -425,7 +425,8 @@ router.get("/po/cost-codes", asyncRoute(async (_req, res) => {
   }
 }));
 
-// PO-001 Slice 7A: the codes a multi-code order line may use (established in the development).
+// PO-001: the cost codes established in a development (budget, CVR, approved orders). Informational
+// only: procurement eligibility is the active company cost-code master (PO decision 7 Dec 2026).
 router.get("/po/development-cost-codes", asyncRoute(async (req, res) => {
   const active = await getActiveClient();
   if (!active) return res.status(404).json({ error: "No active client set" });
@@ -716,6 +717,9 @@ router.post("/po", requirePermission(PERMISSIONS.PO_CREATE), asyncRoute(async (r
     const clauses = body.clauses || {};
     const splitRefusal = await establishedCostCodes.multiCodeOrderRefusal(dbClient, active.id, { developmentId: body.developmentId || body.costRef?.developmentId, headerCode: body.costRef?.costCode, items });
     if (splitRefusal) throw routeError(splitRefusal.status, splitRefusal.message);
+    // PO closeout 7 Dec 2026: Multiple cost codes only on contractual subcontract orders.
+    const modeRefusal = await establishedCostCodes.multiCodeModeRefusal(dbClient, active.id, { po: { type, costRef: body.costRef, items } });
+    if (modeRefusal) throw routeError(modeRefusal.status, modeRefusal.message);
 
     const po = await insertPurchaseOrderWithNumber(
       dbClient,
@@ -860,6 +864,8 @@ router.put("/po/:poNumber", requirePermission(PERMISSIONS.PO_EDIT), asyncRoute(a
     po.updatedAt = new Date().toISOString();
     const splitRefusal = await establishedCostCodes.multiCodeOrderRefusal(dbClient, active.id, { developmentId: po.developmentId || po.costRef?.developmentId, headerCode: po.costRef?.costCode, items });
     if (splitRefusal) throw routeError(splitRefusal.status, splitRefusal.message);
+    const modeRefusal = await establishedCostCodes.multiCodeModeRefusal(dbClient, active.id, { po });
+    if (modeRefusal) throw routeError(modeRefusal.status, modeRefusal.message);
     pushHistory(po, "UPDATED", req.buildliteAuth.displayName, body.updateNote || "Draft/Rejected PO amended");
     if(!await dbUpdatePO(active.id, po, dbClient))throw routeError(409, 'Purchase Order changed or is unavailable for this tenant.');
     await dbClient.query("COMMIT");
@@ -911,6 +917,11 @@ router.post("/po/:poNumber/request-approval", requirePermission(PERMISSIONS.PO_S
     if (submission?.mode === contractPackageIdentity.PACKAGE_MODES.contract) {
       await establishedCostCodes.assertOrderCodesEligible(dbClient, active.id, po, { stage: 'request-approval' });
     }
+    // PO closeout 7 Dec 2026: a split order is submitted only into a contractual account (line-by-line
+    // CVR attribution). Refusal rolls back the recorded intent; the order stays Draft/Rejected, unchanged.
+    await establishedCostCodes.assertMultiCodeModeSupported(dbClient, active.id, po, {
+      stage: 'request-approval', contractual: submission?.mode === contractPackageIdentity.PACKAGE_MODES.contract,
+    });
     po.status = "Issued";
     po.approval = {
       ...(po.approval || {}),
@@ -970,6 +981,14 @@ router.post("/po/:poNumber/approve", requirePermission(PERMISSIONS.PO_APPROVE), 
       po.supplierId = supplier.supplierId;
       po.supplierSnapshot = supplier.supplierSnapshot;
       proposedTerms = await resolveForPo(active.id, po.poNumber, dbClient);
+      // PO closeout 7 Dec 2026: a split order pending on a non-contractual route (submitted before this
+      // rule) is not approved into header-code attribution; it can still be rejected and amended.
+      if (establishedCostCodes.isSplitOrder(po.costRef?.costCode, po.items)) {
+        const pendingIntent = isSubcontractPoType(po) ? await contractPackageIdentity.loadIntent(dbClient, active.id, po.poNumber) : null;
+        await establishedCostCodes.assertMultiCodeModeSupported(dbClient, active.id, po, {
+          stage: 'approve', contractual: pendingIntent?.intended_mode === contractPackageIdentity.PACKAGE_MODES.contract,
+        });
+      }
     }
 
     const now = new Date().toISOString();

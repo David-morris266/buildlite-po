@@ -440,10 +440,10 @@ if (!isDbConfigured()) {
     assert.equal(commitments.totals.get('5510'), ORDER_BY_CODE[5510], 'established records keep their contract interpretation while off');
   });
 
-  test('S24 activation off: a multi-line subcontract order keeps the existing legacy route unchanged', async () => {
+  test('S24 activation off: a multi-line single-code subcontract order keeps the legacy route; a multi-code one is refused unchanged (PO closeout 7 Dec)', async () => {
     const development = await createDevelopment();
     const supplierId = await createSupplier();
-    const po = draftPo({ poNumber: nextPo(), development, supplierId, lines: [{ costCode: label('5580'), amount: 600 }, { costCode: label('5571'), amount: 150 }] });
+    const po = draftPo({ poNumber: nextPo(), development, supplierId, lines: [{ costCode: label('5580'), amount: 600 }, { costCode: label('5580'), amount: 150 }] });
     const res = await submitAndApprove(po);
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.contractPackage, undefined);
@@ -453,6 +453,18 @@ if (!isDbConfigured()) {
     assert.equal(pkg.identity_basis, 'legacy_cost_code');
     assert.equal(pkg.governing_po_number, null);
     assert.equal(await countRows('package_contract_memberships', po.poNumber), 0);
+
+    // The legacy route commits the whole order to its header code, so a multi-code order is refused at
+    // submission with an actionable reason; the draft is kept exactly as entered (nothing collapsed).
+    const split = draftPo({ poNumber: nextPo(), development, supplierId, lines: [{ costCode: label('5580'), amount: 600 }, { costCode: label('5571'), amount: 150 }] });
+    await insertDraft(split);
+    const before = await readPo(split.poNumber);
+    const refused = await submit(split.poNumber);
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.reason, 'multi-code-not-supported');
+    assert.match(refused.body.message, /only on contractual subcontract orders/);
+    assert.deepEqual(await readPo(split.poNumber), before);
+    assert.equal(await identity.loadIntent(pool, clientId, split.poNumber), null);
   });
 
   // ------------------------------------------------------------------ approval-time integrity

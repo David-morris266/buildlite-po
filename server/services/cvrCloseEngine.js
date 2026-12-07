@@ -659,7 +659,10 @@ async function buildCvrCloseCandidate({
     return enrichCvrForecastRow({
       costCodeKey: manual?.costCodeKey || key,
       costCodeLabel: label,
-      description: manual?.description || authorityBudget?.description || "",
+      // PO closeout 7 Dec 2026: a code recognised only through a commitment (no budget line or manual
+      // input) takes its description from the company cost-code master carried by the commercial
+      // hierarchy document (live for a Draft; the submitted document at Lock; Locked snapshots unchanged).
+      description: manual?.description || authorityBudget?.description || hierarchy?.costCodeLabel || "",
       commercialHead: hierarchy ? (resolvedHierarchy ? hierarchy.head?.name || '' : '') : manual?.commercialHead || "",
       commercialFamily: hierarchy ? (resolvedHierarchy ? hierarchy.family?.name || '' : '') : manual?.commercialFamily || "",
       trade: hierarchy ? (resolvedHierarchy ? hierarchy.reportingGroup?.name || '' : '') : manual?.trade || "",

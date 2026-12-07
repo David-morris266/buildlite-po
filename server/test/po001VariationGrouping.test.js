@@ -320,6 +320,13 @@ if (!isDbConfigured()) {
     await pool.query('DELETE FROM subcontract_terms_audit WHERE client_id = $1 AND (family_id = ANY($2::uuid[]) OR po_number = ANY($3::text[]))', [clientId, created.families, created.pos]);
     await pool.query('DELETE FROM subcontract_terms_versions WHERE client_id = $1 AND family_id = ANY($2::uuid[])', [clientId, created.families]);
     await pool.query('DELETE FROM subcontract_terms_families WHERE client_id = $1 AND id = ANY($2::uuid[])', [clientId, created.families]);
+    // Budget authority rows reference cost codes (RESTRICT): remove them first.
+    await withTransaction(async (db) => {
+      await db.query('SET LOCAL session_replication_role = replica');
+      for (const table of ['development_budget_event_lines', 'development_budget_milestones', 'development_budget_events']) {
+        await db.query(`DELETE FROM ${table} WHERE client_id = $1 AND development_id = ANY($2::text[])`, [clientId, created.developments]);
+      }
+    });
     await pool.query('DELETE FROM cost_codes WHERE id = ANY($1::uuid[])', [created.costCodes]);
     await pool.query('DELETE FROM suppliers WHERE id = ANY($1::text[])', [created.suppliers]);
     await removeEstablishment(pool, clientId, created.developments);
@@ -1479,64 +1486,20 @@ if (!isDbConfigured()) {
     assert.equal(legacyGroup.status, 409, JSON.stringify(legacyGroup.body));
   });
 
-  // PO-001 Slice 7A (Product Owner decision): multi-code order lines use codes established in the
-  // development (budget, CVR membership incl. zero-budget, approved orders); enforced on the server.
-  test('Slice 7A PO decision: split order lines are limited to development-established codes; outside codes need onboarding; single-code orders are unchanged', async () => {
-    const fixture = await groundworks();
-    const listed = await request(app).get(`/api/po/development-cost-codes?developmentId=${encodeURIComponent(fixture.development.id)}`);
-    assert.equal(listed.status, 200, JSON.stringify(listed.body));
-    assert.deepEqual(listed.body.costCodes.map((entry) => entry.code), ['5110', '5120', '5510', '5520', '5530', '5571', '5580'], 'the approved order codes; never every company code (5590 is not offered)');
-    assert.ok(listed.body.costCodes.every((entry) => entry.sources.includes('development_order')));
-    const order = (lines, header = label('5510')) => ({
-      type: 'S', supplierId: fixture.supplierId, supplierSnapshot: { id: fixture.supplierId, name: 'Grouping Contractor Ltd' },
-      developmentId: fixture.development.id, costRef: { developmentId: fixture.development.id, costCode: header }, title: 'Slice 7A split order',
-      items: lines.map(([code, amount]) => ({ description: `Works ${code}`, uom: 'item', qty: 1, rate: amount, amount, costCode: code })), vatRateDefault: 0,
-    });
-    const saved = [];
-    const post = async (body) => { const res = await request(app).post('/api/po').send(body); if (res.body?.poNumber) { created.pos.push(res.body.poNumber); saved.push(res.body.poNumber); } return res; };
-    // A split line on a code outside the development is refused with the onboarding route.
-    const outside = await post(order([[label('5510'), 1000], [label('5590'), 500]]));
-    assert.equal(outside.status, 409, JSON.stringify(outside.body));
-    assert.match(outside.body.message, /5590 is not yet part of this development.*CVR cost codes/);
-    // Established codes (label or bare form) are accepted.
-    const inside = await post(order([[label('5510'), 1000], ['5530', 500]]));
-    assert.equal(inside.status, 201, JSON.stringify(inside.body));
-    // Governed onboarding of a zero-budget code admits it.
-    await onboardCode(fixture.development.id, '5590');
-    const relisted = await request(app).get(`/api/po/development-cost-codes?developmentId=${encodeURIComponent(fixture.development.id)}`);
-    assert.deepEqual(relisted.body.costCodes.find((entry) => entry.code === '5590').sources, ['cvr_membership']);
-    const onboarded = await post(order([[label('5510'), 1000], [label('5590'), 500]]));
-    assert.equal(onboarded.status, 201, JSON.stringify(onboarded.body));
-    // An amendment is checked the same way.
-    const amended = await request(app).put(`/api/po/${inside.body.poNumber}`).send({ ...order([[label('5510'), 1000], ['1190', 500]]) });
-    assert.equal(amended.status, 409, JSON.stringify(amended.body));
-    // Single-code parity: an order wholly on its header code is unrestricted (initial establishment).
-    const fresh = await createDevelopment();
-    const single = await post({ ...order([[label('5520'), 750]], label('5520')), developmentId: fresh.id, costRef: { developmentId: fresh.id, costCode: label('5520') } });
-    assert.equal(single.status, 201, JSON.stringify(single.body));
-    assert.deepEqual((await request(app).get(`/api/po/development-cost-codes?developmentId=${encodeURIComponent(fresh.id)}`)).body.costCodes, [], 'a Draft order establishes nothing');
-  });
-
-  // ------------------------------------------------------------------ Slice 7A Codex P1: approval-time eligibility
-  // A new contractual multi-code commitment (new account or join) is approved only when its split
-  // codes are established in the development by evidence other than the order itself.
-  const { resolveForPo: resolveTermsForPo } = require('../services/subcontractTermsRepository');
-  const { establishedCodes: establishedFor } = require('../services/developmentEstablishedCostCodes');
-  const listedCodes = async (developmentId) => (await request(app).get(`/api/po/development-cost-codes?developmentId=${encodeURIComponent(developmentId)}`)).body.costCodes.map((entry) => entry.code);
-  // A Draft saved before the restriction existed (written directly, bypassing the save-time rule).
+  // ------------------------------------------------------------------ Procurement eligibility
+  // Product Owner decision, 7 December 2026 (supersedes the Slice 7A development-established
+  // restriction): the company cost-code master is the procurement authority. Any active, unique
+  // Company Cost Code of the tenant may be used on single- and multi-code orders, with no budget,
+  // CVR membership, previous order or onboarding prerequisite. An approved commitment is recognised
+  // in the development's CVR (zero original budget where an established Site Start Budget has no
+  // allowance; unestablished budget left unestablished); the budget authority is never written.
+  const { liveDocument: liveBudgetDocument } = require('../services/cvrDevelopmentBudgetSnapshot');
   async function rawDraft(po) {
     await pool.query('INSERT INTO purchase_orders (po_number, payload, client_id) VALUES ($1, $2, $3)', [po.poNumber, po, clientId]);
     created.pos.push(po.poNumber);
     return po;
   }
-  // Exactly what request-approval did before this correction: intent recorded, order Issued / Pending.
-  async function pendingBeforeRestriction(po, body = {}) {
-    await withTransaction(async (db) => {
-      await identity.recordSubmissionIntent(db, clientId, po, { actor: 'pre-7A submission', body, resolvedTerms: await resolveTermsForPo(clientId, po.poNumber, db) });
-      await db.query(`UPDATE purchase_orders SET payload = jsonb_set(jsonb_set(payload, '{status}', '"Issued"'), '{approval,status}', '"Pending"') WHERE client_id = $1 AND po_number = $2`, [clientId, po.poNumber]);
-    });
-  }
-  const approveOrder = (poNumber) => request(app).post(`/api/po/${poNumber}/approve`).send({ status: 'Approved', note: 'Slice 7A eligibility test' });
+  const approveOrder = (poNumber) => request(app).post(`/api/po/${poNumber}/approve`).send({ status: 'Approved', note: 'Procurement eligibility test' });
   async function commitmentEvidence(poNumber) {
     const one = async (sql) => Number((await pool.query(sql, [clientId, poNumber])).rows[0].n);
     const payload = (await pool.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, poNumber])).rows[0].payload;
@@ -1545,171 +1508,204 @@ if (!isDbConfigured()) {
       approvedHistory: (payload.approval?.history || []).filter((entry) => String(entry.action).toUpperCase() === 'APPROVED').length,
       governedPackages: await one('SELECT COUNT(*) n FROM packages WHERE client_id = $1 AND governing_po_number = $2'),
       memberships: await one('SELECT COUNT(*) n FROM package_contract_memberships WHERE client_id = $1 AND po_number = $2'),
-      packageOrders: await one('SELECT COUNT(*) n FROM package_purchase_orders WHERE client_id = $1 AND po_number = $2'),
       frozenLines: await one('SELECT COUNT(*) n FROM package_order_lines WHERE client_id = $1 AND po_number = $2'),
-      termsBindings: await one('SELECT COUNT(*) n FROM purchase_order_terms_bindings WHERE client_id = $1 AND po_number = $2'),
     };
   }
-  const nothingCommitted = { status: 'Issued', approval: 'Pending', approvedHistory: 0, governedPackages: 0, memberships: 0, packageOrders: 0, frozenLines: 0, termsBindings: 0 };
+  const nothingCommitted = { status: 'Issued', approval: 'Pending', approvedHistory: 0, governedPackages: 0, memberships: 0, frozenLines: 0 };
+  async function extraCode(code, { active = true, tenant = clientId, description = `Procurement test ${code}` } = {}) {
+    const { rows } = await pool.query('INSERT INTO cost_codes (client_id, code, description, is_active) VALUES ($1, $2, $3, $4) RETURNING id', [tenant, code, description, active]);
+    if (tenant === clientId) created.costCodes.push(rows[0].id);
+    return rows[0].id;
+  }
+  async function openingBudget(developmentId, amounts) {
+    const lines = [];
+    for (const [code, amount] of Object.entries(amounts)) lines.push({ costCodeId: await codeId(code), amount: amount.toFixed(2) });
+    const res = await request(app).post(`/api/developments/${developmentId}/budget-authority/events`).set('X-BuildLite-Client-Id', clientId)
+      .send({ eventType: 'opening_budget', effectiveDate: '2026-11-01', reference: 'SSB-PE', reason: 'Site Start Budget (procurement eligibility test)', idempotencyKey: `pe-${run}-${++sequence}`, lines });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+  }
+  const budgetFacts = async (developmentId) => (await pool.query(
+    `SELECT (SELECT COUNT(*) FROM development_budget_events WHERE client_id = $1 AND development_id = $2)::int events,
+            (SELECT COUNT(*) FROM development_budget_event_lines WHERE client_id = $1 AND development_id = $2)::int lines,
+            (SELECT COALESCE(SUM(signed_amount), 0) FROM development_budget_event_lines WHERE client_id = $1 AND development_id = $2)::numeric::text total`,
+    [clientId, developmentId])).rows[0];
+  // The governed CVR engine on real sources and the real live Development Budget Authority document
+  // (the document the Draft period live-evidence route passes), with no manual CVR inputs.
+  async function liveCvr(development) {
+    const ok = (value) => ({ loaded: true, ready: true, value });
+    const sources = {
+      development: ok({ id: development.id }), period: ok({ id: 'p-eligibility', periodKey: '2026-12', status: 'draft', version: 1 }),
+      inputs: ok([]), purchaseOrders: ok(await loadPurchaseOrdersForCvr(clientId, development.id)),
+      commercialEvents: ok(await listCommercialEvents(clientId, { developmentId: development.id })),
+      variationOrders: ok(await listVariationOrderAuthorityFacts(pool, clientId, { developmentId: development.id })),
+      certificates: ok([]), ledger: ok([]),
+    };
+    const developmentBudgetDocument = await liveBudgetDocument(pool, clientId, development.id);
+    const candidate = await buildCvrCloseCandidate({
+      clientId, developmentId: development.id, periodId: 'p-eligibility', loadSources: async () => ({ ok: true, sources }),
+      variationExposureDocument: { items: [] }, developmentBudgetDocument,
+      commercialHierarchyDocument: await require('../services/cvrCommercialHierarchySnapshot').liveDocument(pool, clientId),
+    });
+    assert.equal(candidate.ready, true, JSON.stringify(candidate.blockers || []));
+    return { budgetDocument: developmentBudgetDocument, rows: Object.fromEntries(candidate.snapshot.rows.map((row) => [row.costCodeKey, row])) };
+  }
+  const pick = (row) => row && { committed: row.committed, originalBudget: row.originalBudget, currentBudget: row.currentBudget };
 
-  test('Slice 7A Codex P1 reproduction: a pre-existing multi-code Draft with unestablished 5590 cannot become an approved contractual commitment; onboarding then approves it', async () => {
-    const fixture = await groundworks(); // seven established codes (TEST-002 governing order), 5590 excluded
-    assert.deepEqual(await listedCodes(fixture.development.id), ['5110', '5120', '5510', '5520', '5530', '5571', '5580']);
-    const po = await rawDraft(draftPo({ development: fixture.development, supplierId: fixture.supplierId, lines: [{ costCode: label('5510'), amount: 20000, description: 'Roads extension' }, { costCode: label('5590'), amount: 8000, description: 'Attenuation tank' }] }));
-    // Other unapproved evidence cannot establish 5590: a Draft and a pending order wholly on 5590.
-    await rawDraft(draftPo({ development: fixture.development, supplierId: fixture.supplierId, lines: [{ costCode: label('5590'), amount: 500 }] }));
-    const otherPending = await rawDraft(draftPo({ development: fixture.development, supplierId: fixture.supplierId, lines: [{ costCode: label('5590'), amount: 700 }] }));
-    await pendingBeforeRestriction(otherPending);
+  test('PO decision 7 Dec: any active company code may be saved on single- and multi-code orders; no development prerequisite; invalid codes refused', async () => {
+    const fixture = await groundworks(); // 5590 is an active company code outside this development
+    const order = (development, lines, header = lines[0][0]) => ({
+      type: 'S', supplierId: fixture.supplierId, supplierSnapshot: { id: fixture.supplierId, name: 'Grouping Contractor Ltd' },
+      developmentId: development.id, costRef: { developmentId: development.id, costCode: header }, title: 'Procurement eligibility order',
+      items: lines.map(([code, amount]) => ({ description: `Works ${code}`, uom: 'item', qty: 1, rate: amount, amount, costCode: code })), vatRateDefault: 0,
+    });
+    const post = async (body) => { const res = await request(app).post('/api/po').send(body); if (res.body?.poNumber) created.pos.push(res.body.poNumber); return res; };
+    // Established development, code absent from it: accepted, with no onboarding.
+    const absent = await post(order(fixture.development, [[label('5510'), 1000], [label('5590'), 500]]));
+    assert.equal(absent.status, 201, JSON.stringify(absent.body));
+    assert.deepEqual(absent.body.items.map((item) => item.costCode), [label('5510'), label('5590')]);
+    // A development with no budget, CVR or orders: multi- and single-code orders accepted.
+    const blank = await createDevelopment();
+    const multi = await post(order(blank, [[label('5520'), 750], ['5590', 250]]));
+    assert.equal(multi.status, 201, JSON.stringify(multi.body));
+    const single = await post(order(blank, [[label('5590'), 300]]));
+    assert.equal(single.status, 201, JSON.stringify(single.body));
+    assert.equal((await pool.query('SELECT COUNT(*)::int n FROM cvr_periods WHERE client_id = $1 AND development_id = $2', [clientId, blank.id])).rows[0].n, 0, 'no CVR membership was created');
+    assert.deepEqual(await budgetFacts(blank.id), { events: 0, lines: 0, total: '0' }, 'no budget was manufactured');
+    // Active-code validation, canonical identity and tenant isolation are preserved.
+    const missing = await post(order(fixture.development, [[label('5510'), 1000], ['9999 — Not a company code', 500]]));
+    assert.equal(missing.status, 409, JSON.stringify(missing.body));
+    assert.match(missing.body.message, /9999 is not in Company Cost Codes\. Choose an active Company Cost Code.*Nothing has been saved/);
+    await extraCode(`PEIN${run}`, { active: false });
+    const inactive = await post(order(fixture.development, [[label('5510'), 1000], [`PEIN${run}`, 500]]));
+    assert.equal(inactive.status, 409, JSON.stringify(inactive.body));
+    assert.match(inactive.body.message, new RegExp(`pein${run.toLowerCase()} is inactive in Company Cost Codes`));
+    const foreignId = await extraCode(`PEOT${run}`, { tenant: otherTenantId });
+    try {
+      const foreign = await post(order(fixture.development, [[label('5510'), 1000], [`PEOT${run}`, 500]]));
+      assert.equal(foreign.status, 409, 'another tenant\'s code is not a company code here');
+      assert.match(foreign.body.message, new RegExp(`peot${run.toLowerCase()} is not in Company Cost Codes`));
+    } finally { await pool.query('DELETE FROM cost_codes WHERE id = $1', [foreignId]); }
+    // An amendment is validated the same way.
+    const amended = await request(app).put(`/api/po/${absent.body.poNumber}`).send(order(fixture.development, [[label('5510'), 1000], ['9999', 500]]));
+    assert.equal(amended.status, 409, JSON.stringify(amended.body));
+    assert.deepEqual(stripCodes((await pool.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, absent.body.poNumber])).rows[0].payload), [label('5510'), label('5590')]);
+  });
+  const stripCodes = (payload) => payload.items.map((item) => item.costCode);
 
-    // Codex path 1: the order already pending approval when the restriction arrived.
-    await pendingBeforeRestriction(po);
-    const refused = await approveOrder(po.poNumber);
-    const after = await commitmentEvidence(po.poNumber);
-    const listedAfter = await listedCodes(fixture.development.id);
-    console.log('S7A-P1 reproduction', JSON.stringify({ approveStatus: refused.status, reason: refused.body.reason, contractPackage: refused.body.contractPackage || null, evidence: after, established5590: listedAfter.includes('5590') }));
-    assert.equal(refused.status, 409, JSON.stringify(refused.body));
-    assert.equal(refused.body.reason, 'cost-code-onboarding-required');
-    assert.deepEqual(refused.body.detail, { costCodes: ['5590'] });
-    assert.match(refused.body.message, /5590 is not yet part of this development\. Add it to the development's CVR cost codes \(governed onboarding\).*has not been approved: no package, membership or commitment was recorded/);
-    assert.deepEqual(after, nothingCommitted, 'no approved PO, package, membership, frozen lines, terms binding or approval history');
-    assert.equal(listedAfter.includes('5590'), false, '5590 remains unestablished');
+  test('PO closeout 7 Dec: Multiple cost codes are saved only on contractual subcontract orders; materials, plant and legacy-route orders are refused, single-code unchanged', async () => {
+    await setActivation(true);
+    const development = await createDevelopment();
+    const supplierId = await createSupplier();
+    const order = (type, lines) => ({ type, supplierId, supplierSnapshot: { id: supplierId, name: 'Grouping Contractor Ltd' }, developmentId: development.id,
+      costRef: { developmentId: development.id, costCode: lines[0][0] }, title: 'Allocation mode order', vatRateDefault: 0,
+      items: lines.map(([code, amount]) => ({ description: `Works ${code}`, uom: 'item', qty: 1, rate: amount, amount, costCode: code })) });
+    const post = async (body) => { const res = await request(app).post('/api/po').send(body); if (res.body?.poNumber) created.pos.push(res.body.poNumber); return res; };
+    const split = [[label('5510'), 1000], [label('5520'), 500]];
+    for (const type of ['M', 'P']) {
+      const refused = await post(order(type, split));
+      assert.equal(refused.status, 409, `${type}: ${JSON.stringify(refused.body)}`);
+      assert.match(refused.body.message, /only on contractual subcontract orders.*Nothing has been saved/);
+      assert.equal((await post(order(type, [[label('5510'), 1000], [label('5510'), 500]]))).status, 201, `${type} single-code multi-line unchanged`);
+    }
+    const contractual = await post(order('S', split));
+    assert.equal(contractual.status, 201, JSON.stringify(contractual.body));
+    await setActivation(false);
+    try {
+      const legacySave = await post(order('S', split));
+      assert.equal(legacySave.status, 409, JSON.stringify(legacySave.body));
+      // An existing split draft is not collapsed: amending it while it cannot be carried is refused.
+      const amend = await request(app).put(`/api/po/${contractual.body.poNumber}`).send(order('S', split));
+      assert.equal(amend.status, 409, JSON.stringify(amend.body));
+      assert.deepEqual(stripCodes((await pool.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, contractual.body.poNumber])).rows[0].payload), [label('5510'), label('5520')]);
+    } finally { await setActivation(true); }
+  });
 
-    // The candidate cannot satisfy its own check: marked Approved inside a transaction, it would
-    // list 5590 as established; the approval check excludes its own evidence.
-    await withTransaction(async (db) => {
-      await db.query(`UPDATE purchase_orders SET payload = jsonb_set(jsonb_set(payload, '{status}', '"Approved"'), '{approval,status}', '"Approved"') WHERE client_id = $1 AND po_number = $2`, [clientId, po.poNumber]);
-      assert.ok((await establishedFor(db, clientId, fixture.development.id)).some((entry) => entry.code === '5590'), 'its own approved evidence would establish 5590');
-      assert.equal((await establishedFor(db, clientId, fixture.development.id, { excludePoNumber: po.poNumber })).some((entry) => entry.code === '5590'), false);
-      const record = await db.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, po.poNumber]);
-      const intent = await identity.loadIntent(db, clientId, po.poNumber);
-      await assert.rejects(identity.approveContractPackage(db, clientId, record.rows[0].payload, { actor: 'slice-7a', intent }), (error) => error.status === 409 && error.reason === 'cost-code-onboarding-required');
-      throw Object.assign(new Error('rollback'), { rollback: true });
-    }).catch((error) => { if (!error.rollback) throw error; });
-    assert.deepEqual(await commitmentEvidence(po.poNumber), nothingCommitted);
+  test('PO decision 7 Dec: an approved multi-code commitment on codes outside the Site Start Budget is recognised in the CVR at zero original budget; the locked benchmark is unchanged', async () => {
+    await setActivation(true);
+    const development = await createDevelopment();
+    const supplierId = await createSupplier();
+    await bindDefaultTerms(development.id);
+    await openingBudget(development.id, { 5510: 100000, 5520: 50000 });
+    const budgetBefore = await budgetFacts(development.id);
+    assert.deepEqual(budgetBefore, { events: 1, lines: 2, total: '150000.00' });
+    const before = await liveCvr(development);
+    assert.deepEqual(pick(before.rows['5510']), { committed: 0, originalBudget: 100000, currentBudget: 100000 });
+    assert.equal(before.rows['5590'], undefined);
 
-    // Codex path 2: a fresh submission of an ineligible order is refused early and stays Draft.
-    const draft = await rawDraft(draftPo({ development: fixture.development, supplierId: fixture.supplierId, lines: [{ costCode: label('5520'), amount: 1000 }, { costCode: label('5590'), amount: 300 }] }));
-    const early = await request(app).post(`/api/po/${draft.poNumber}/request-approval`).send({});
-    assert.equal(early.status, 409, JSON.stringify(early.body));
-    assert.equal(early.body.reason, 'cost-code-onboarding-required');
-    assert.match(early.body.message, /5590 .*governed onboarding.*has not been sent for approval/);
-    const draftRow = (await pool.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, draft.poNumber])).rows[0].payload;
-    assert.equal(draftRow.status, 'Draft');
-    assert.equal((await identity.loadIntent(pool, clientId, draft.poNumber)), null, 'no submission intent left behind');
-
-    // Governed onboarding of the zero-budget code, then the same pending order approves.
-    await onboardCode(fixture.development.id, '5590');
+    const po = await rawDraft(draftPo({ development, supplierId, lines: [{ costCode: label('5510'), amount: 20000, description: 'Roads' }, { costCode: label('5590'), amount: 8000, description: 'Attenuation tank' }] }));
+    const submitted = await request(app).post(`/api/po/${po.poNumber}/request-approval`).send({});
+    assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
     const approved = await approveOrder(po.poNumber);
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
     created.packages.push(approved.body.contractPackage.packageId);
-    assert.equal(approved.body.contractPackage.role, 'governing');
-    assert.notEqual(approved.body.contractPackage.packageId, fixture.packageId, 'an unjoined order forms its own account');
-    // Replay of the completed approval returns it unchanged and records nothing further.
-    const replay = await approveOrder(po.poNumber);
-    assert.equal(replay.status, 200);
-    const once = await commitmentEvidence(po.poNumber);
-    assert.deepEqual({ status: once.status, approvedHistory: once.approvedHistory, governedPackages: once.governedPackages, memberships: once.memberships }, { status: 'Approved', approvedHistory: 1, governedPackages: 1, memberships: 1 });
-    // The pre-existing ineligible pending order elsewhere is unaffected (still pending, not approved).
-    assert.equal((await commitmentEvidence(otherPending.poNumber)).status, 'Issued');
+    const frozen = (await pool.query('SELECT cost_code_key, net_value FROM package_order_lines WHERE client_id = $1 AND po_number = $2 ORDER BY line_number', [clientId, po.poNumber])).rows
+      .map((row) => [row.cost_code_key, Number(row.net_value)]);
+    assert.deepEqual(frozen, [['5510', 20000], ['5590', 8000]], 'canonical frozen order lines');
+
+    const after = await liveCvr(development);
+    console.log('PE-CVR with Site Start Budget', JSON.stringify({ 5510: pick(after.rows['5510']), 5520: pick(after.rows['5520']), 5590: pick(after.rows['5590']) }));
+    assert.deepEqual(pick(after.rows['5510']), { committed: 20000, originalBudget: 100000, currentBudget: 100000 });
+    assert.deepEqual(pick(after.rows['5520']), { committed: 0, originalBudget: 50000, currentBudget: 50000 });
+    assert.deepEqual(pick(after.rows['5590']), { committed: 8000, originalBudget: 0, currentBudget: 0 }, 'recognised at zero original budget');
+    assert.deepEqual(await budgetFacts(development.id), budgetBefore, 'the Site Start Budget benchmark is not modified');
+    assert.equal(after.budgetDocument.positions.some((position) => position.costCode === '5590'), false);
+    // PO closeout 7 Dec: a row recognised only through the commitment takes the company master
+    // description; a budget row keeps its budget description. Financial values are unchanged above.
+    assert.equal(after.rows['5590'].description, 'Attenuation');
+    assert.equal(after.rows['5510'].description, before.rows['5510'].description);
+    assert.ok(after.rows['5510'].description);
   });
 
-  test('Slice 7A Codex P1: joins, eligibility changes, single-code establishment, legacy, history and isolation', async () => {
-    const fixture = await groundworks();
-    const dev = fixture.development;
-    const joinBody = { contractPackage: { joinPackageId: fixture.packageId, reason: 'Additional groundworks scope' } };
-    const membershipCount = async () => Number((await pool.query('SELECT COUNT(*) n FROM package_contract_memberships WHERE client_id = $1 AND package_id = $2', [clientId, fixture.packageId])).rows[0].n);
-    assert.equal(await membershipCount(), 1);
+  test('PO decision 7 Dec: with no development budget a multi-code commitment is recognised and the budget stays unestablished; approval revalidates active codes', async () => {
+    await setActivation(true);
+    const development = await createDevelopment();
+    const supplierId = await createSupplier();
+    await bindDefaultTerms(development.id);
+    const po = await rawDraft(draftPo({ development, supplierId, lines: [{ costCode: label('5520'), amount: 1200 }, { costCode: '5590', amount: 300 }] }));
+    assert.equal((await request(app).post(`/api/po/${po.poNumber}/request-approval`).send({})).status, 200);
+    const approved = await approveOrder(po.poNumber);
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    created.packages.push(approved.body.contractPackage.packageId);
+    const cvrNow = await liveCvr(development);
+    console.log('PE-CVR without budget', JSON.stringify({ budgetDocument: cvrNow.budgetDocument, 5520: pick(cvrNow.rows['5520']), 5590: pick(cvrNow.rows['5590']) }));
+    assert.equal(cvrNow.budgetDocument, null, 'no Development Budget Authority exists');
+    assert.deepEqual(pick(cvrNow.rows['5520']), { committed: 1200, originalBudget: null, currentBudget: null });
+    assert.deepEqual(pick(cvrNow.rows['5590']), { committed: 300, originalBudget: null, currentBudget: null }, 'unestablished, not an approved zero budget');
+    assert.deepEqual(await budgetFacts(development.id), { events: 0, lines: 0, total: '0' });
 
-    // Joining with an unestablished code: refused at submission; a pre-restriction pending join is
-    // refused at approval with no membership added.
-    const badJoin = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5580'), amount: 4000 }, { costCode: label('5590'), amount: 1000 }] }));
-    const badSubmit = await request(app).post(`/api/po/${badJoin.poNumber}/request-approval`).send(joinBody);
-    assert.equal(badSubmit.status, 409, JSON.stringify(badSubmit.body));
-    assert.equal(badSubmit.body.reason, 'cost-code-onboarding-required');
-    await pendingBeforeRestriction(badJoin, joinBody);
-    const badApprove = await approveOrder(badJoin.poNumber);
-    assert.equal(badApprove.status, 409, JSON.stringify(badApprove.body));
-    assert.equal(badApprove.body.reason, 'cost-code-onboarding-required');
-    assert.deepEqual(await commitmentEvidence(badJoin.poNumber), nothingCommitted);
-    assert.equal(await membershipCount(), 1, 'no membership was added to the account');
+    // A code deactivated between submission and approval is refused at approval by the existing canonical
+    // attribution gate (its reason keeps precedence); nothing recorded.
+    await extraCode(`PEAP${run}`);
+    const later = await rawDraft(draftPo({ development, supplierId, lines: [{ costCode: label('5520'), amount: 500 }, { costCode: `PEAP${run}`, amount: 100 }] }));
+    assert.equal((await request(app).post(`/api/po/${later.poNumber}/request-approval`).send({})).status, 200);
+    await pool.query('UPDATE cost_codes SET is_active = false WHERE client_id = $1 AND code = $2', [clientId, `PEAP${run}`]);
+    const refused = await approveOrder(later.poNumber);
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.reason, 'order-lines-not-attributable');
+    assert.deepEqual(await commitmentEvidence(later.poNumber), nothingCommitted);
 
-    // Joining with established codes is unchanged.
-    const goodJoin = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5580'), amount: 60000 }, { costCode: label('5571'), amount: 15000 }] }));
-    assert.equal((await request(app).post(`/api/po/${goodJoin.poNumber}/request-approval`).send(joinBody)).status, 200);
-    const joined = await approveOrder(goodJoin.poNumber);
-    assert.equal(joined.status, 200, JSON.stringify(joined.body));
-    assert.equal(joined.body.contractPackage.role, 'joined');
-    assert.equal(joined.body.contractPackage.packageId, fixture.packageId);
-    assert.equal(await membershipCount(), 2);
-
-    // A new contractual account on established codes is unchanged.
-    const fresh = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5110'), amount: 9000 }, { costCode: '5120', amount: 1000 }] }));
-    assert.equal((await request(app).post(`/api/po/${fresh.poNumber}/request-approval`).send({})).status, 200);
-    const freshApproved = await approveOrder(fresh.poNumber);
-    assert.equal(freshApproved.status, 200, JSON.stringify(freshApproved.body));
-    created.packages.push(freshApproved.body.contractPackage.packageId);
-
-    // Eligibility withdrawn between submission and approval: approval revalidates.
-    await onboardCode(dev.id, '5590');
-    const changing = await rawDraft(draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5530'), amount: 2000 }, { costCode: label('5590'), amount: 2500 }] }));
-    assert.equal((await request(app).post(`/api/po/${changing.poNumber}/request-approval`).send({})).status, 200, 'eligible at submission');
-    await pool.query(`DELETE FROM cvr_cost_code_inputs WHERE client_id = $1 AND cost_code_key = '5590' AND period_id IN (SELECT id FROM cvr_periods WHERE client_id = $1 AND development_id = $2)`, [clientId, dev.id]);
-    const withdrawn = await approveOrder(changing.poNumber);
-    assert.equal(withdrawn.status, 409, JSON.stringify(withdrawn.body));
-    assert.deepEqual(await commitmentEvidence(changing.poNumber), nothingCommitted);
-
-    // Development and tenant isolation: 5590 established in another development, or an approved
-    // order of another tenant naming this development, does not establish it here.
-    const elsewhere = await createDevelopment();
-    await onboardCode(elsewhere.id, '5590');
-    const foreign = { ...draftPo({ development: dev, supplierId: fixture.supplierId, lines: [{ costCode: label('5590'), amount: 100 }] }), status: 'Approved', approval: { status: 'Approved', history: [] } };
-    await pool.query('INSERT INTO purchase_orders (po_number, payload, client_id) VALUES ($1, $2, $3)', [foreign.poNumber, foreign, otherTenantId]);
-    try {
-      assert.equal((await listedCodes(dev.id)).includes('5590'), false);
-      const isolated = await approveOrder(changing.poNumber);
-      assert.equal(isolated.status, 409, JSON.stringify(isolated.body));
-    } finally {
-      await pool.query('DELETE FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [otherTenantId, foreign.poNumber]);
-    }
-
-    // Ordinary single-code initial establishment (new development, nothing established) is unchanged.
-    const blank = await createDevelopment();
-    await bindDefaultTerms(blank.id);
-    const single = await rawDraft(draftPo({ development: blank, supplierId: fixture.supplierId, lines: [{ costCode: label('5520'), amount: 12000 }] }));
-    assert.equal((await request(app).post(`/api/po/${single.poNumber}/request-approval`).send({})).status, 200);
-    const singleApproved = await approveOrder(single.poNumber);
-    assert.equal(singleApproved.status, 200, JSON.stringify(singleApproved.body));
-    created.packages.push(singleApproved.body.contractPackage.packageId);
-    assert.deepEqual(await listedCodes(blank.id), ['5520'], 'the approved single-code order establishes its code');
-
-    // Historical approved evidence is unchanged: an order approved before the rule keeps its status,
-    // payload and evidential effect, and a replayed approval returns it unchanged.
-    const historicDev = await createDevelopment();
-    const historic = { ...draftPo({ development: historicDev, supplierId: fixture.supplierId, lines: [{ costCode: label('5510'), amount: 3000 }, { costCode: label('5590'), amount: 900 }] }), status: 'Approved', approval: { status: 'Approved', history: [{ action: 'APPROVED', by: 'pre-7A', at: '2026-11-01T00:00:00.000Z' }] } };
-    await rawDraft(historic);
-    const historicReplay = await approveOrder(historic.poNumber);
-    assert.equal(historicReplay.status, 200, JSON.stringify(historicReplay.body));
-    const stored = (await pool.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, historic.poNumber])).rows[0].payload;
-    assert.deepEqual(stored.items.map((item) => item.costCode), [label('5510'), label('5590')]);
-    assert.equal(stored.status, 'Approved');
-    assert.deepEqual(await listedCodes(historicDev.id), ['5510', '5590'], 'historical approved evidence is not invalidated');
-
-    // Legacy approval compatibility: with activation off a multi-code subcontract order keeps the
-    // existing legacy route (no contractual commitment is formed), as before this correction.
+    // PO closeout 7 Dec: with activation off the legacy route commits the whole order to its header
+    // code, so a multi-code subcontract order is refused at submission; the draft is kept unchanged.
     await setActivation(false);
     const legacyDev = await createDevelopment();
-    const legacy = await rawDraft(draftPo({ development: legacyDev, supplierId: fixture.supplierId, lines: [{ costCode: label('5510'), amount: 1000 }, { costCode: label('5590'), amount: 500 }] }));
-    assert.equal((await request(app).post(`/api/po/${legacy.poNumber}/request-approval`).send({})).status, 200);
-    const legacyApproved = await approveOrder(legacy.poNumber);
-    assert.equal(legacyApproved.status, 200, JSON.stringify(legacyApproved.body));
-    assert.equal(legacyApproved.body.contractPackage, undefined);
-    const legacyPackages = (await pool.query('SELECT p.id, p.identity_basis FROM package_purchase_orders m JOIN packages p ON p.id = m.package_id WHERE m.client_id = $1 AND m.po_number = $2', [clientId, legacy.poNumber])).rows;
-    created.packages.push(...legacyPackages.map((row) => row.id));
-    assert.ok(legacyPackages.length >= 1);
-    assert.ok(legacyPackages.every((row) => row.identity_basis === 'legacy_cost_code'));
+    const legacy = await rawDraft(draftPo({ development: legacyDev, supplierId, lines: [{ costCode: label('5510'), amount: 1000 }, { costCode: label('5590'), amount: 500 }] }));
+    const legacySubmit = await request(app).post(`/api/po/${legacy.poNumber}/request-approval`).send({});
+    assert.equal(legacySubmit.status, 409, JSON.stringify(legacySubmit.body));
+    assert.equal(legacySubmit.body.reason, 'multi-code-not-supported');
+    const legacyRow = (await pool.query('SELECT payload FROM purchase_orders WHERE client_id = $1 AND po_number = $2', [clientId, legacy.poNumber])).rows[0].payload;
+    assert.equal(legacyRow.status, legacy.status);
+    assert.deepEqual(stripCodes(legacyRow), [label('5510'), label('5590')], 'not collapsed');
+    // A split order already pending on the legacy route (submitted before this rule) is not approved
+    // into header-code attribution; it can still be rejected and amended. Nothing is rewritten.
+    const pending = await rawDraft({ ...draftPo({ development: legacyDev, supplierId, lines: [{ costCode: label('5510'), amount: 700 }, { costCode: label('5590'), amount: 300 }] }), status: 'Issued', approval: { status: 'Pending', history: [] } });
+    const pendingApprove = await approveOrder(pending.poNumber);
+    assert.equal(pendingApprove.status, 409, JSON.stringify(pendingApprove.body));
+    assert.equal(pendingApprove.body.reason, 'multi-code-not-supported');
+    assert.deepEqual(await commitmentEvidence(pending.poNumber), nothingCommitted);
+    const rejected = await request(app).post(`/api/po/${pending.poNumber}/approve`).send({ status: 'Rejected', note: 'Amend to a single cost code' });
+    assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
     await setActivation(true);
   });
-
 
   // ------------------------------------------------------------------ PO-001 Slice 7B
   // Workflow completion and release readiness: governed activation (S24), recovery attribution,
