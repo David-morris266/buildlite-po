@@ -14021,3 +14021,13 @@
 .po-mixed__remaining .po-data-table td {
   vertical-align: middle;
 }
+
+/* Valhalla UAT (S0019): % and exact £ assessment side by side for percentage items */
+.po-cert-items__entry-controls--dual {
+  flex-wrap: nowrap;
+}
+
+.po-cert-items__input--money {
+  width: 7.5rem;
+  text-align: right;
+}

@@ -12,7 +12,7 @@
  * progress, valuation basis and rounding version. It is never substituted.
  */
 
-import { applyCumulativeEntitlement, calculateCertificateCellValues, roundMoney, sumPreviousApprovedProgress } from './paymentCertificateCalculations';
+import { applyCumulativeEntitlement, calculateCertificateCellValues, isAssessmentCell, roundMoney, sumPreviousApprovedProgress } from './paymentCertificateCalculations';
 import { buildStableCellId, normalizePlotKey, normalizeStageKey } from './paymentCertificateCellIdentity';
 
 export const EVIDENCE = { trusted: 'trusted', unavailable: 'unavailable', contradictory: 'contradictory' };
@@ -49,7 +49,8 @@ function reconciles(cells, grossPence) {
 
 const fingerprint = (certificate) => JSON.stringify([String(certificate?.status || ''), pence(lockedMatrixGross(certificate)),
   frozenCells(certificate).map((cell) => [cellIdentity(cell), pence(cell?.thisCertificateValue), Number(cell?.thisCertificatePct), String(cell?.correctionReason || ''),
-    ...(cell?.thisCertificateQuantity != null ? [Number(cell.thisCertificateQuantity)] : [])])]);
+    ...(cell?.thisCertificateQuantity != null ? [Number(cell.thisCertificateQuantity)] : []),
+    ...(cell?.cumulativeAssessmentPence != null ? [Number(cell.cumulativeAssessmentPence)] : [])])]);
 
 function grouped(priorCertificates) {
   const groups = new Map();
@@ -75,6 +76,7 @@ function progressEntry(progress, plotKey, stageKey) {
 }
 function progressMoved(progress, plotKey, stageKey, quantity) {
   const entry = progressEntry(progress, plotKey, stageKey);
+  if (!quantity && entry?.cumulativeAssessmentPence != null && entry.cumulativeAssessmentPence !== '') return true;
   const value = Number(quantity ? entry?.thisCertificateQuantity : entry?.thisCertificatePct);
   return Number.isFinite(value) && value !== 0;
 }
@@ -95,6 +97,8 @@ export function priorCertifiedEvidence(priorCertificates, plotKey, stageKey, { q
   const quantities = [];
   let certifiedPence = 0;
   let basisChangedFrom = null;
+  let lastCumulativePence = 0;
+  let lastCalculationBasis = null;
   const mentions = (certificate) => frozenCells(certificate).some((cell) => sameIdentity(cell, plotKey, stageKey))
     || progressMoved(certificate?.progress, plotKey, stageKey, quantity);
 
@@ -140,6 +144,18 @@ export function priorCertifiedEvidence(priorCertificates, plotKey, stageKey, { q
     if (basisRaw == null || !Number.isFinite(Number(basisRaw))) {
       return untrusted(EVIDENCE.unavailable, number, `${label} does not record the ${quantity ? 'rate' : 'contract value'} this work was certified against`);
     }
+    if (isAssessmentCell(cell)) {
+      // Valhalla UAT (S0019): verified from its frozen pence, never from its indicative %.
+      const assessment = Number(cell.cumulativeAssessmentPence);
+      if (quantity || cell.basis !== 'percent') return untrusted(EVIDENCE.contradictory, number, `${label} valued this work by a different method`);
+      if (!Number.isSafeInteger(assessment) || exactPence(cell.certifiedToDateValue) !== assessment) {
+        return untrusted(EVIDENCE.contradictory, number, `${label} holds a malformed frozen assessment for this work`);
+      }
+      if (assessment - certifiedPence !== valuePence) {
+        return untrusted(EVIDENCE.contradictory, number,
+          `the frozen value of ${formatPounds(valuePence)} on ${label} is not supported by its frozen cumulative assessment and earlier certified values (${formatPounds(assessment - certifiedPence)} expected)`);
+      }
+    } else {
     let engine;
     if (quantity) {
       const previous = sumQuantities(quantities);
@@ -162,14 +178,17 @@ export function priorCertifiedEvidence(priorCertificates, plotKey, stageKey, { q
       return untrusted(EVIDENCE.contradictory, number,
         `the frozen value of ${formatPounds(valuePence)} on ${label} is not supported by its recorded progress, valuation basis and earlier certified values (${formatPounds(expectedPence)} expected)`);
     }
+    }
     certifiedPence += valuePence;
+    lastCumulativePence = exactPence(cell.certifiedToDateValue);
+    lastCalculationBasis = cell.calculationBasis || null;
     if (quantity) quantities.push(movement); else pcts.push(movement);
     const cellBasis = quantity ? Number(basisRaw) : pence(roundMoney(Number(basisRaw)));
     if (valuePence !== 0 && cellBasis !== currentBasis) {
       basisChangedFrom = { certificateNumber: number, value: quantity ? cellBasis : cellBasis / 100 };
     }
   }
-  return { status: EVIDENCE.trusted, previousCertifiedValue: certifiedPence / 100, basisChangedFrom };
+  return { status: EVIDENCE.trusted, previousCertifiedValue: certifiedPence / 100, basisChangedFrom, lastCumulativePence, lastCalculationBasis };
 }
 
 export function evidenceMessage(evidence) {

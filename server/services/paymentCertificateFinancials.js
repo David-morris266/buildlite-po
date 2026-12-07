@@ -10,7 +10,10 @@ const {
 } = require("./paymentCertificateConstants");
 const {
   applyCumulativeEntitlement,
+  calculateAssessmentCellValues,
   calculateCertificateCellValues,
+  isAssessmentCell,
+  validateAssessmentPence,
   CURRENT_ROUNDING_VERSION,
   normalizePct,
   ROUNDING_VERSIONS,
@@ -103,6 +106,15 @@ function progressEntryForCell(progress, plotKey, stageKey) {
 function progressPctForCell(progress, plotKey, stageKey) {
   const entry = progressEntryForCell(progress, plotKey, stageKey);
   return entry ? normalizePct(entry.thisCertificatePct) : 0;
+}
+
+// Valhalla UAT (S0019): the QS's cumulative monetary assessment for a percentage-valued
+// non-plot item, as exact integer pence; null when the entry records a percentage instead.
+function progressAssessmentForCell(progress, plotKey, stageKey) {
+  const entry = progressEntryForCell(progress, plotKey, stageKey);
+  if (entry?.cumulativeAssessmentPence == null || entry.cumulativeAssessmentPence === '') return null;
+  const pence = Number(entry.cumulativeAssessmentPence);
+  return Number.isSafeInteger(pence) ? pence : NaN;
 }
 
 // PO-001 Slice 2: the QS reason recorded with a negative (correction) movement.
@@ -210,9 +222,14 @@ function priorCertifiedEvidence(lockedCertificates, plotKey, stageKey, { quantit
   let certifiedPence = 0;
   let basisChangedFrom = null;
   let everCertified = false;
+  // The last frozen cumulative for the identity (the opening position of a monetary
+  // assessment) and the calculation basis it was frozen under.
+  let lastCumulativePence = 0;
+  let lastCalculationBasis = null;
   const mentions = (certificate) =>
     (Array.isArray(certificate?.valuationSnapshot?.cells) ? certificate.valuationSnapshot.cells : []).some((cell) => sameIdentity(cell, plotKey, stageKey))
-    || Boolean(quantity ? progressQuantityForCell(certificate?.progress, plotKey, stageKey) : progressPctForCell(certificate?.progress, plotKey, stageKey));
+    || Boolean(quantity ? progressQuantityForCell(certificate?.progress, plotKey, stageKey) : progressPctForCell(certificate?.progress, plotKey, stageKey))
+    || (!quantity && progressAssessmentForCell(certificate?.progress, plotKey, stageKey) != null);
 
   for (const { number, variants, conflicting } of groupedPriorEvidence(lockedCertificates)) {
     if (!variants.some(mentions)) continue;
@@ -260,6 +277,22 @@ function priorCertifiedEvidence(lockedCertificates, plotKey, stageKey, { quantit
     if (cellBasisRaw == null || !Number.isFinite(Number(cellBasisRaw))) {
       return untrusted(EVIDENCE.unavailable, number, `${label} does not record the ${quantity ? "rate" : "contract value"} this work was certified against`);
     }
+    if (isAssessmentCell(cell)) {
+      // A cumulative monetary assessment is verified from its own frozen pence and the
+      // actual value certified before it, never recalculated from its indicative percentage.
+      const assessment = Number(cell.cumulativeAssessmentPence);
+      if (quantity || cell.basis !== measured.BASES.percent) {
+        return untrusted(EVIDENCE.contradictory, number, `${label} valued this work by a different method`);
+      }
+      if (!Number.isSafeInteger(assessment) || exactPence(cell.certifiedToDateValue) !== assessment) {
+        return untrusted(EVIDENCE.contradictory, number, `${label} holds a malformed frozen assessment for this work`);
+      }
+      const expectedPence = assessment - certifiedPence;
+      if (expectedPence !== valuePence) {
+        return untrusted(EVIDENCE.contradictory, number,
+          `the frozen value of ${formatPounds(valuePence)} on ${label} is not supported by its frozen cumulative assessment and earlier certified values (${formatPounds(expectedPence)} expected)`);
+      }
+    } else {
     const engine = quantity
       ? measured.calculateQuantityCellValues({
         previousQuantity: measured.sumPreviousQuantity(quantities), thisCertificateQuantity: movement,
@@ -274,7 +307,10 @@ function priorCertifiedEvidence(lockedCertificates, plotKey, stageKey, { quantit
       return untrusted(EVIDENCE.contradictory, number,
         `the frozen value of ${formatPounds(valuePence)} on ${label} is not supported by its recorded progress, valuation basis and earlier certified values (${formatPounds(expectedPence)} expected)`);
     }
+    }
     certifiedPence += valuePence;
+    lastCumulativePence = exactPence(cell.certifiedToDateValue);
+    lastCalculationBasis = cell.calculationBasis || null;
     if (movement !== 0 || valuePence !== 0) everCertified = true;
     if (quantity) quantities.push(movement); else pcts.push(movement);
     const cellBasis = quantity ? Number(cellBasisRaw) : Math.round(roundMoney(Number(cellBasisRaw)) * 100);
@@ -282,7 +318,7 @@ function priorCertifiedEvidence(lockedCertificates, plotKey, stageKey, { quantit
       basisChangedFrom = { certificateNumber: number, value: quantity ? cellBasis : cellBasis / 100 };
     }
   }
-  return { status: EVIDENCE.trusted, previousCertifiedValue: certifiedPence / 100, basisChangedFrom, everCertified };
+  return { status: EVIDENCE.trusted, previousCertifiedValue: certifiedPence / 100, basisChangedFrom, everCertified, lastCumulativePence, lastCalculationBasis };
 }
 
 function evidenceMessage(evidence) {
@@ -522,8 +558,8 @@ function buildLiveValuation({
       : { contractValue: roundMoney(indexedCell.contractValue) });
     const trusted = evidence.status === EVIDENCE.trusted;
     // Evidence and basis disclosures; never a substituted previous entitlement.
-    const disclose = (values, moved) => {
-      const basisChange = valuationBasisDisclosure(evidence, values, {
+    const disclose = (values, moved, { basisDisclosure = true } = {}) => {
+      const basisChange = basisDisclosure && valuationBasisDisclosure(evidence, values, {
         quantity, moved, currentBasisValue: quantity ? Number(indexedCell.rate) || 0 : roundMoney(indexedCell.contractValue),
       });
       const actualCumulative = moved || !trusted
@@ -542,6 +578,13 @@ function buildLiveValuation({
       ...(moved ? attributionErrors : []),
     ];
 
+    // A monetary assessment is refused for every unsupported valuation method (measured,
+    // staged, plot-cell) before any method-specific branch can value or carry the cell.
+    const percentItem = extended && indexedCell.basis === measured.BASES.percent;
+    const assessmentEntry = progressAssessmentForCell(progress, indexedCell.plotKey, indexedCell.stageKey);
+    if (assessmentEntry != null && !percentItem) {
+      progressErrors.push(`${indexedCell.plotLabel} / ${indexedCell.stageLabel}: a cumulative monetary assessment is available only for non-plot items valued by percentage complete.`);
+    }
     if (quantity) {
       if (entry && entry.thisCertificateQuantity == null && Number(entry.thisCertificatePct)) {
         progressErrors.push(`${indexedCell.plotLabel}: this item is measured by quantity; record a cumulative quantity, not a percentage.`);
@@ -573,6 +616,54 @@ function buildLiveValuation({
         ...values,
         ...extra,
         ...disclose(values, movement !== 0),
+        ...(correctionReason ? { correctionReason } : {}),
+      });
+      continue;
+    }
+    // Valhalla UAT (S0019): a percentage-valued non-plot item may be assessed as an exact
+    // cumulative amount. Once an identity carries a frozen assessment, its later entries are
+    // valued the same way, so its opening position is always the actual frozen cumulative.
+    if (percentItem && (assessmentEntry != null || (trusted && isAssessmentCell({ calculationBasis: evidence.lastCalculationBasis })))) {
+      const contractValue = roundMoney(indexedCell.contractValue);
+      const contractPence = Math.round(contractValue * 100);
+      const previousCumulativePct = previousCumulativeForCell(lockedCertificates, indexedCell.plotKey, indexedCell.stageKey);
+      const previousValuePence = trusted && evidence.lastCumulativePence != null
+        ? evidence.lastCumulativePence
+        : Math.round(calculateCertificateCellValues({ previousCumulativePct, thisCertificatePct: 0, contractValue }).previousValue * 100);
+      const actualPreviousPence = trusted ? Math.round(evidence.previousCertifiedValue * 100) : previousValuePence;
+      const errors = [];
+      let assessment = assessmentEntry;
+      if (assessment == null) {
+        // A percentage entry on an assessed identity sets the cumulative entitlement at the
+        // approved value; no entry keeps the actual certified position.
+        const pctCheck = validateThisCertificatePct(previousCumulativePct, progressPctForCell(progress, indexedCell.plotKey, indexedCell.stageKey));
+        errors.push(...pctCheck.errors);
+        assessment = pctCheck.pct === 0
+          ? actualPreviousPence
+          : Math.round((contractPence * roundMoney(previousCumulativePct + pctCheck.pct)) / 100);
+      }
+      if (Number.isNaN(assessment)) errors.push("The cumulative assessment must be an exact amount in pence.");
+      else errors.push(...validateAssessmentPence(assessment, contractValue));
+      const values = calculateAssessmentCellValues({
+        cumulativeAssessmentPence: Number.isSafeInteger(assessment) ? assessment : actualPreviousPence,
+        previousCumulativePct,
+        previousValuePence,
+        previousCertifiedPence: actualPreviousPence,
+        contractValue,
+      });
+      const movementPence = Math.round(values.thisCertificateValue * 100);
+      const moved = movementPence !== 0;
+      const correctionReason = movementPence < 0 ? progressCorrectionReasonForCell(progress, indexedCell.plotKey, indexedCell.stageKey) : '';
+      if (movementPence < 0 && !correctionReason) errors.push("A correction reason is required to reduce previously certified value.");
+      if (codes && !indexedCell.costCodeKey && moved) errors.push(measured.attributionMessage(indexedCell).replace(/^[^:]+: /, ''));
+      errors.push(...evidenceErrors(moved));
+      if (errors.length) progressErrors.push(`${indexedCell.plotLabel} / ${indexedCell.stageLabel}: ${errors.join(" ")}`);
+      cells.push({
+        ...identity,
+        contractValue,
+        ...values,
+        ...extra,
+        ...disclose(values, moved, { basisDisclosure: false }),
         ...(correctionReason ? { correctionReason } : {}),
       });
       continue;
@@ -740,6 +831,7 @@ function buildValuationSnapshot({
 }
 
 module.exports = {
+  progressAssessmentForCell,
   EVIDENCE,
   priorCertifiedEvidence,
   extractPoVatRate,

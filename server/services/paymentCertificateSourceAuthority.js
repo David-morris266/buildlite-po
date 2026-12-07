@@ -34,8 +34,10 @@ function cellIdentity(cell) {
 
 // A governed correction is a negative percentage movement or (PO-001 Slice 4) a negative
 // measured-quantity movement, with a stable identity, a credit value and a reason.
+// Valhalla UAT (S0019): a reduced cumulative monetary assessment is a correction by its value.
 function isGovernedCorrection(cell) {
-  return (Number(cell?.thisCertificatePct) < 0 || Number(cell?.thisCertificateQuantity) < 0) && pence(cell?.thisCertificateValue) < 0
+  const assessed = cell?.calculationBasis === 'cumulative_assessment_v1';
+  return (Number(cell?.thisCertificatePct) < 0 || Number(cell?.thisCertificateQuantity) < 0 || assessed) && pence(cell?.thisCertificateValue) < 0
     && Boolean(cellIdentity(cell)) && Boolean(String(cell?.correctionReason || '').trim());
 }
 
@@ -90,7 +92,8 @@ function orderedAuthorityComponents(cells, grossPence, balance = null) {
 
 const evidenceFingerprint = (certificate) => JSON.stringify([String(certificate?.status || ''), pence(lockedMatrixGross(certificate)),
   frozenCells(certificate).map((cell) => [cellIdentity(cell), pence(cell?.thisCertificateValue), Number(cell?.thisCertificatePct), String(cell?.correctionReason || ''),
-    ...(cell?.thisCertificateQuantity != null ? [Number(cell.thisCertificateQuantity)] : [])])]);
+    ...(cell?.thisCertificateQuantity != null ? [Number(cell.thisCertificateQuantity)] : []),
+    ...(cell?.cumulativeAssessmentPence != null ? [Number(cell.cumulativeAssessmentPence)] : [])])]);
 
 const conservativeConsumption = (certificate) => orderedAuthorityComponents(frozenCells(certificate), pence(lockedMatrixGross(certificate))).positivePence;
 

@@ -8,7 +8,16 @@
  *   item stage     plotKey "item:<id>"  stageKey <stable item-stage id>
  */
 
-import { applyCumulativeEntitlement, calculateCertificateCellValues, roundMoney, roundPct } from './paymentCertificateCalculations';
+import {
+  applyCumulativeEntitlement,
+  calculateAssessmentCellValues,
+  calculateCertificateCellValues,
+  CALCULATION_BASES,
+  roundMoney,
+  roundPct,
+  validateAssessmentPence,
+  validateThisCertificatePct,
+} from './paymentCertificateCalculations';
 import { buildStableCellId, normalizePlotKey, normalizeStageKey } from './paymentCertificateCellIdentity';
 import { EVIDENCE, evidenceMessage, priorCertifiedEvidence, valuationBasisDisclosure } from './priorValuationEvidence';
 import { normaliseCostCodeKey } from '../cvr/cvrCalculations';
@@ -227,6 +236,7 @@ export function previousItemPosition(priorCertificates, cell) {
       if (move) { quantity = roundQuantity(Math.max(0, quantity + move)); lastCertificateNumber = prior.certificateNumber; }
     } else {
       const move = frozen ? Number(frozen.thisCertificatePct) || 0 : progressPct(prior.progress, cell.plotKey, cell.stageKey);
+      if (!move && frozen && Math.round(Number(frozen.thisCertificateValue || 0) * 100)) lastCertificateNumber = prior.certificateNumber;
       if (move) { pct = roundPct(Math.min(100, Math.max(0, pct + move))); lastCertificateNumber = prior.certificateNumber; }
     }
   }
@@ -329,11 +339,58 @@ export function buildItemCellModel({ certificate, priorCertificates, cell }) {
     const errors = [...check.errors, ...prior.evidenceErrors];
     return { ...base, ...values, previousCertifiedValue: prior.previousCertifiedValue, valuationBasisChange: prior.valuationBasisChange, priorEvidenceIssue: prior.priorEvidenceIssue, contractValue: roundMoney(cell.contractValue), correctionReason: values.thisCertificateQuantity < 0 ? correctionReason : '', errors, valid: !errors.length };
   }
+  if (cell.basis === 'percent') {
+    const assessed = assessedItemCell({ cell, entry, previous, priorCertificates, correctionReason });
+    if (assessed) return { ...base, ...assessed };
+  }
   const thisCertificatePct = progressPct(certificate?.progress, cell.plotKey, cell.stageKey);
   const raw = calculateCertificateCellValues({ previousCumulativePct: previous.previousCumulativePct, thisCertificatePct, contractValue: cell.contractValue });
   const prior = applyPriorEvidence(raw, { priorCertificates, plotKey: cell.plotKey, stageKey: cell.stageKey, contractValue: roundMoney(cell.contractValue), moved: raw.thisCertificatePct !== 0 });
   const values = prior.values;
   return { ...base, ...values, previousCertifiedValue: prior.previousCertifiedValue, valuationBasisChange: prior.valuationBasisChange, priorEvidenceIssue: prior.priorEvidenceIssue, contractValue: roundMoney(cell.contractValue), correctionReason: values.thisCertificatePct < 0 ? correctionReason : '', errors: prior.evidenceErrors, valid: !prior.evidenceErrors.length };
+}
+
+/**
+ * Valhalla UAT (S0019) — server mirror. A percentage-valued item with a cumulative monetary
+ * assessment (or whose locked history is assessed) is valued from exact integer pence: the
+ * movement is the assessment less the actual previous certification. Null otherwise, so
+ * unassessed items keep the percentage calculation unchanged.
+ */
+function assessedItemCell({ cell, entry, previous, priorCertificates, correctionReason }) {
+  const contractValue = roundMoney(cell.contractValue);
+  const evidence = priorCertifiedEvidence(priorCertificates, cell.plotKey, cell.stageKey, { contractValue });
+  const trusted = evidence.status === EVIDENCE.trusted;
+  const entered = entry?.cumulativeAssessmentPence != null && entry.cumulativeAssessmentPence !== '' ? Number(entry.cumulativeAssessmentPence) : null;
+  if (entered == null && !(trusted && evidence.lastCalculationBasis === CALCULATION_BASES.cumulativeAssessment)) return null;
+  const previousCumulativePct = previous.previousCumulativePct;
+  const previousValuePence = trusted && evidence.lastCumulativePence != null
+    ? evidence.lastCumulativePence
+    : Math.round(calculateCertificateCellValues({ previousCumulativePct, thisCertificatePct: 0, contractValue }).previousValue * 100);
+  const actualPreviousPence = trusted ? Math.round(evidence.previousCertifiedValue * 100) : previousValuePence;
+  const errors = [];
+  let assessment = entered;
+  if (assessment == null) {
+    const pctCheck = validateThisCertificatePct(previousCumulativePct, Number(entry?.thisCertificatePct) || 0);
+    errors.push(...pctCheck.errors);
+    assessment = pctCheck.pct === 0 ? actualPreviousPence : Math.round((Math.round(contractValue * 100) * roundMoney(previousCumulativePct + pctCheck.pct)) / 100);
+  }
+  errors.push(...validateAssessmentPence(assessment, contractValue));
+  const values = calculateAssessmentCellValues({
+    cumulativeAssessmentPence: Number.isSafeInteger(assessment) ? assessment : actualPreviousPence,
+    previousCumulativePct, previousValuePence, previousCertifiedPence: actualPreviousPence, contractValue,
+  });
+  const movementPence = Math.round(values.thisCertificateValue * 100);
+  if (movementPence && !trusted) errors.push(evidenceMessage(evidence));
+  return {
+    ...values,
+    contractValue,
+    previousCertifiedValue: trusted ? evidence.previousCertifiedValue : null,
+    valuationBasisChange: null,
+    priorEvidenceIssue: trusted ? null : { status: evidence.status, certificateNumber: evidence.certificateNumber, reason: evidence.reason },
+    correctionReason: movementPence < 0 ? correctionReason : '',
+    errors,
+    valid: !errors.length,
+  };
 }
 
 /** Group item cells into display rows (one per item; item stages as sub-cells). */
@@ -348,7 +405,13 @@ export function groupItemRows(itemCells) {
 }
 
 /** Progress patch entry for one item cell, keyed by its stable identity. */
-export function itemProgressPatch(cell, { pct = null, quantity = null, correctionReason = '' }) {
+export function itemProgressPatch(cell, { pct = null, quantity = null, assessmentPence = null, correctionReason = '' }) {
+  if (assessmentPence != null) {
+    // Valhalla UAT (S0019): the QS's cumulative assessment, exact pence; the reason is kept
+    // when it reduces the actual previous certification (the server decides that).
+    const value = { plotId: cell.plotKey, stageKey: cell.stageKey, cumulativeAssessmentPence: assessmentPence };
+    return { [cell.cellId]: correctionReason ? { ...value, correctionReason } : value };
+  }
   const value = quantity != null
     ? { plotId: cell.plotKey, stageKey: cell.stageKey, thisCertificateQuantity: quantity }
     : { plotId: cell.plotKey, stageKey: cell.stageKey, thisCertificatePct: pct };

@@ -75,6 +75,42 @@ function normalizeProgressEntries(rawProgress, errors) {
       continue;
     }
 
+    // Valhalla UAT (S0019): a percentage-valued non-plot item may record the QS's cumulative
+    // monetary assessment as exact integer pence. The engine validates it against the approved
+    // valuation basis and derives the movement from actual previous certification; any
+    // client-calculated percentage or value is ignored.
+    if (item.cumulativeAssessmentPence != null && item.cumulativeAssessmentPence !== '') {
+      const assessment = Number(item.cumulativeAssessmentPence);
+      if (!Number.isSafeInteger(assessment) || assessment < 0) {
+        errors.push(`progress for ${plotKey} / ${stageKey}: the cumulative assessment must be a whole number of pence, £0.00 or more`);
+        continue;
+      }
+      if ((item.thisCertificatePct != null && Number(item.thisCertificatePct) !== 0) || item.thisCertificateQuantity != null) {
+        errors.push(`progress for ${plotKey} / ${stageKey}: record either a cumulative assessment or a movement, not both`);
+        continue;
+      }
+      const assessmentReason = String(item.correctionReason ?? '').trim();
+      if (assessmentReason.length > MAX_CORRECTION_REASON_LENGTH) {
+        errors.push(`progress for ${plotKey} / ${stageKey}: correction reason cannot exceed ${MAX_CORRECTION_REASON_LENGTH} characters`);
+        continue;
+      }
+      const assessmentCellId = buildCellId(plotKey, stageKey);
+      if (seen.has(assessmentCellId)) {
+        errors.push(`duplicate progress cell ${plotKey} / ${stageKey}`);
+        continue;
+      }
+      seen.add(assessmentCellId);
+      entries.push({
+        cellId: assessmentCellId,
+        plotId: plotKey,
+        plotKey,
+        stageKey,
+        cumulativeAssessmentPence: assessment,
+        ...(assessmentReason ? { correctionReason: assessmentReason } : {}),
+      });
+      continue;
+    }
+
     // PO-001 Slice 4: a measured item records a signed quantity movement instead of a
     // percentage. Cumulative 0..contract-quantity bounds are enforced by the valuation engine.
     if (item.thisCertificateQuantity != null && item.thisCertificateQuantity !== '') {
@@ -159,6 +195,15 @@ function normalizeProgressEntries(rawProgress, errors) {
 function progressEntriesToPayload(entries) {
   const progress = {};
   for (const entry of entries) {
+    if (entry.cumulativeAssessmentPence != null) {
+      progress[entry.cellId] = {
+        plotId: entry.plotId,
+        stageKey: entry.stageKey,
+        cumulativeAssessmentPence: entry.cumulativeAssessmentPence,
+        ...(entry.correctionReason ? { correctionReason: entry.correctionReason } : {}),
+      };
+      continue;
+    }
     progress[entry.cellId] = entry.thisCertificateQuantity != null ? {
       plotId: entry.plotId,
       stageKey: entry.stageKey,

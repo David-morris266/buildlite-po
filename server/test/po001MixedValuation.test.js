@@ -374,6 +374,187 @@ if (!isDbConfigured()) {
     assert.deepEqual([commitment['2420'], commitment['4210'], commitment['5110'], commitment['5515'], commitment['3342']], [125000, 150000, 358000, 175000, 50000]);
   });
 
+  // ------------------------------------------------------------------ S0019 exact monetary assessment
+
+  // Valhalla UAT (7 Dec 2026): a percentage-valued non-plot item assessed as an exact cumulative £.
+  const assess = (itemId, cumulativeAssessmentPence, correctionReason) => ({
+    [buildCellId(`item:${itemId}`, 'whole')]: { plotId: `item:${itemId}`, stageKey: 'whole', cumulativeAssessmentPence, ...(correctionReason ? { correctionReason } : {}) },
+  });
+  async function roadsPackage() {
+    const { packageId, development } = await contractPackage([
+      { costCode: label('5110'), amount: 1000, description: 'Foundations' },
+      { costCode: label('4210'), amount: 150000, description: 'Roads' },
+      { costCode: label('2420'), amount: 125000, description: 'Sewers' },
+    ]);
+    await saveMatrix(packageId, {
+      committedValue: 276000, stages: ['Slab'], stageIds: ['st-slab'], stageCostCodes: ['5110'],
+      plots: [{ id: 'P1', label: '1', values: [1000] }],
+      items: [
+        { id: 'roads', label: 'Roads', basis: 'percent', costCode: '4210', value: 150000 },
+        { id: 'sewers', label: 'Sewers', basis: 'percent', costCode: '2420', value: 125000 },
+      ],
+    });
+    return { packageId, development };
+  }
+  const certifiedOnCode = async (developmentId, code) => {
+    const certificates = (await pool.query('SELECT * FROM package_payment_certificates WHERE client_id = $1 AND development_id = $2', [clientId, developmentId])).rows.map((row) => certificateRowToDocument(row, []));
+    return buildCertifiedByCostCode(developmentId, await loadPurchaseOrdersForCvr(clientId, developmentId), certificates).totals.get(code);
+  };
+
+  test('S0019 monetary assessment: £12,500 exact through save, reload, submission, approval, lock, schedule and CVR; then £20,000, a governed reduction to £18,000, and 50%', async () => {
+    const { packageId, development } = await roadsPackage();
+
+    // 1. £12,500 is the exact cumulative assessment; repeated save and reload never drift.
+    const draft = await create(packageId);
+    const saved = await patch(packageId, draft, merge(assess('roads', 1250000), itemPct('sewers', 50)));
+    assert.equal(saved.status, 200, saved.body?.message);
+    const resaved = await patch(packageId, saved.body, saved.body.progress);
+    assert.equal(resaved.status, 200, resaved.body?.message);
+    assert.deepEqual(resaved.body.progress[buildCellId('item:roads', 'whole')], { plotId: 'item:roads', stageKey: 'whole', cumulativeAssessmentPence: 1250000 });
+    const reloaded = (await request(app).get(base(packageId, draft.id))).body;
+    assert.deepEqual(reloaded.progress, resaved.body.progress);
+    const submitted = await submit(packageId, resaved.body);
+    assert.equal(submitted.status, 200, submitted.body?.message);
+    const c1 = await lock(packageId, submitted.body);
+    // 2. Percentage entry on the unassessed item: 50% of £125,000.
+    assert.deepEqual([c1.grossValue, itemCell(c1, 'sewers').thisCertificateValue], [12500 + 62500, 62500]);
+    const roads1 = itemCell(c1, 'roads');
+    assert.deepEqual(
+      [roads1.calculationBasis, roads1.cumulativeAssessmentPence, roads1.previousValue, roads1.thisCertificateValue, roads1.certifiedToDateValue, roads1.cumulativePct],
+      ['cumulative_assessment_v1', 1250000, 0, 12500, 12500, 8.33],
+      'the exact £12,500 is frozen; 8.33% is indicative only',
+    );
+    assert.equal(itemCell(c1, 'sewers').calculationBasis, undefined, 'percentage entries keep the percentage calculation');
+    assert.equal(await certifiedOnCode(development.id, '4210'), 12500);
+
+    // 3. Cumulative £20,000 after £12,500 actually certified: movement £7,500.
+    const c2 = await certify(packageId, assess('roads', 2000000));
+    assert.deepEqual([itemCell(c2, 'roads').previousValue, itemCell(c2, 'roads').thisCertificateValue, itemCell(c2, 'roads').certifiedToDateValue], [12500, 7500, 20000]);
+
+    // 4. Reduction to £18,000 is a governed correction: refused without a reason, then −£2,000.
+    const d3 = await create(packageId);
+    const unreasoned = await patch(packageId, d3, assess('roads', 1800000));
+    assert.equal(unreasoned.status, 400);
+    assert.match(unreasoned.body.message, /correction reason is required to reduce previously certified value/);
+    const corrected = await patch(packageId, d3, assess('roads', 1800000, 'Remeasured: kerbs not laid'));
+    assert.equal(corrected.status, 200, corrected.body?.message);
+    const audit = corrected.body.auditHistory.find((item) => item.action === 'progress_correction');
+    assert.deepEqual(JSON.parse(audit.comment).corrections, [{
+      plotId: 'item:roads', stageKey: 'whole', basis: 'percent', calculationBasis: 'cumulative_assessment_v1',
+      previousCertifiedValue: 20000, revisedCumulativeValue: 18000, creditValue: -2000, reason: 'Remeasured: kerbs not laid',
+    }]);
+    const s3 = await submit(packageId, corrected.body);
+    assert.equal(s3.status, 200, s3.body?.message);
+    const c3 = await lock(packageId, s3.body);
+    assert.deepEqual([itemCell(c3, 'roads').thisCertificateValue, itemCell(c3, 'roads').certifiedToDateValue, itemCell(c3, 'roads').correctionReason], [-2000, 18000, 'Remeasured: kerbs not laid']);
+    assert.equal((await sourceAuthority(c3)).orderedProgressCorrectionGross, -2000, 'the reduction restores the ordered authority it consumed');
+
+    // Percentage entry after an assessed history: 12% → 50% is £75,000 cumulative, so +£57,000.
+    const c4 = await certify(packageId, itemPct('roads', 38));
+    const roads4 = itemCell(c4, 'roads');
+    assert.deepEqual([roads4.calculationBasis, roads4.previousValue, roads4.thisCertificateValue, roads4.certifiedToDateValue, roads4.cumulativePct], ['cumulative_assessment_v1', 18000, 57000, 75000, 50]);
+
+    // 5. Locked history verifies from frozen pence: the schedule and CVR agree, no drift.
+    const documents = await scheduleDocuments([c1.id, c2.id, c3.id, c4.id]);
+    const schedule = buildValuationSchedule(documents[3], documents.slice(0, 3));
+    assert.equal(schedule.available, true, schedule.message);
+    const roadsRow = schedule.rows.find((item) => item.kind === 'Ordered works' && item.reference === 'Roads');
+    assert.deepEqual([roadsRow.previousCertified, roadsRow.thisCertificate, roadsRow.certifiedToDate], [18000, 57000, 75000]);
+    assert.equal(schedule.rows.some((item) => item.kind === 'Matrix rounding reconciliation'), false);
+    assert.equal(await certifiedOnCode(development.id, '4210'), 75000);
+    const c5 = await create(packageId);
+    const idle = await patch(packageId, c5, itemPct('sewers', 10));
+    assert.equal(idle.status, 200, idle.body?.message);
+    const unmoved = await submit(packageId, idle.body);
+    assert.equal(unmoved.status, 200, unmoved.body?.message);
+    const c5Locked = await lock(packageId, unmoved.body);
+    assert.equal(c5Locked.grossValue, 12500, 'only Sewers moves (10% of £125,000)');
+    assert.deepEqual([itemCell(c5Locked, 'roads').thisCertificateValue, itemCell(c5Locked, 'roads').certifiedToDateValue], [0, 75000], 'the unmoved assessed Roads certifies nothing and keeps £75,000');
+  });
+
+  test('S0019 monetary assessment: validated server-side against the approved value; one entry method per cell; percentage-only history stays valid', async () => {
+    const { packageId } = await roadsPackage();
+    const draft = await create(packageId);
+    const over = await patch(packageId, draft, assess('roads', 15000001));
+    assert.equal(over.status, 400);
+    assert.match(over.body.message, /cannot exceed the approved value of £150000\.00/);
+    const both = await patch(packageId, draft, { [buildCellId('item:roads', 'whole')]: { plotId: 'item:roads', stageKey: 'whole', cumulativeAssessmentPence: 100, thisCertificatePct: 5 } });
+    assert.equal(both.status, 400);
+    assert.match(both.body.message, /either a cumulative assessment or a movement, not both/);
+    const fractional = await patch(packageId, draft, assess('roads', 1250000.5));
+    assert.equal(fractional.status, 400);
+    const plotCell = await patch(packageId, draft, { [buildCellId('P1', 'st-slab')]: { plotId: 'P1', stageKey: 'st-slab', cumulativeAssessmentPence: 50000 } });
+    assert.equal(plotCell.status, 400);
+    assert.match(plotCell.body.message, /available only for non-plot items valued by percentage complete/);
+
+    // 6. A historical percentage-only certificate (8.33% → £12,495) stays valid; a later £12,500
+    //    assessment certifies only the £5 difference from the amount actually certified.
+    const legacy = await patch(packageId, draft, itemPct('roads', 8.33));
+    assert.equal(legacy.status, 200, legacy.body?.message);
+    const legacySubmitted = await submit(packageId, legacy.body);
+    assert.equal(legacySubmitted.status, 200, legacySubmitted.body?.message);
+    const c1 = await lock(packageId, legacySubmitted.body);
+    assert.deepEqual([itemCell(c1, 'roads').calculationBasis, itemCell(c1, 'roads').thisCertificateValue], [undefined, 12495]);
+    const c2 = await certify(packageId, assess('roads', 1250000));
+    assert.deepEqual([itemCell(c2, 'roads').previousValue, itemCell(c2, 'roads').thisCertificateValue, itemCell(c2, 'roads').certifiedToDateValue], [12495, 5, 12500]);
+    const c3 = await certify(packageId, itemPct('sewers', 10));
+    assert.deepEqual([itemCell(c3, 'roads').thisCertificateValue, itemCell(c3, 'roads').certifiedToDateValue], [0, 12500], 'the actual assessed position carries forward unchanged');
+    const documents = await scheduleDocuments([c1.id, c2.id, c3.id]);
+    const schedule = buildValuationSchedule(documents[2], documents.slice(0, 2));
+    assert.equal(schedule.available, true, schedule.message);
+    const roadsRow = schedule.rows.find((item) => item.kind === 'Ordered works' && item.reference === 'Roads');
+    assert.deepEqual([roadsRow.previousCertified, roadsRow.thisCertificate, roadsRow.certifiedToDate], [12500, 0, 12500]);
+  });
+
+  // Codex P1 (7 Dec 2026): the measured branch returned before the unsupported-method check,
+  // so a monetary assessment replaced a saved quantity and certified £0 with a 200.
+  test('S0019 monetary assessment: refused for measured, staged and plot cells before any persistence; saved progress stays intact', async () => {
+    const { packageId } = await contractPackage([
+      { costCode: label('5110'), amount: 1000, description: 'Foundations' },
+      { costCode: label('4210'), amount: 150000, description: 'Roads' },
+      { costCode: label('5510'), amount: 10000, description: 'Kerbs' },
+      { costCode: label('5530'), amount: 2000, description: 'Drainage' },
+    ]);
+    await saveMatrix(packageId, {
+      committedValue: 163000, stages: ['Slab'], stageIds: ['st-slab'], stageCostCodes: ['5110'],
+      plots: [{ id: 'P1', label: '1', values: [1000] }],
+      items: [
+        { id: 'roads', label: 'Roads', basis: 'percent', costCode: '4210', value: 150000 },
+        { id: 'kerbs', label: 'Kerbs', basis: 'quantity', unit: 'm', quantity: 100, rate: 100, costCode: '5510' },
+        { id: 'drainage', label: 'Drainage', basis: 'stages', costCode: '5530', stages: [{ id: 'dr-1', label: 'First fix', value: 1000 }, { id: 'dr-2', label: 'Second fix', value: 1000 }] },
+      ],
+    });
+    const draft = await create(packageId);
+    const saved = await patch(packageId, draft, merge(qty('kerbs', 25), pct('item:drainage', 'dr-1', 50), pct('P1', 'st-slab', 40)));
+    assert.equal(saved.status, 200, saved.body?.message);
+    const savedRow = await rowOf(draft.id);
+    const kerbsId = buildCellId('item:kerbs', 'whole');
+    assert.equal(savedRow.payload.progress[kerbsId].thisCertificateQuantity, 25);
+
+    // The exact reproduction, then the same input on a staged item and a plot cell.
+    for (const [progress, label] of [
+      [assess('kerbs', 1250000), 'Kerbs'],
+      [{ [buildCellId('item:drainage', 'dr-1')]: { plotId: 'item:drainage', stageKey: 'dr-1', cumulativeAssessmentPence: 75000 } }, 'Drainage'],
+      [{ [buildCellId('P1', 'st-slab')]: { plotId: 'P1', stageKey: 'st-slab', cumulativeAssessmentPence: 50000 } }, '1'],
+    ]) {
+      const refused = await patch(packageId, saved.body, progress);
+      assert.equal(refused.status, 400, `${label}: ${JSON.stringify(refused.body)}`);
+      assert.match(refused.body.message, /available only for non-plot items valued by percentage complete/);
+      const row = await rowOf(draft.id);
+      assert.equal(row.version, savedRow.version, 'nothing is persisted');
+      assert.deepEqual(row.payload.progress, savedRow.payload.progress, 'the saved quantity, staged and plot progress stay intact');
+    }
+
+    // Valid measured quantity and supported percentage / monetary entry are unaffected.
+    const valid = await patch(packageId, saved.body, merge(qty('kerbs', 30), assess('roads', 1250000)));
+    assert.equal(valid.status, 200, valid.body?.message);
+    const submitted = await submit(packageId, valid.body);
+    assert.equal(submitted.status, 200, submitted.body?.message);
+    const locked = await lock(packageId, submitted.body);
+    assert.deepEqual([itemCell(locked, 'kerbs').cumulativeQuantity, itemCell(locked, 'kerbs').thisCertificateValue], [30, 3000]);
+    assert.deepEqual([itemCell(locked, 'roads').calculationBasis, itemCell(locked, 'roads').thisCertificateValue], ['cumulative_assessment_v1', 12500]);
+  });
+
   // Codex reproduction (7 Dec 2026): 5110 and 5110.0 are distinct valid codes in the company master.
   test('S0019 follow-up: a workbook stage code 5110.0 attributes to 5110.0, never to the distinct code 5110', async () => {
     const { packageId } = await contractPackage([

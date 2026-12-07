@@ -50,6 +50,28 @@ export function getProgressCorrectionReasonByStableIdentity(progress, plotId, st
   return '';
 }
 
+// Valhalla UAT (S0019): a percentage item's exact cumulative assessment in integer pence.
+function readAssessmentPence(value) {
+  if (!value || typeof value !== 'object' || value.cumulativeAssessmentPence == null || value.cumulativeAssessmentPence === '') return null;
+  const pence = Number(value.cumulativeAssessmentPence);
+  return Number.isSafeInteger(pence) ? pence : null;
+}
+
+function assessmentByStableIdentity(progress, plotId, stageKey) {
+  const plotKey = normalizePlotKey(plotId);
+  const stage = normalizeStageKey(stageKey);
+  if (!plotKey || !stage || !progress || typeof progress !== 'object') return null;
+  const direct = progress[buildStableCellId(plotKey, stage)];
+  if (direct && typeof direct === 'object') return readAssessmentPence(direct);
+  const entry = Object.values(progress).find((item) => item && typeof item === 'object'
+    && normalizePlotKey(item.plotId || item.plotKey) === plotKey && normalizeStageKey(item.stageKey || item.stageId) === stage);
+  return readAssessmentPence(entry);
+}
+
+function assessmentEntry(plotId, stageKey, pence, reason) {
+  return { plotId, stageKey, cumulativeAssessmentPence: pence, ...(reason ? { correctionReason: reason } : {}) };
+}
+
 function readThisCertificateQuantity(value) {
   if (!value || typeof value !== 'object' || value.thisCertificateQuantity == null || value.thisCertificateQuantity === '') return null;
   const quantity = Number(value.thisCertificateQuantity);
@@ -119,6 +141,14 @@ export function applyPositionalProgressPatch(existingProgress, positionalPatch, 
       }
       continue;
     }
+    if (cell.basis === 'percent') {
+      const pence = assessmentByStableIdentity(existingProgress, cell.plotId, cell.stageKey);
+      if (pence != null) {
+        next[cell.cellId] = assessmentEntry(cell.plotId, cell.stageKey, pence,
+          getProgressCorrectionReasonByStableIdentity(existingProgress, cell.plotId, cell.stageKey));
+        continue;
+      }
+    }
     const pct = getProgressPctByStableIdentity(
       existingProgress,
       cell.plotId,
@@ -151,6 +181,10 @@ export function applyPositionalProgressPatch(existingProgress, positionalPatch, 
       const quantity = readThisCertificateQuantity(value);
       if (!quantity) delete next[mapped.cellId];
       else next[mapped.cellId] = quantityEntry(mapped.plotId, mapped.stageKey, quantity, String(value?.correctionReason || '').trim());
+      continue;
+    }
+    if (stableCell?.basis === 'percent' && readAssessmentPence(value) != null) {
+      next[mapped.cellId] = assessmentEntry(mapped.plotId, mapped.stageKey, readAssessmentPence(value), String(value?.correctionReason || '').trim());
       continue;
     }
     const pct = readThisCertificatePct(value);

@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { formatMoneyLabel, formatPctLabel, validateProgressToDatePct } from '../payments/paymentCertificateProgress';
-import { calculateCertificateCellValues } from '../payments/paymentCertificateCalculations';
+import {
+  calculateAssessmentCellValues,
+  calculateCertificateCellValues,
+  isAssessmentCell,
+  parsePoundsToPence,
+  validateAssessmentPence,
+} from '../payments/paymentCertificateCalculations';
 import PriorEvidenceNotices from './PriorEvidenceNotices';
 import {
   ITEM_BASIS_LABELS,
@@ -34,6 +40,162 @@ function movementSymbol(state) {
   if (state === 'correction') return '↓';
   if (state === 'complete') return '✓';
   return '';
+}
+
+const poundsInput = (pence) => (pence / 100).toFixed(2);
+
+/**
+ * Valhalla UAT (S0019): a percentage-valued item can be assessed as a cumulative % or as an
+ * exact cumulative £ amount. Each field previews the other; only the field the QS edits is
+ * saved. A £ entry is saved as exact pence and its % is indicative, so a rounded % never
+ * replaces it. Leaving a field unchanged saves nothing.
+ */
+function PercentItemEntry({ cell, editable, onSave, label }) {
+  const contractPence = Math.round((Number(cell.contractValue) || 0) * 100);
+  const savedPence = Math.round((Number(cell.certifiedToDateValue) || 0) * 100);
+  const previousActualPence = Math.round(Number(cell.previousCertifiedValue ?? cell.previousValue ?? 0) * 100);
+  const [draft, setDraft] = useState(null); // { field: 'pct' | 'money', text }
+  const [reason, setReason] = useState(cell.correctionReason || '');
+
+  let check;
+  if (draft?.field === 'money') {
+    const pence = parsePoundsToPence(draft.text);
+    const errors = String(draft.text).trim() === '' ? ['Enter an amount in pounds and pence.'] : validateAssessmentPence(pence, cell.contractValue);
+    const values = errors.length ? null : calculateAssessmentCellValues({
+      cumulativeAssessmentPence: pence, previousCumulativePct: cell.previousCumulativePct,
+      previousValuePence: Math.round((Number(cell.previousValue) || 0) * 100), previousCertifiedPence: previousActualPence, contractValue: cell.contractValue,
+    });
+    check = {
+      errors, valid: !errors.length, pence,
+      dirty: pence !== savedPence || !isAssessmentCell(cell),
+      movementPence: values ? Math.round(values.thisCertificateValue * 100) : 0,
+      pctPreview: values ? values.cumulativePct : null,
+      moneyPreview: null,
+    };
+  } else if (draft?.field === 'pct') {
+    const v = validateProgressToDatePct(cell.previousCumulativePct, draft.text);
+    const values = calculateCertificateCellValues({ previousCumulativePct: cell.previousCumulativePct, thisCertificatePct: v.pct, contractValue: cell.contractValue });
+    const cumulativePence = Math.round(values.certifiedToDateValue * 100);
+    check = {
+      errors: String(draft.text).trim() === '' ? ['Enter a percentage.'] : v.errors,
+      valid: v.valid && String(draft.text).trim() !== '', pct: v.pct,
+      dirty: Math.abs(Number(draft.text) - cell.cumulativePct) > 0.005,
+      movementPence: cumulativePence - previousActualPence,
+      pctPreview: null,
+      moneyPreview: cumulativePence,
+    };
+  } else {
+    check = { errors: [], valid: true, dirty: false, movementPence: 0 };
+  }
+  const isCorrection = check.dirty && check.valid && check.movementPence < 0;
+  const reasonChanged = cell.thisCertificateValue < 0 && reason.trim() !== (cell.correctionReason || '');
+
+  function commit(withReason = '') {
+    if (!check.valid || !check.dirty) return;
+    if (check.movementPence < 0 && !withReason) return;
+    const patch = draft.field === 'money'
+      ? itemProgressPatch(cell, { assessmentPence: check.pence, correctionReason: check.movementPence < 0 ? withReason : '' })
+      : itemProgressPatch(cell, { pct: check.pct, correctionReason: withReason });
+    Promise.resolve(onSave(patch)).then((outcome) => {
+      if (outcome?.ok !== false) setDraft(null);
+    });
+  }
+  const keys = (event) => {
+    if (event.key === 'Enter' && check.dirty && !isCorrection) { event.preventDefault(); commit(); }
+    if (event.key === 'Escape') { event.preventDefault(); setDraft(null); }
+  };
+  const pctValue = draft?.field === 'pct' ? draft.text : (check.pctPreview ?? (cell.cumulativePct || ''));
+  const moneyValue = draft?.field === 'money' ? draft.text
+    : check.moneyPreview != null ? poundsInput(check.moneyPreview)
+      : savedPence ? poundsInput(savedPence) : '';
+
+  return (
+    <>
+      <td className="po-cert-items__entry">
+        {editable ? (
+          <span className="po-cert-items__entry-controls po-cert-items__entry-controls--dual">
+            <input
+              className="input po-cert-items__input"
+              type="number"
+              step="0.01"
+              min="0"
+              max={100}
+              value={pctValue}
+              placeholder="0"
+              onChange={(event) => setDraft({ field: 'pct', text: event.target.value })}
+              onBlur={() => { if (check.dirty && !isCorrection) commit(); }}
+              onKeyDown={keys}
+              aria-label={`Progress to date for ${label}`}
+            />
+            <span className="po-cert-items__suffix">%</span>
+            <span className="po-cert-items__suffix">£</span>
+            <input
+              className="input po-cert-items__input po-cert-items__input--money"
+              type="text"
+              inputMode="decimal"
+              value={moneyValue}
+              placeholder="0.00"
+              onChange={(event) => setDraft({ field: 'money', text: event.target.value })}
+              onBlur={() => { if (check.dirty && !isCorrection) commit(); }}
+              onKeyDown={keys}
+              aria-label={`Assessment to date (£) for ${label}`}
+            />
+          </span>
+        ) : (
+          <strong>
+            {formatPctLabel(cell.cumulativePct)}
+            {isAssessmentCell(cell) ? <span className="po-cert-items__sub">{formatMoneyLabel(cell.certifiedToDateValue)} assessed</span> : null}
+          </strong>
+        )}
+        {editable && isAssessmentCell(cell) && !draft ? <span className="po-cert-items__sub">£ assessed; % indicative</span> : null}
+        {check.errors.length && draft ? (
+          <ul className="po-cert-grid__detail-errors">{check.errors.map((message) => <li key={message}>{message}</li>)}</ul>
+        ) : null}
+        {!draft && cell.errors?.length ? (
+          <ul className="po-cert-grid__detail-errors">{cell.errors.map((message) => <li key={message}>{message}</li>)}</ul>
+        ) : null}
+        <PriorEvidenceNotices cell={cell} />
+        {(isCorrection || reasonChanged) && editable ? (
+          <section className="po-cert-grid__correction" aria-label={`Correction for ${label}`}>
+            <p className="po-cert-grid__correction-title">↓ Correction · credit {signedMoney((isCorrection ? check.movementPence : Math.round(cell.thisCertificateValue * 100)) / 100)}</p>
+            <label className="po-cert-grid__correction-label" htmlFor={`po-cert-item-reason-${cell.cellId}`}>Reason for correction (required)</label>
+            <textarea
+              id={`po-cert-item-reason-${cell.cellId}`}
+              className="input po-cert-grid__correction-reason"
+              rows={2}
+              maxLength={500}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
+            <div className="po-cert-grid__correction-actions">
+              <button type="button" className="po-list-btn-primary" disabled={!reason.trim() || (!isCorrection && !reasonChanged)}
+                onClick={() => (isCorrection ? commit(reason.trim()) : reasonOnly())}>
+                Apply correction
+              </button>
+              <button type="button" className="po-list-btn-secondary" onClick={() => { setDraft(null); setReason(cell.correctionReason || ''); }}>
+                Cancel
+              </button>
+            </div>
+          </section>
+        ) : cell.correctionReason && !editable ? (
+          <p className="po-cert-grid__correction-recorded">Reason: {cell.correctionReason}</p>
+        ) : null}
+      </td>
+      <td className={`po-cert-items__movement po-cert-items__movement--${cell.visualState}`}>
+        <span aria-hidden="true">{movementSymbol(cell.visualState)} </span>
+        {cell.thisCertificatePct ? `${cell.thisCertificatePct > 0 ? '+' : ''}${formatPctLabel(cell.thisCertificatePct)} · ` : ''}
+        {signedMoney(cell.thisCertificateValue)}
+      </td>
+    </>
+  );
+
+  function reasonOnly() {
+    // Revise only the recorded reason of an existing correction, keeping its saved entry.
+    const patch = isAssessmentCell(cell)
+      ? itemProgressPatch(cell, { assessmentPence: savedPence, correctionReason: reason.trim() })
+      : itemProgressPatch(cell, { pct: cell.thisCertificatePct, correctionReason: reason.trim() });
+    Promise.resolve(onSave(patch));
+  }
 }
 
 function ItemEntry({ cell, editable, onSave }) {
@@ -186,12 +348,22 @@ export default function MeasuredItemsValuation({ items, editable, onProgressChan
                   {quantity ? formatQuantity(cell.previousQuantity, cell.unit) : formatPctLabel(cell.previousCumulativePct)}
                   <span className="po-cert-items__sub">{formatMoneyLabel(cell.previousValue)}</span>
                 </td>
-                <ItemEntry
-                  key={`${cell.cellId}:${quantity ? cell.cumulativeQuantity : cell.cumulativePct}`}
-                  cell={cell}
-                  editable={editable && cell.editable}
-                  onSave={onProgressChange}
-                />
+                {cell.basis === 'percent' ? (
+                  <PercentItemEntry
+                    key={`${cell.cellId}:${cell.cumulativePct}:${cell.certifiedToDateValue}`}
+                    cell={cell}
+                    label={cell.plotLabel}
+                    editable={editable && cell.editable}
+                    onSave={onProgressChange}
+                  />
+                ) : (
+                  <ItemEntry
+                    key={`${cell.cellId}:${quantity ? cell.cumulativeQuantity : `${cell.cumulativePct}:${cell.certifiedToDateValue}`}`}
+                    cell={cell}
+                    editable={editable && cell.editable}
+                    onSave={onProgressChange}
+                  />
+                )}
                 <td className="po-cert-items__num">{formatMoneyLabel(cell.certifiedToDateValue)}</td>
               </tr>
             );

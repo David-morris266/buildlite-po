@@ -1,6 +1,6 @@
 // Document presentation only: all valuation facts come from locked certificates.
 const { verifyJsonIntegrity } = require('./canonicalJsonIntegrity');
-const { applyCumulativeEntitlement, calculateCertificateCellValues, ROUNDING_VERSIONS } = require('./paymentCertificateCalculations');
+const { applyCumulativeEntitlement, calculateAssessmentCellValues, calculateCertificateCellValues, isAssessmentCell, ROUNDING_VERSIONS } = require('./paymentCertificateCalculations');
 const { calculateQuantityCellValues } = require('./measuredValuation');
 const UNAVAILABLE = 'Detailed valuation schedule unavailable: incomplete historical frozen evidence.';
 const fail = (message, incomplete=false) => { const error=new Error(`Frozen valuation detail unavailable: ${message}`); error.incomplete=incomplete; throw error; };
@@ -75,6 +75,20 @@ function matrixRounding(row, history = null) {
     }
     return applyCumulativeEntitlement(values, { moved: Number(movement) !== 0, previousCertifiedValue: cell.previousCertifiedValue ?? null });
   };
+  // Valhalla UAT (S0019): a cumulative monetary assessment is verified from its own frozen
+  // integer pence and its opening position; its indicative percentage is never used for money.
+  if (isAssessmentCell(cell)) {
+    const assessment = Number(cell.cumulativeAssessmentPence);
+    if (!Number.isSafeInteger(assessment) || cell.contractValue == null) missing('assessment inputs are incomplete.');
+    if (assessment < 0 || assessment > pence(cell.contractValue, 'contract value')) fail('cumulative assessment is outside the approved valuation basis.');
+    const consumed = cell.previousCertifiedValue == null ? row.previous : pence(cell.previousCertifiedValue, 'previous certified value');
+    if (history && history.cashTotal !== consumed) fail('frozen previous certified value does not reconcile to locked history.');
+    const expected = calculateAssessmentCellValues({ cumulativeAssessmentPence: assessment, previousCumulativePct: cell.previousCumulativePct, previousValuePence: row.previous, previousCertifiedPence: consumed, contractValue: cell.contractValue });
+    for(const [field,actual] of [['previousValue',row.previous],['thisCertificateValue',row.current],['certifiedToDateValue',row.cumulative]]) {
+      if(pence(expected[field],field)!==actual) fail('assessed figures differ from the frozen cumulative assessment.');
+    }
+    return delta;
+  }
   // PO-001 Slice 4: measured quantity × frozen rate cells are verified from their own
   // frozen quantity inputs with the same independent movement rounding.
   if (cell.basis === 'quantity') {
@@ -100,7 +114,8 @@ function matrixRounding(row, history = null) {
 // entitlement at the current basis is the cell's previous column, its adjustment is the
 // difference, and its actual previous certified value is the locked cash history. The
 // schedule then presents the actual history, never the revised previous entitlement.
-const movedCell = cell => Number(cell?.thisCertificatePct || 0) !== 0 || Number(cell?.thisCertificateQuantity || 0) !== 0;
+const movedCell = cell => Number(cell?.thisCertificatePct || 0) !== 0 || Number(cell?.thisCertificateQuantity || 0) !== 0
+  || (isAssessmentCell(cell) && Math.round(Number(cell?.thisCertificateValue || 0) * 100) !== 0);
 function basisDisclosure(row, entry) {
   const basis = row.kind === 'Ordered works' ? row.frozenCell?.valuationBasisChange : null;
   if (!basis) return null;

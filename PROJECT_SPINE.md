@@ -1,8 +1,22 @@
 # BuildLite Project Spine
 
-## Current checkpoint - 7 December 2026 (S0019)
+## Current checkpoint - 7 December 2026 (S0019 exact monetary assessment)
 
 Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint.
+
+- **S0019 exact monetary assessment (PO-001):** Codex final GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
+  - Percentage-valued non-plot items accept % or an exact cumulative £, held as integer pence under `cumulative_assessment_v1`.
+  - The % beside a £ assessment is indicative only.
+  - The server refuses a £ assessment on unsupported valuation methods before anything is saved.
+  - Historical certificates keep their original rules.
+- **Release:** Category A, application only. The Product Owner deploys manually: Render commit selection, then Netlify publication.
+- **Unchanged:** existing draft and Locked certificates; Valhalla's activation state and both notice dispatch suspensions.
+- **Retained UAT observations (not developed):** House type in the certificate grid; "Unknown Development" package header; bulk plot selection usability.
+- **Next:** manual deployment, then resumed independent Valhalla UAT. Start new assignments from the current `buildlite-V1-1` head.
+
+## Previous checkpoint - 7 December 2026 (S0019)
+
+Historical except where the monetary assessment checkpoint above changes it.
 
 - **S0019 mixed valuation setup (PO-001):** Codex final GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
   - Plot matrix import with House type and the Cost Code row; cost-code text identity is preserved.

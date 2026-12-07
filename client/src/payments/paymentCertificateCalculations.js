@@ -154,3 +154,54 @@ export function applyCumulativeEntitlement(values, { moved, previousCertifiedVal
   const consumed = previousCertifiedValue == null ? values.previousValue : roundMoney(previousCertifiedValue);
   return { ...values, thisCertificateValue: roundMoney(values.certifiedToDateValue - consumed) };
 }
+
+// Valhalla UAT (S0019, 7 Dec 2026) — mirror of the server. A percentage-valued non-plot item
+// may be assessed as an exact cumulative amount in integer pence; that amount is the fact and
+// its percentages are indicative only. Cells without calculationBasis are valued by percentage.
+export const CALCULATION_BASES = Object.freeze({ cumulativeAssessment: 'cumulative_assessment_v1' });
+
+export const isAssessmentCell = (cell) => cell?.calculationBasis === CALCULATION_BASES.cumulativeAssessment;
+
+/** Exact pence from a typed £ amount ("12,500", "£12500.00"); null when not a penny amount. */
+export function parsePoundsToPence(raw) {
+  const text = String(raw ?? '').replace(/[£,\s]/g, '');
+  if (!/^-?\d+(\.\d{1,2})?$/.test(text)) return null;
+  const [whole, fraction = ''] = text.replace('-', '').split('.');
+  const pence = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  return text.startsWith('-') ? -pence : pence;
+}
+
+export function calculateAssessmentCellValues({
+  cumulativeAssessmentPence,
+  previousCumulativePct = 0,
+  previousValuePence = 0,
+  previousCertifiedPence = null,
+  contractValue,
+}) {
+  const assessment = Number(cumulativeAssessmentPence);
+  const contractPence = Math.round(roundMoney(contractValue) * 100);
+  const previousPct = normalizePct(previousCumulativePct);
+  const cumulativePct = contractPence > 0 ? roundPct((assessment / contractPence) * 100) : 0;
+  const consumed = previousCertifiedPence == null ? previousValuePence : previousCertifiedPence;
+  return {
+    calculationBasis: CALCULATION_BASES.cumulativeAssessment,
+    cumulativeAssessmentPence: assessment,
+    previousCumulativePct: previousPct,
+    thisCertificatePct: roundPct(cumulativePct - previousPct),
+    cumulativePct,
+    previousValue: previousValuePence / 100,
+    thisCertificateValue: (assessment - consumed) / 100,
+    certifiedToDateValue: assessment / 100,
+    remainingValue: Math.max(0, contractPence - assessment) / 100,
+    ...(consumed === previousValuePence ? {} : { previousCertifiedValue: consumed / 100 }),
+  };
+}
+
+export function validateAssessmentPence(cumulativeAssessmentPence, contractValue) {
+  const errors = [];
+  const contractPence = Math.round(roundMoney(contractValue) * 100);
+  if (!Number.isSafeInteger(cumulativeAssessmentPence)) errors.push('Enter an amount in pounds and pence.');
+  else if (cumulativeAssessmentPence < 0) errors.push('The cumulative assessment cannot be below £0.00.');
+  else if (cumulativeAssessmentPence > contractPence) errors.push(`Cannot exceed the approved value of £${(contractPence / 100).toLocaleString('en-GB', { minimumFractionDigits: 2 })}.`);
+  return errors;
+}

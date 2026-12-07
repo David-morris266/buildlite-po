@@ -140,7 +140,67 @@ function applyCumulativeEntitlement(values, { moved, previousCertifiedValue = nu
   };
 }
 
+// Valhalla UAT (S0019, 7 Dec 2026): calculation bases for a percentage-valued non-plot item.
+// A cell without calculationBasis is valued from its percentage (every historical cell).
+//   cumulative_assessment_v1  the QS's cumulative monetary assessment, in integer pence, is the
+//                             fact. Percentages on the cell are indicative (2 d.p.) and are
+//                             never used to recalculate money.
+const CALCULATION_BASES = Object.freeze({
+  cumulativeAssessment: "cumulative_assessment_v1",
+});
+
+const isAssessmentCell = (cell) => cell?.calculationBasis === CALCULATION_BASES.cumulativeAssessment;
+
+/**
+ * Values for a cumulative monetary assessment (integer pence). Current certification is the
+ * cumulative assessment less the actual value previously certified. previousValue is the
+ * last frozen cumulative for the identity (the schedule's opening position); where the
+ * actual previous certification differs from it (historic rounding drift) it is frozen as
+ * previousCertifiedValue, exactly as under cumulative_entitlement_v1.
+ */
+function calculateAssessmentCellValues({
+  cumulativeAssessmentPence,
+  previousCumulativePct = 0,
+  previousValuePence = 0,
+  previousCertifiedPence = null,
+  contractValue,
+}) {
+  const assessment = Number(cumulativeAssessmentPence);
+  const contractPence = Math.round(roundMoney(contractValue) * 100);
+  const previousPct = normalizePct(previousCumulativePct);
+  const cumulativePct = contractPence > 0 ? roundPct((assessment / contractPence) * 100) : 0;
+  const consumed = previousCertifiedPence == null ? previousValuePence : previousCertifiedPence;
+  return {
+    calculationBasis: CALCULATION_BASES.cumulativeAssessment,
+    cumulativeAssessmentPence: assessment,
+    previousCumulativePct: previousPct,
+    thisCertificatePct: roundPct(cumulativePct - previousPct),
+    cumulativePct,
+    previousValue: previousValuePence / 100,
+    thisCertificateValue: (assessment - consumed) / 100,
+    certifiedToDateValue: assessment / 100,
+    remainingValue: Math.max(0, contractPence - assessment) / 100,
+    ...(consumed === previousValuePence ? {} : { previousCertifiedValue: consumed / 100 }),
+  };
+}
+
+/** Bounds for a cumulative monetary assessment against the approved valuation basis. */
+function validateAssessmentPence(cumulativeAssessmentPence, contractValue) {
+  const errors = [];
+  const contractPence = Math.round(roundMoney(contractValue) * 100);
+  if (!Number.isSafeInteger(cumulativeAssessmentPence)) errors.push("The cumulative assessment must be an exact amount in pence.");
+  else if (cumulativeAssessmentPence < 0) errors.push("The cumulative assessment cannot be below £0.00.");
+  else if (cumulativeAssessmentPence > contractPence) {
+    errors.push(`The cumulative assessment cannot exceed the approved value of £${(contractPence / 100).toFixed(2)}.`);
+  }
+  return errors;
+}
+
 module.exports = {
+  CALCULATION_BASES,
+  isAssessmentCell,
+  calculateAssessmentCellValues,
+  validateAssessmentPence,
   ROUNDING_VERSIONS,
   CURRENT_ROUNDING_VERSION,
   applyCumulativeEntitlement,

@@ -308,14 +308,26 @@ async function buildCostCodeAttribution(dbClient, {
 // PO-001 Slice 2: negative movements recorded or changed by this save, with the
 // previous, movement and revised cumulative positions and the resulting credit.
 function changedProgressCorrections(cells, previousProgress) {
-  const { progressPctForCell, progressQuantityForCell, progressCorrectionReasonForCell } = require("./paymentCertificateFinancials");
+  const { progressAssessmentForCell, progressPctForCell, progressQuantityForCell, progressCorrectionReasonForCell } = require("./paymentCertificateFinancials");
+  const assessed = (cell) => cell.calculationBasis === "cumulative_assessment_v1";
   return (cells || [])
-    .filter((cell) => cell.thisCertificatePct < 0 || cell.thisCertificateQuantity < 0)
-    .filter((cell) => (cell.thisCertificateQuantity != null
+    .filter((cell) => cell.thisCertificatePct < 0 || cell.thisCertificateQuantity < 0 || (assessed(cell) && cell.thisCertificateValue < 0))
+    .filter((cell) => (assessed(cell)
+      ? progressAssessmentForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.cumulativeAssessmentPence
+      : cell.thisCertificateQuantity != null
       ? progressQuantityForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.thisCertificateQuantity
       : progressPctForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.thisCertificatePct)
       || progressCorrectionReasonForCell(previousProgress, cell.plotKey, cell.stageKey) !== cell.correctionReason)
-    .map((cell) => cell.thisCertificateQuantity != null ? ({
+    .map((cell) => assessed(cell) ? ({
+      plotId: cell.plotKey,
+      stageKey: cell.stageKey,
+      basis: cell.basis,
+      calculationBasis: cell.calculationBasis,
+      previousCertifiedValue: cell.previousCertifiedValue ?? cell.previousValue,
+      revisedCumulativeValue: cell.certifiedToDateValue,
+      creditValue: cell.thisCertificateValue,
+      reason: cell.correctionReason,
+    }) : cell.thisCertificateQuantity != null ? ({
       plotId: cell.plotKey,
       stageKey: cell.stageKey,
       basis: cell.basis,

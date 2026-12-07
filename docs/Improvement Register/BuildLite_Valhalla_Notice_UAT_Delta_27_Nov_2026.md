@@ -2113,3 +2113,60 @@ Committed and pushed on `buildlite-V1-1` as a Category A, application-only relea
 - House type is missing from the certificate grid.
 - The package header shows "Unknown Development".
 - Bulk plot selection usability in the certificate grid is to be reviewed during independent UAT.
+
+### 7 December 2026: independent Valhalla UAT, S0019 percentage valuation monetary entry (Option A approved; Codex final GO; committed, awaiting manual release)
+
+**Finding.** On Certificate 1 the QS wanted to assess £12,500 against the £150,000 Roads non-plot item, which is valued by percentage. Only a percentage can be entered, and percentages are held to 2 decimal places. Entering 8.333333333% is stored as 8.33%, which gives £12,495.00.
+
+**Persistence model (inspected).** Certificate progress and frozen cells are stored in the JSONB `payload`, so no schema migration is needed. However, a percentage cell's money is always derived as round(contract × cumulative% at 2 d.p.). That derivation is repeated and enforced in several places:
+- the progress validator;
+- the certificate engine and cumulative-entitlement rule;
+- the locked-history evidence verifier, which recomputes every frozen value from its recorded percentage;
+- the valuation-schedule rounding verifier;
+- the client calculation mirror.
+
+An exact monetary assessment therefore cannot be kept by the client alone; the derived figure would fail the verifiers. Preserving it requires a change to the certificate financial model (no migration), which was reported to the Product Owner before implementation.
+
+**Decision (Product Owner, 7 December 2026).** Option A was approved: for percentage-valued non-plot items, the exact cumulative £ assessment is the authority. No migration, and no historical data is rewritten.
+
+**Correction implemented (local, uncommitted).**
+- **Entry.** Each percentage-valued non-plot item now has two fields in the existing Non-plot works table: % and £.
+  - Each field previews the other.
+  - Only the field the QS edits is saved. Moving between the fields without an edit saves nothing.
+  - A £ entry is saved as exact integer pence (`cumulativeAssessmentPence`). The % shown alongside it is indicative and labelled "£ assessed; % indicative".
+  - A reduction below the amount actually certified needs a correction reason, as before.
+- **Calculation.** Assessed cells carry explicit, versioned calculation-basis metadata: `calculationBasis: cumulative_assessment_v1`.
+  - Current certification = cumulative assessment − actual previous certification.
+  - The opening position is the identity's last frozen cumulative. Historic rounding drift is frozen as `previousCertifiedValue`, as under `cumulative_entitlement_v1`.
+  - Once an identity is assessed, a later % entry sets the cumulative entitlement at the approved value (50% of £150,000 = £75,000).
+- **Server authority.** The server validates the assessment against the approved valuation basis: whole pence, from £0 up to the approved value. It refuses an entry carrying both an assessment and a movement, and refuses assessments on plot, measured and staged cells. It ignores client-calculated money.
+- **Verification paths.** The following all verify assessed cells from their frozen pence, never from the indicative %:
+  - the locked-history evidence verifier (server and client mirror);
+  - the valuation-schedule rounding verifier;
+  - source-authority governed-correction detection and evidence fingerprint;
+  - the correction audit.
+- **Unchanged.** Cells without `calculationBasis` (every historical cell) keep their original calculation and verification rules. Plot-cell, measured and staged valuation are untouched. Existing drafts recording a % remain valid.
+
+**Defect found during browser verification and fixed.** The client's progress merge (`applyPositionalProgressPatch`) dropped entries with no % or quantity, so the first browser save stored empty progress. It now carries assessments, and a regression test covers it.
+
+**Acceptance.**
+- **Local browser on the guarded test database** (S0019-shaped order, Roads £150,000):
+  - Certificate 1: £12,500 entered (8.33% indicative), saved and reloaded unchanged, then submitted, approved and locked. Gross £12,500.00, retention £625.00, net £11,875.00. The frozen cell holds 1,250,000 pence on 4210.
+  - Certificate 2: £20,000, movement +£7,500.00.
+  - Certificate 3: £18,000 refused until a reason was given, then −£2,000.00 with the reason frozen.
+  - Certificate 4: 50% entered, previewing £75,000.00 and saving +£57,000.00.
+  - A read-only check showed the schedule reconciling with no rounding rows and CVR £18,000 on 4210.
+- **Tests.**
+  - Server (sequential, `buildlite_test`): two new lifecycle tests covering all seven acceptance points, including a percentage-only history (8.33% → £12,495) then £12,500 certifying £5. The affected suites give 164 pass. The 8 failures predate this change: test 27 (known baseline) and 7 schedule-document tests failing on an unrelated mock query.
+  - Client: 10 new tests (calculation mirror, cell model, progress merge, entry component). Related suites give 544 pass; the 4 failures predate this change.
+- **Evidence** (local, not for commit): `.claude/uat-evidence-s0019-monetary/` in the worktree. Fixtures were removed afterwards, and activation was restored to off.
+
+**Independent review P1 (Codex, 7 December 2026) and correction.**
+- **Finding.** The measured branch of the server valuation returned before the unsupported-method check. A `cumulativeAssessmentPence` entry on a measured item (£10,000 basis, saved £2,500 quantity assessment) returned 200, replaced the saved quantity and allowed certification at £0.
+- **Correction.** The check now runs before every valuation branch, so a £ assessment on a measured, staged or plot cell is refused with 400 before anything is valued or saved.
+- **Regression test** (`po001MixedValuation.test.js`). It reproduced the defect before the correction and passes after it. It also shows:
+  - saved progress and the draft version stay intact for measured, staged and plot cells;
+  - valid measured quantity and percentage / £ entry still certify.
+- The mixed-valuation suite gives 24 of 24.
+
+**Final independent acceptance.** Codex final GO on 7 December 2026. The unsupported-method challenge passed with exit 0, and all earlier commercial and financial findings remain accepted. Committed and pushed on `buildlite-V1-1` as a Category A, application-only release: no migration, frontier 079. The Product Owner deploys manually: Render commit selection, then the matching Netlify publication. Existing draft and Locked certificates, Valhalla's contractual activation and both notice dispatch suspensions are preserved.

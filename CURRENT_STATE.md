@@ -1,8 +1,35 @@
 # BuildLite Current State
 
-## Current checkpoint - 7 December 2026 (S0019 mixed valuation setup: Codex final GO, committed, awaiting manual release)
+## Current checkpoint - 7 December 2026 (S0019 exact monetary assessment: Codex final GO, committed, awaiting manual release)
 
 Read this section first. The earlier 7 December and 4 December checkpoints below remain in force except where this section changes it.
+
+- **What.** An exact cumulative £ assessment, alongside % entry, for non-plot items valued by percentage complete (PO-001, Valhalla UAT S0019, Option A approved by the Product Owner on 7 December 2026).
+  - A £ entry is held as exact integer pence. The % beside it is indicative only and never overwrites the £ amount.
+  - Current certification = cumulative assessment − the amount actually certified before.
+  - Assessed cells carry explicit, versioned calculation-basis metadata: `cumulative_assessment_v1`. Historical percentage-only cells keep their original rules.
+  - The server validates every assessment against the approved valuation basis. It refuses a £ assessment for measured, staged and plot cells before anything is valued or saved, which closes the Codex P1.
+  - Signed corrections, correction reasons, commitment authority, reconciliation and approval safeguards are unchanged.
+  - Detail: the 27 Nov UAT supplement, 7 December 2026 S0019 monetary entry section.
+- **Independent acceptance.** Codex final GO on 7 December 2026. Accepted:
+  - the exact £12,500 through save, reload, submission, approval, lock and CVR;
+  - 50% giving £75,000;
+  - movements of +£7,500 and a governed −£2,000;
+  - no rounding drift and historical compatibility;
+  - CVR attribution.
+  - Its unsupported-method challenge passed with exit 0.
+- **Commit.** Committed and pushed on `buildlite-V1-1`. No migration; the frontier stays at 079.
+- **Release.** Category A, application only. The Product Owner manually selects the commit on Render and then publishes the matching Netlify build.
+- **Unchanged.** Existing draft and Locked certificates, Valhalla's contractual activation state and both notice dispatch suspensions are preserved. Rollback to `068a935` remains excluded.
+- **Outstanding non-blocking UAT observations (not developed):**
+  - House type is missing from the certificate grid.
+  - The package header shows "Unknown Development".
+  - Review bulk plot selection usability during independent UAT.
+- **Next.** Product Owner manual deployment, then resumed independent Valhalla UAT.
+
+## Previous checkpoint - 7 December 2026 (S0019 mixed valuation setup: Codex final GO, committed, awaiting manual release)
+
+Historical except where the monetary assessment checkpoint above changes it.
 
 - **What.** S0019 mixed valuation setup corrections from hosted Valhalla UAT (PO-001):
   - The Excel plot × stage importer reads a House type column as a plot attribute and the workbook's Cost Code row as stage cost codes, and excludes metadata and total rows. Cost codes keep their exact text identity.
