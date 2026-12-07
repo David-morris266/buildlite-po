@@ -208,3 +208,73 @@ describe('cumulative-entitlement rounding (client mirror)', () => {
     expect(run(pond, 'thisCertificateQuantity', [10.5, -0.5, 0.5])).toEqual([2.63, -0.13, 0.13]);
   });
 });
+
+// S0019 hosted UAT (7 Dec 2026): workbook stage codes and remaining order scope.
+import { importMixedExtension, itemContractValue as itemContractValueOf, itemFromOrderScope, remainingOrderScope } from './measuredValuationClient';
+
+describe('S0019 import attribution and remaining order scope', () => {
+  const stages = ['Plot Build G Works', 'Drives'];
+  const payload = { stages, stageCostCodes: ['5110', '5515'] };
+  const codes = [
+    { costCodeKey: '2420', costCodeSnapshot: '2420 — Sewers Adoption (s104)', description: 'Sewers', orderValue: 125000 },
+    { costCodeKey: '3342', costCodeSnapshot: '3342 — Services', description: 'Services', orderValue: 50000 },
+    { costCodeKey: '4210', costCodeSnapshot: '4210 — Roads to Basecourse', description: 'Roads', orderValue: 150000 },
+    { costCodeKey: '5110', costCodeSnapshot: '5110 — Plot Build Groundworks', description: 'Foundations', orderValue: 358000 },
+    { costCodeKey: '5515', costCodeSnapshot: '5515 — Drives', description: 'Drives', orderValue: 175000 },
+  ];
+  const plots = [{ id: 'plot-0-1', label: '1', values: [4773.33, 2333.33] }];
+
+  it('a first contractual import starts the mixed extension with the workbook stage codes', () => {
+    const extension = importMixedExtension(null, payload, { contractual: true });
+    expect(extension.valuationModel).toBe(2);
+    expect(extension.stageIds).toHaveLength(2);
+    expect(extension.stageCostCodes).toEqual(['5110', '5515']);
+    expect(extension.items).toEqual([]);
+  });
+
+  it('legacy packages, workbooks without codes and existing legacy matrices are unchanged', () => {
+    expect(importMixedExtension(null, payload, { contractual: false })).toEqual({});
+    expect(importMixedExtension(null, { stages }, { contractual: true })).toEqual({});
+    expect(importMixedExtension({ layout: 'plot-stage', stages, plots }, payload, { contractual: true })).toEqual({});
+  });
+
+  it('a re-import keeps deliberate stage codes and items, filling only blank stages', () => {
+    const existing = { valuationModel: 2, stages, stageIds: ['st-a', 'st-b'], stageCostCodes: ['', '5110'], items: [{ id: 'sewers' }] };
+    const extension = importMixedExtension(existing, payload, { contractual: true });
+    expect(extension.stageIds).toEqual(['st-a', 'st-b']);
+    expect(extension.stageCostCodes).toEqual(['5110', '5110']);
+    expect(extension.items).toEqual([{ id: 'sewers' }]);
+  });
+
+  it('identifies the order lines no plot stage or item values: 2420, 3342 and 4210 (£325,000)', () => {
+    const remaining = remainingOrderScope({ codes, plots, stageCostCodes: ['5110', '5515'], items: [] });
+    expect(remaining.map((entry) => [entry.costCodeKey, entry.description, entry.orderValue])).toEqual([
+      ['2420', 'Sewers', 125000], ['3342', 'Services', 50000], ['4210', 'Roads', 150000],
+    ]);
+  });
+
+  it('adopted scope is never offered again, so repeating the action cannot allocate a code twice', () => {
+    const first = remainingOrderScope({ codes, plots, stageCostCodes: ['5110', '5515'], items: [] });
+    const items = first.map((entry) => itemFromOrderScope(entry));
+    expect(items.map((item) => [item.label, item.basis, item.costCode, item.value])).toEqual([
+      ['Sewers', 'percent', '2420', 125000], ['Services', 'percent', '3342', 50000], ['Roads', 'percent', '4210', 150000],
+    ]);
+    expect(remainingOrderScope({ codes, plots, stageCostCodes: ['5110', '5515'], items })).toEqual([]);
+    // A stage with no code covers nothing, so its order line stays visible (reconciliation still blocks it).
+    expect(remainingOrderScope({ codes, plots, stageCostCodes: ['5110', ''], items }).map((entry) => entry.costCodeKey)).toEqual(['5515']);
+  });
+
+  it('measured and staged adoption reconcile to the approved value', () => {
+    const scope = { costCodeKey: '4210', costCodeSnapshot: '4210', description: 'Roads', orderValue: 150000 };
+    const quantity = itemFromOrderScope(scope, 'quantity');
+    expect([quantity.basis, quantity.quantity, quantity.unit, quantity.rate, itemContractValueOf(quantity)]).toEqual(['quantity', 1, 'item', 150000, 150000]);
+    const staged = itemFromOrderScope(scope, 'stages');
+    expect([staged.basis, staged.costCode, staged.stages.length, itemContractValueOf(staged)]).toEqual(['stages', '4210', 1, 150000]);
+  });
+
+  it('a single-code order is covered by any plot value or item', () => {
+    const single = [codes[3]];
+    expect(remainingOrderScope({ codes: single, plots, stageCostCodes: [], items: [] })).toEqual([]);
+    expect(remainingOrderScope({ codes: single, plots: [], stageCostCodes: [], items: [] }).map((entry) => entry.costCodeKey)).toEqual(['5110']);
+  });
+});

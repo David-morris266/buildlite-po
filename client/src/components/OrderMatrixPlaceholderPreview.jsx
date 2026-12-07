@@ -5,7 +5,7 @@ import { hasOrderMatrix, loadOrderMatrix, resolveOrderMatrixForPackage } from '.
 import { isOrderMatrixServerAuthorityEnabled } from '../payments/orderMatrixAuthority';
 import { persistOrderMatrix } from '../payments/orderMatrixServerMutations';
 import { recordMatrixSaved } from '../payments/subcontractPackageStore';
-import { carryMixedExtension } from '../payments/measuredValuationClient';
+import { importMixedExtension } from '../payments/measuredValuationClient';
 import MixedValuationSetup from './MixedValuationSetup';
 
 function ImportedMatrixTable({ matrix }) {
@@ -16,15 +16,20 @@ function ImportedMatrixTable({ matrix }) {
     Array.isArray(matrix.plots) &&
     matrix.plots.length
   ) {
+    const showHouseType = matrix.plots.some((plot) => plot.houseType);
     return (
       <div className="po-table-wrap po-matrix-imported__table-wrap">
         <table className="po-data-table po-matrix-imported__table">
           <thead>
             <tr>
               <th className="po-matrix-imported__plot">Plot</th>
-              {matrix.stages.map((stage) => (
+              {showHouseType ? <th className="po-matrix-imported__plot">House type</th> : null}
+              {matrix.stages.map((stage, index) => (
                 <th key={stage} className="po-matrix-imported__stage">
                   {stage}
+                  {matrix.stageCostCodes?.[index] ? (
+                    <span className="po-matrix-imported__stage-code"> · {matrix.stageCostCodes[index]}</span>
+                  ) : null}
                 </th>
               ))}
             </tr>
@@ -35,6 +40,7 @@ function ImportedMatrixTable({ matrix }) {
                 <th scope="row" className="po-matrix-imported__plot">
                   {plot.label}
                 </th>
+                {showHouseType ? <td>{plot.houseType || '—'}</td> : null}
                 {(plot.values || []).map((value, index) => (
                   <td
                     key={`${plot.label || plot.id}-${index}`}
@@ -108,7 +114,8 @@ export default function OrderMatrixPlaceholderPreview({
       plots: payload.plots,
       // PO-001 Slice 4: re-importing the plot grid keeps stage ids (by label), stage
       // cost codes and non-plot works of a mixed matrix. Legacy matrices are unchanged.
-      ...carryMixedExtension(matrix, payload.stages),
+      // S0019 UAT: on a contractual package a workbook Cost Code row attributes the stages.
+      ...importMixedExtension(isFirstSave ? null : matrix, payload, { contractual: mixedValuationAvailable }),
     });
 
     if (!result.ok) {
@@ -141,6 +148,7 @@ export default function OrderMatrixPlaceholderPreview({
         <OrderMatrixImportWizard
           order={order}
           requirePlotStageLayout
+          nonPlotWorksAvailable={mixedValuationAvailable}
           importing={saving}
           onCancel={() => {
             if (saving) return;
@@ -181,6 +189,22 @@ export default function OrderMatrixPlaceholderPreview({
 
   return (
     <div className={`po-matrix-page${embedded ? ' po-matrix-page--embedded' : ''}`}>
+      {mixedValuationAvailable ? (
+        <section className="po-module-card po-matrix-basis-guide" aria-label="How this account is valued">
+          <h2 className="po-matrix-section__title">How this account is valued</h2>
+          <ol className="po-matrix-basis-guide__steps">
+            <li><strong>Plot matrix</strong> — import plots × payment stages from your spreadsheet.</li>
+            <li>
+              <strong>Non-plot works</strong> — value the remaining approved order lines by % complete,
+              measured quantity or agreed stages, without re-keying them.
+            </li>
+            <li>
+              <strong>Reconciliation</strong> — both parts are checked against the approved order by cost
+              code, then certified together in one payment certificate.
+            </li>
+          </ol>
+        </section>
+      ) : null}
       {!showImportedMatrix ? (
         <section className="po-module-card po-matrix-empty po-matrix-empty--housebuilder">
           <h2 className="po-matrix-section__title">Import your valuation matrix</h2>
@@ -189,7 +213,9 @@ export default function OrderMatrixPlaceholderPreview({
             left, payment stages across the top, values in each cell.
           </p>
           <p className="po-matrix-empty__support">
-            BuildLite preserves your existing commercial valuation layout.
+            BuildLite preserves your existing commercial valuation layout. Descriptive
+            columns such as House type are kept with each plot, and a Cost Code row under
+            the stage headings attributes each stage to its order cost code.
           </p>
           <div className="po-matrix-empty__actions">
             <button
@@ -230,6 +256,15 @@ export default function OrderMatrixPlaceholderPreview({
             <div>
               <dt>Committed value</dt>
               <dd>£{formatMoney(order.committedValue)}</dd>
+            </div>
+            <div>
+              <dt>Plot matrix value</dt>
+              <dd>
+                £{formatMoney((matrix?.plots || []).reduce(
+                  (sum, plot) => sum + (plot.values || []).reduce((plotSum, value) => plotSum + Math.round((Number(value) || 0) * 100), 0),
+                  0
+                ) / 100)}
+              </dd>
             </div>
             <div>
               <dt>Layout</dt>

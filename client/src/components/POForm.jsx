@@ -955,6 +955,14 @@ export default function POForm({
               </fieldset>
               ) : null}
 
+              {/* S0019 UAT (7 Dec 2026): say why the choice is absent while contractual accounts are off. */}
+              {contractActive === false && !splitCodes ? (
+                <p className="po-allocation-mode__note" data-testid="po-multiple-activation-note">
+                  Multiple cost codes are available on subcontract orders when contractual subcontract accounts are
+                  active (Administration → Company → Subcontract Accounts).
+                </p>
+              ) : null}
+
               {splitCodes ? (
                 <div className="po-allocation-mode__note" data-testid="po-split-hint">
                   <strong>Each line has its own cost code</strong> (see Line items). Search by number, description or trade.

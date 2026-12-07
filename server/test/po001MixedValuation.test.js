@@ -16,12 +16,13 @@ const { establishOrderCodes, establishCodes, removeEstablishment } = require('./
 const { SCENARIOS, ORDER_BY_CODE, FENCING, ROUNDING_CYCLE } = require('./fixtures/test002ExpectedResults');
 const identity = require('../services/contractPackageIdentity');
 const { buildCellId } = require('../services/paymentCertificateCellIdentity');
-const { buildCommitmentsByCostCode } = require('../services/cvrCloseEngine');
+const { buildCertifiedByCostCode, buildCommitmentsByCostCode } = require('../services/cvrCloseEngine');
+const { rowToDocument: certificateRowToDocument } = require('../services/paymentCertificateMapper');
 const { loadPurchaseOrders: loadPurchaseOrdersForCvr } = require('../services/cvrCloseSources');
 const { buildValuationSchedule } = require('../services/paymentCertificateValuationSchedule');
 
 const expectedFor = (id) => SCENARIOS.find((item) => item.id === id).expected;
-const LABELS = { 5510: 'Roads', 5520: 'Sewers', 5110: 'Foundations', 5120: 'Oversites', 5530: 'Plot drainage', 5571: 'External works', 5580: 'Topsoil', 5545: 'Plot fencing' };
+const LABELS = { 5510: 'Roads', 5520: 'Sewers', 5110: 'Foundations', 5120: 'Oversites', 5530: 'Plot drainage', 5571: 'External works', 5580: 'Topsoil', 5545: 'Plot fencing', 2420: 'Sewers Adoption (s104)', 4210: 'Roads to Basecourse', 5515: 'Drives', 3342: 'Services', '5110.0': 'Foundations extras (distinct code)' };
 const label = (code) => `${code} — ${LABELS[code]}`;
 const CONTRACT_TABLES = ['package_order_lines', 'package_contract_memberships', 'package_purchase_orders', 'purchase_order_package_intents', 'packages', 'package_contract_activation_events', 'package_matrix_variance_acceptances'];
 
@@ -310,6 +311,98 @@ if (!isDbConfigured()) {
     // Original commitment by code is unchanged by certification.
     const commitment = await commitmentTotals(development.id);
     for (const [code, amount] of Object.entries(ORDER_BY_CODE)) assert.equal(commitment[code], amount);
+  });
+
+  // ------------------------------------------------------------------ S0019 hosted UAT (7 Dec 2026)
+
+  test('S0019: imported plot matrix (workbook Cost Code row, house types) plus remaining order lines by % reconcile £858,000 in one certificate', async () => {
+    const { packageId, development } = await contractPackage([
+      { costCode: label('2420'), amount: 125000, description: 'Sewers' },
+      { costCode: label('4210'), amount: 150000, description: 'Roads' },
+      { costCode: label('5110'), amount: 358000, description: 'Foundations' },
+      { costCode: label('5515'), amount: 175000, description: 'Drives' },
+      { costCode: label('3342'), amount: 50000, description: 'Services' },
+    ]);
+    // The body the client sends after importing S0019 Matrix.xlsx: 75 plots, two stages, the
+    // workbook's Cost Code row as stage codes and House type as a plot attribute.
+    const plots = Array.from({ length: 75 }, (_, i) => ({
+      id: `plot-${i}-${i + 1}`, label: String(i + 1), houseType: i % 2 ? '242 A' : '354',
+      values: i === 74 ? [4773.58, 2333.58] : [4773.33, 2333.33],
+    }));
+    const grid = { committedValue: 858000, stages: ['Plot Build G Works', 'Drives'], stageIds: ['st-pbgw', 'st-drives'], stageCostCodes: ['5110', '5515'], plots };
+    const imported = await saveMatrix(packageId, { ...grid, items: [] });
+    assert.equal(imported.plots[1].houseType, '242 A', 'house type is kept as a plot attribute');
+
+    const before = await reconciliation(packageId);
+    assert.deepEqual(Object.fromEntries(before.codes.map((code) => [code.costCodeKey, [code.matrixValue, code.orderValue, code.status, code.description]])), {
+      2420: [0, 125000, 'variance', 'Sewers'],
+      3342: [0, 50000, 'variance', 'Services'],
+      4210: [0, 150000, 'variance', 'Roads'],
+      5110: [358000, 358000, 'reconciled', 'Foundations'],
+      5515: [175000, 175000, 'reconciled', 'Drives'],
+    }, 'the plot matrix covers 5110 and 5515 exactly; the remaining order lines carry their approved wording');
+    assert.equal(before.ready, false, 'unvalued order scope blocks certification');
+
+    // Remaining order scope adopted by % complete at the approved values (no re-keying).
+    await saveMatrix(packageId, {
+      ...grid,
+      stageIds: imported.stageIds,
+      items: [
+        { id: 'sewers', label: 'Sewers', basis: 'percent', costCode: '2420', value: 125000 },
+        { id: 'roads', label: 'Roads', basis: 'percent', costCode: '4210', value: 150000 },
+        { id: 'services', label: 'Services', basis: 'percent', costCode: '3342', value: 50000 },
+      ],
+    }, imported.version);
+    const after = await reconciliation(packageId);
+    assert.equal(after.ready, true, JSON.stringify(after));
+    assert.deepEqual(after.totals, { matrixValue: 858000, orderValue: 858000, variance: 0 });
+    assert.ok(after.codes.every((code) => code.status === 'reconciled'));
+
+    // One consolidated certificate: plots 1–10 complete on both stages, Sewers 20%, Roads 10%, Services 50%.
+    const plotProgress = merge(...Array.from({ length: 10 }, (_, i) => merge(pct(`plot-${i}-${i + 1}`, 'st-pbgw', 100), pct(`plot-${i}-${i + 1}`, 'st-drives', 100))));
+    const c1 = await certify(packageId, merge(plotProgress, itemPct('sewers', 20), itemPct('roads', 10), itemPct('services', 50)));
+    const expectedByCode = { 2420: 25000, 3342: 25000, 4210: 15000, 5110: 47733.3, 5515: 23333.3 };
+    assert.deepEqual(byCode(c1), expectedByCode);
+    assert.deepEqual([c1.grossValue, c1.retention], [136066.6, 6803.33]);
+    assert.equal(cell(c1, 'plot-0-1', 'st-pbgw').houseType, '354');
+
+    // CVR: certified cost lands on each code; the commitment by code is unchanged.
+    const certificates = (await pool.query('SELECT * FROM package_payment_certificates WHERE client_id = $1 AND development_id = $2', [clientId, development.id])).rows.map((row) => certificateRowToDocument(row, []));
+    const certified = buildCertifiedByCostCode(development.id, await loadPurchaseOrdersForCvr(clientId, development.id), certificates);
+    assert.deepEqual(Object.fromEntries([...certified.totals].filter(([, value]) => value !== 0)), expectedByCode);
+    const commitment = await commitmentTotals(development.id);
+    assert.deepEqual([commitment['2420'], commitment['4210'], commitment['5110'], commitment['5515'], commitment['3342']], [125000, 150000, 358000, 175000, 50000]);
+  });
+
+  // Codex reproduction (7 Dec 2026): 5110 and 5110.0 are distinct valid codes in the company master.
+  test('S0019 follow-up: a workbook stage code 5110.0 attributes to 5110.0, never to the distinct code 5110', async () => {
+    const { packageId } = await contractPackage([
+      { costCode: label('5110'), amount: 1000, description: 'Foundations' },
+      { costCode: label('5110.0'), amount: 100, description: 'Foundations extras' },
+    ]);
+    const saved = await saveMatrix(packageId, {
+      committedValue: 1100, stages: ['Slab', 'Extras'], stageIds: ['st-slab', 'st-extras'], stageCostCodes: ['5110', '5110.0'],
+      plots: [{ id: 'plot-1', label: '1', values: [1000, 100] }], items: [],
+    });
+    assert.deepEqual(saved.stageCostCodes, ['5110', '5110.0'], 'stage codes keep their textual identity');
+    const rec = await reconciliation(packageId);
+    assert.equal(rec.ready, true, JSON.stringify(rec));
+    assert.deepEqual(Object.fromEntries(rec.codes.map((code) => [code.costCodeKey, code.matrixValue])), { 5110: 1000, '5110.0': 100 });
+
+    const certificate = await certify(packageId, merge(pct('plot-1', 'st-slab', 100), pct('plot-1', 'st-extras', 100)));
+    assert.deepEqual(byCode(certificate), { 5110: 1000, '5110.0': 100 }, 'the £100 lands on 5110.0, not 5110');
+  });
+
+  test('S0019 follow-up: a workbook stage code not on the order is reported, never substituted with a similar code', async () => {
+    const { packageId } = await contractPackage([{ costCode: label('5110'), amount: 1000, description: 'Foundations' }]);
+    await saveMatrix(packageId, {
+      committedValue: 1000, stages: ['Slab', 'Extras'], stageIds: ['st-slab', 'st-extras'], stageCostCodes: ['5110', '5110.0'],
+      plots: [{ id: 'plot-1', label: '1', values: [900, 100] }], items: [],
+    });
+    const rec = await reconciliation(packageId);
+    assert.equal(rec.ready, false, 'an unresolved reference blocks certification');
+    assert.deepEqual(Object.fromEntries(rec.codes.map((code) => [code.costCodeKey, code.matrixValue])), { 5110: 900 }, '5110.0 is not folded into 5110');
+    assert.deepEqual(rec.unattributed.map((item) => item.issue), ['code-not-on-order']);
   });
 
   // ------------------------------------------------------------------ S19 / S20

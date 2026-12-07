@@ -7,7 +7,9 @@ import {
   MIXED_VALUATION_MODEL,
   isMixedMatrix,
   itemContractValue,
+  itemFromOrderScope,
   newStableId,
+  remainingOrderScope,
 } from '../payments/measuredValuationClient';
 
 /**
@@ -170,6 +172,7 @@ export default function MixedValuationSetup({ order, matrix, onSaved }) {
   const [stageCodes, setStageCodes] = useState(() => (isMixedMatrix(matrix) ? matrix.stageCostCodes : []));
   const [saving, setSaving] = useState(false);
   const [saveErrors, setSaveErrors] = useState([]);
+  const [scopeBasis, setScopeBasis] = useState({});
   const mixed = isMixedMatrix(matrix);
 
   const load = useCallback(async () => {
@@ -236,6 +239,25 @@ export default function MixedValuationSetup({ order, matrix, onSaved }) {
   }
 
   const itemsTotal = items.reduce((sum, item) => sum + itemContractValue(item), 0);
+  const plotTotal = (matrix?.plots || []).reduce(
+    (sum, plot) => sum + (plot.values || []).reduce((plotSum, value) => plotSum + Math.round((Number(value) || 0) * 100), 0),
+    0
+  ) / 100;
+  // S0019 UAT: approved order scope no plot stage or item values yet, adopted from the order
+  // lines (description, code, approved value). Recomputed from the draft, so adopting twice,
+  // or after a re-import, never allocates a code again.
+  const remaining = remainingOrderScope({
+    codes,
+    plots: matrix?.plots || [],
+    stageCostCodes: multiCode ? stageCodes || [] : [],
+    items,
+  });
+
+  function adoptScope(entries, basisFor = (entry) => scopeBasis[entry.costCodeKey] || 'percent') {
+    if (!entries.length) return;
+    setItems((current) => [...current, ...entries.map((entry) => itemFromOrderScope(entry, basisFor(entry)))]);
+    setEditing(true);
+  }
 
   return (
     <section className="po-module-card po-mixed" aria-label="Non-plot works and reconciliation">
@@ -243,7 +265,7 @@ export default function MixedValuationSetup({ order, matrix, onSaved }) {
         <div>
           <h2 className="po-matrix-section__title">Non-plot works</h2>
           <p className="po-matrix-imported__meta">
-            Works valued without plots — by % complete, measured quantity × agreed rate, or agreed stages — in the same certificate.
+            Order scope valued without plots — by % complete, measured quantity × agreed rate, or agreed stages — certified in the same payment certificate as the plot matrix.
           </p>
         </div>
         {!editing ? (
@@ -252,6 +274,87 @@ export default function MixedValuationSetup({ order, matrix, onSaved }) {
           </button>
         ) : null}
       </div>
+
+      {reconciliation ? (
+        <dl className="po-matrix-commercial__grid po-mixed__basis" aria-label="Valuation basis">
+          <div>
+            <dt>Plot matrix</dt>
+            <dd>{money(plotTotal)}</dd>
+          </div>
+          <div>
+            <dt>Non-plot works</dt>
+            <dd>{money(itemsTotal)}</dd>
+          </div>
+          <div>
+            <dt>Valuation basis</dt>
+            <dd>{money(plotTotal + itemsTotal)}</dd>
+          </div>
+          <div>
+            <dt>Approved order</dt>
+            <dd>{money(reconciliation.totals.orderValue)}</dd>
+          </div>
+        </dl>
+      ) : null}
+
+      {!editing && multiCode && stages.length && (matrix?.plots || []).length ? (
+        <p className="po-mixed__note" data-testid="po-mixed-stage-codes">
+          Plot stage cost codes:{' '}
+          {stages.map((stage, index) => `${stage} → ${stageCodes?.[index] || 'not chosen'}`).join(' · ')}
+        </p>
+      ) : null}
+
+      {remaining.length ? (
+        <section className="po-mixed__remaining" aria-label="Approved order scope not yet valued">
+          <h3 className="po-matrix-section__title">Approved order scope not yet valued</h3>
+          <p className="po-mixed__note">
+            These order lines are not in the plot matrix or non-plot works. Add them at their approved value and choose how each is valued.
+          </p>
+          <table className="po-data-table po-mixed__table">
+            <thead>
+              <tr>
+                <th scope="col">Order line</th>
+                <th scope="col">Cost code</th>
+                <th scope="col" className="po-mixed__num">Approved value</th>
+                <th scope="col">Valued by</th>
+                <th scope="col"><span className="sr-only">Add</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {remaining.map((entry) => (
+                <tr key={entry.costCodeKey}>
+                  <th scope="row">{entry.description}</th>
+                  <td>{entry.costCodeSnapshot}</td>
+                  <td className="po-mixed__num">{money(entry.orderValue)}</td>
+                  <td>
+                    <select
+                      className="input po-mixed__code"
+                      value={scopeBasis[entry.costCodeKey] || 'percent'}
+                      onChange={(event) => setScopeBasis((current) => ({ ...current, [entry.costCodeKey]: event.target.value }))}
+                      aria-label={`Valuation method for ${entry.description}`}
+                    >
+                      {['percent', 'quantity', 'stages'].map((basis) => (
+                        <option key={basis} value={basis}>{ITEM_BASIS_LABELS[basis]}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <button type="button" className="po-list-btn-secondary" onClick={() => adoptScope([entry])}>
+                      Add
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {remaining.length > 1 ? (
+            <div className="po-mixed__actions">
+              <button type="button" className="po-btn-primary" onClick={() => adoptScope(remaining, () => 'percent')}>
+                Add all {remaining.length} as % complete ({money(remaining.reduce((sum, entry) => sum + entry.orderValue, 0))})
+              </button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {!editing && items.length ? (
         <table className="po-data-table po-mixed__table">

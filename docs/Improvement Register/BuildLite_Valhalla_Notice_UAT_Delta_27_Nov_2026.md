@@ -1991,3 +1991,125 @@ Hosted `9c7bb9d` / frontier 079, Valhalla Homes Ltd, Welford Road. These are bou
 - **Long-term intention.** Correct line-by-line multi-code allocation across all appropriate order types.
 - **Status.** Not developed now. Master Improvement Register v1.1 is unchanged.
 
+
+### 7 December 2026: hosted Valhalla UAT, S0019 mixed valuation setup (Codex final GO; committed; Category A, awaiting manual release)
+
+**Context.** The Product Owner approved multi-cost-code subcontract order S0019, Brookfield Drainage Ltd, for £858,000.
+
+| Code | Description | Value | Valuation |
+| --- | --- | --- | --- |
+| 2420 | Sewers | £125,000 | Percentage |
+| 4210 | Roads | £150,000 | Percentage |
+| 5110 | Foundations | £358,000 | Plot matrix |
+| 5515 | Drives | £175,000 | Plot matrix |
+| 3342 | Services | £50,000 | Percentage |
+
+The workbook `docs/test-data/Valhalla Homes/S0019 Matrix.xlsx` has the following layout:
+- **Header row:** Plot, House type, Plot Build G Works, Drives.
+- **Cost-code reference row:** "Cost Code", blank, 5110, 5515.
+- **Plots:** 75 plot rows.
+- **TOTAL row:** £358,000 and £175,000, which together reconcile to £533,000.
+
+**Existing workflow.** The workflow is available in the UI, but it is not discoverable. Open the package, then the **Order Matrix** tab:
+1. **Import your valuation matrix.** This is plot × stage only.
+2. **Non-plot works** card, below the matrix. It appears only for a contractual package. Use **Add non-plot works**, then **% complete**, to add an item with a description, cost code and value.
+3. In the same card, choose **Plot stage cost codes**, one code per imported stage column.
+4. The **Matrix against order, by cost code** reconciliation compares each code with the approved order lines. A code that does not reconcile blocks certification of that code.
+5. Plot cells and non-plot items are certified in one consolidated payment certificate (Slices 4–5).
+
+**Defect reproduced locally with the supplied workbook.** The plot-stage importer treats every header column after the first as a payment stage, and every row with a plot label as a plot. As a result:
+- **House type** is imported as a stage, and its numeric values (354, 242) are imported as money. Values such as "242 A" become 242.
+- The **Cost Code** row is imported as a plot with values £5,110 and £5,515.
+- The import therefore shows 76 plots and 3 stages, with an imported total of £566,230. The expected result is 75 plots, 2 stages and £533,000.
+- The TOTAL row is correctly excluded. The fractional total in the Drives column has no effect.
+
+**Gaps.**
+- **G1: Importer.**
+  - A descriptive column such as House type is not recognised as a plot attribute.
+  - A cost-code reference row is not recognised, and its codes are not used to map stages to cost codes.
+- **G2: Duplicate entry.** The QS has to re-key the 2420, 4210 and 3342 values (£325,000) as % items, although they are already on the approved order lines. The plot stage codes also have to be chosen by hand.
+- **G3: Discoverability.**
+  - Nothing on the Order Matrix tab says that percentage scope belongs under "Non-plot works".
+  - The import introduction describes plot × stage matrices only.
+
+**Proposed smallest correction (approved by the Product Owner, 7 Dec 2026; implemented below).** Client only, with no migration.
+- **Importer.**
+  - Treat a column headed House type, Type, Description or Notes as a non-value plot attribute.
+  - Recognise a first-column "Cost Code" row as a stage-to-code map. Do not import it as a plot.
+- **Non-plot works.**
+  - Pre-fill the plot stage cost codes from that map when the codes match the order's lines.
+  - Offer one action, "Value remaining order lines by % complete". It creates one % item per order code not covered by the matrix, at that line's approved value. For S0019 that is 2420, 4210 and 3342, totalling £325,000. The QS confirms with no re-keying.
+- **Wording.** Add one line on the Order Matrix tab explaining how percentage scope is combined with the plot matrix.
+- **Acceptance.** S0019 reconciles £858,000 across five codes and produces one consolidated certificate.
+
+**UAT observations (Product Owner).**
+- **Contractual account activation was not discoverable.** The Product Owner could not find where contractual accounts are activated. Multiple cost codes, mixed valuation and line-level commitment all depend on this activation.
+- **No explanation when Multiple is hidden.** The PO form hides the Single / Multiple cost-code choice on a subcontract order while contractual accounts are inactive. It gives no explanation, and it says nothing for the Materials or Plant types either. Proposed: a one-line note under the cost-code field, for example "Multiple cost codes are available on subcontract orders when contractual accounts are active."
+- **Status.** Both are recorded for the next register update. They have no existing ID, and Master Improvement Register v1.1 is unchanged.
+
+**Correction implemented (local, uncommitted; awaiting independent review).** The findings were accepted and the targeted correction approved. There is no migration, no new valuation engine and no hosted change. Existing components, valuation methods and reconciliation safeguards are reused.
+- **Importer (`excelImport.js`).**
+  - House type, Type, Description, Notes, Phase and Block columns are plot attributes, never stages. The house type is kept on each plot.
+  - A first-column "Cost Code" row is read as stage attribution and is never imported as a plot. TOTAL rows remain excluded.
+  - Stage totals and the imported total are summed in pence.
+  - A workbook with no descriptive column and no cost-code row imports exactly as before.
+- **Stage attribution on import (contractual packages only).**
+  - A first import starts the mixed extension with the workbook's codes.
+  - A re-import fills only stages that have no code yet, so a deliberate QS allocation is never overwritten.
+  - An existing legacy matrix keeps its identities.
+  - Legacy packages are unchanged.
+- **Remaining order scope (Non-plot works).**
+  - Lists approved order lines that no plot stage or non-plot item values, with their order description, code and approved value.
+  - The QS chooses % complete, measured quantity × rate or agreed stages and adds one line, or uses "Add all N as % complete". Nothing is re-keyed.
+  - The list is recomputed from the draft, so repeating the action or re-importing never allocates a code twice.
+  - A partly covered code is left to the existing per-code reconciliation, which still blocks certification until it is resolved or accepted.
+- **Discoverability.**
+  - A "How this account is valued" guide (plot matrix, non-plot works, reconciliation) appears on the Order Matrix tab of contractual packages.
+  - A valuation basis summary shows plot matrix, non-plot works, valuation basis and approved order.
+  - Stage codes are visible.
+  - The import preview shows House type and the Cost code row. The review shows totals and codes by stage, plus a non-plot works hint.
+- **PO form.** When contractual accounts are off, a note reads: "Multiple cost codes are available on subcontract orders when contractual subcontract accounts are active (Administration → Company → Subcontract Accounts)."
+- **Server (additive).**
+  - The matrix validator keeps an optional plot `houseType`.
+  - Reconciliation rows carry the approved order-line description.
+
+**Verification.**
+- **Client tests.** Focused tests: 44/44. These include the actual `S0019 Matrix.xlsx` (75 plots, £358,000 on 5110, £175,000 on 5515, £533,000 total) and a production-shaped fixture.
+- **Related client suites.** 566/570. The 4 failures (certificate and order-matrix hydration, package workspace launch) fail identically with the committed component code restored, so they predate this change.
+- **Server tests.** `orderMatrixValidation` 9/9, `orderMatrixRoutes` 25/25, `po001MixedValuation` 19/19 (including the new S0019 test) and `po001CertificateAttribution` 31/31. All were run sequentially on `buildlite_test`.
+- **Server S0019 test.** Through the real API it covers:
+  - reconciliation of £858,000 across the five codes;
+  - one locked certificate: 2420 £25,000, 3342 £25,000, 4210 £15,000, 5110 £47,733.30 and 5515 £23,333.30, with £136,066.60 gross and £6,803.33 retention;
+  - CVR certified cost by code equal to the certificate;
+  - commitment by code unchanged.
+- **Local browser, guarded test database.** The S0019-shaped approved order was S0110 (£858,000).
+  - **Import.** The workbook was uploaded and imported as 75 plots and 2 stages attributed to 5110 and 5515, with £533,000 imported and house types kept.
+  - **Remaining scope.** 2420, 3342 and 4210 (£325,000) were offered and added as % complete with no re-keying. All five codes were reconciled, giving an £858,000 valuation basis. After reload and Edit, nothing was offered again.
+  - **Certificate 1.** Plots 1–5 at 100%, Sewers 20%, Services 50% and Roads 10%.
+    - Submitted, approved and locked at £100,533.30 gross, £5,026.67 retention and £95,506.63 net.
+    - Frozen cost-code breakdown: 2420 £25,000, 3342 £25,000, 4210 £15,000, 5110 £23,866.65 and 5515 £11,666.65.
+  - **CVR engine.** Certified and committed values by code agree with the certificate and the order.
+  - **PO form.** The note was shown with activation off.
+  - **Cleanup.** Fixtures were removed and activation was restored to its previous (off) state.
+- **Evidence.** Screenshots are in the worktree under `.claude/uat-evidence-s0019/`. They are local evidence and are not for commit.
+
+**Observations (no change made).**
+- The certificate grid's "Plot / House Type" column shows the plot label only.
+- The package header reads "Unknown Development". This also happens on packages that pre-date this change.
+
+**Review correction (Codex, 7 Dec 2026): cost-code identity.** The importer no longer strips a trailing ".0" from Cost Code row references. Cost codes are kept exactly as the workbook displays them (5110.0 stays 5110.0, 0510 keeps its zero). The server's existing exact match to the approved order lines resolves them. A reference not on the order is reported as "not on the approved order" and blocks certification until it is explicitly resolved. It is never substituted with a similar code. Regression tests: client `excelImport.plotStage.test.js` (fails on the old code with 5110.0 → 5110) and server `po001MixedValuation.test.js` (£100 on 5110.0 certifies to 5110.0; an unmatched 5110.0 is not folded into 5110). The S0019 workbook acceptance is unchanged.
+
+**Final independent acceptance (Codex, 7 December 2026).** Codex issued final GO. Both independent cost-code identity challenges pass with exit 0, and the P1 finding is resolved. All earlier S0019 acceptance stands:
+- 75 plots and a £533,000 imported matrix.
+- £325,000 of remaining scope.
+- An £858,000 reconciled valuation basis.
+- Duplicate-adoption safeguards.
+- Certificate: £100,533.30 gross, £5,026.67 retention and £95,506.63 net.
+- Correct CVR attribution by cost code.
+
+Committed and pushed on `buildlite-V1-1` as a Category A, application-only release: no migration, and the frontier stays at 079. The Product Owner deploys manually: Render commit selection first, then the matching Netlify publication. Local browser evidence, the client workbook and temporary harness files are not committed.
+
+**Outstanding non-blocking UAT observations (retained, not developed).**
+- House type is missing from the certificate grid.
+- The package header shows "Unknown Development".
+- Bulk plot selection usability in the certificate grid is to be reviewed during independent UAT.

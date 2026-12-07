@@ -11,6 +11,7 @@
 import { applyCumulativeEntitlement, calculateCertificateCellValues, roundMoney, roundPct } from './paymentCertificateCalculations';
 import { buildStableCellId, normalizePlotKey, normalizeStageKey } from './paymentCertificateCellIdentity';
 import { EVIDENCE, evidenceMessage, priorCertifiedEvidence, valuationBasisDisclosure } from './priorValuationEvidence';
+import { normaliseCostCodeKey } from '../cvr/cvrCalculations';
 
 export const MIXED_VALUATION_MODEL = 2;
 export const ITEM_PLOT_PREFIX = 'item:';
@@ -74,6 +75,75 @@ export function carryMixedExtension(existing, stages) {
     stageCostCodes.push(known?.code || '');
   }
   return { valuationModel: MIXED_VALUATION_MODEL, stageIds, stageCostCodes, items: existing.items || [] };
+}
+
+/**
+ * S0019 UAT (7 Dec 2026): a workbook's cost-code reference row attributes each plot stage on a
+ * contractual package. A first import starts the mixed extension with those codes; a re-import
+ * fills only stages with no code yet, so a deliberate QS allocation is never overwritten. An
+ * existing legacy matrix keeps its identities (the QS can still choose codes in Non-plot works).
+ */
+export function importMixedExtension(existing, payload, { contractual = false } = {}) {
+  const stages = payload?.stages || [];
+  const carried = carryMixedExtension(existing, stages);
+  const imported = Array.isArray(payload?.stageCostCodes) && payload.stageCostCodes.length === stages.length
+    ? payload.stageCostCodes.map((code) => normaliseCostCodeKey(code))
+    : null;
+  if (!contractual || !imported || !imported.some(Boolean)) return carried;
+  if (!isMixedMatrix(carried)) {
+    if (existing) return carried;
+    return { valuationModel: MIXED_VALUATION_MODEL, stageIds: stages.map(() => newStableId('st')), stageCostCodes: imported, items: [] };
+  }
+  return { ...carried, stageCostCodes: carried.stageCostCodes.map((code, index) => code || imported[index] || '') };
+}
+
+const codeKey = (value) => normaliseCostCodeKey(value);
+
+/**
+ * Approved order scope not yet valued anywhere in the matrix: order cost codes with no plot
+ * stage and no non-plot item allocated to them. A code that is partly covered is left to the
+ * per-code reconciliation (its variance still blocks certification until resolved or accepted).
+ */
+export function remainingOrderScope({ codes = [], plots = [], stageCostCodes = [], items = [] }) {
+  const orderCodes = codes.filter((code) => Number(code.orderValue) > 0);
+  if (!orderCodes.length) return [];
+  const single = orderCodes.length === 1 ? orderCodes[0].costCodeKey : null;
+  const covered = new Set();
+  const cover = (value) => {
+    const key = codeKey(value) || single;
+    if (key) covered.add(key);
+  };
+  (stageCostCodes.length ? stageCostCodes : plots[0]?.values || []).forEach((code, index) => {
+    if (plots.some((plot) => Number(plot.values?.[index]) !== 0)) cover(stageCostCodes[index]);
+  });
+  for (const item of items) {
+    if (item.basis === 'stages') {
+      const stageCodes = (item.stages || []).map((stage) => stage.costCode || item.costCode);
+      (stageCodes.length ? stageCodes : [item.costCode]).forEach(cover);
+    } else {
+      cover(item.costCode);
+    }
+  }
+  return orderCodes
+    .filter((code) => !covered.has(code.costCodeKey))
+    .map((code) => ({
+      costCodeKey: code.costCodeKey,
+      costCodeSnapshot: code.costCodeSnapshot || code.costCodeKey,
+      description: code.description || code.costCodeSnapshot || code.costCodeKey,
+      orderValue: Number(code.orderValue),
+    }));
+}
+
+/** A non-plot item adopting one remaining order code at its approved value (no re-keying). */
+export function itemFromOrderScope(scope, basis = 'percent') {
+  const id = newStableId('item');
+  const label = String(scope.description || scope.costCodeSnapshot).slice(0, 120);
+  const value = roundMoney(scope.orderValue);
+  if (basis === 'quantity') return { id, label, basis, costCode: scope.costCodeKey, unit: 'item', quantity: 1, rate: value };
+  if (basis === 'stages') {
+    return { id, label, basis, costCode: scope.costCodeKey, stages: [{ id: newStableId('is'), label, value, costCode: '' }] };
+  }
+  return { id, label, basis: 'percent', costCode: scope.costCodeKey, value };
 }
 
 /** Matrix value per item (quantity items derive value from the agreed rate). */

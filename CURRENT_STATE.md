@@ -1,8 +1,31 @@
 # BuildLite Current State
 
-## Current checkpoint - 7 December 2026 (hosted Valhalla UAT corrections: Codex GO, committed, awaiting manual release)
+## Current checkpoint - 7 December 2026 (S0019 mixed valuation setup: Codex final GO, committed, awaiting manual release)
 
-Read this section first. The 4 December checkpoint below remains in force except where this section changes it.
+Read this section first. The earlier 7 December and 4 December checkpoints below remain in force except where this section changes it.
+
+- **What.** S0019 mixed valuation setup corrections from hosted Valhalla UAT (PO-001):
+  - The Excel plot × stage importer reads a House type column as a plot attribute and the workbook's Cost Code row as stage cost codes, and excludes metadata and total rows. Cost codes keep their exact text identity.
+  - Approved order scope not covered by the plot matrix can be adopted from the order lines by %, measured or staged valuation, without re-keying or duplicate allocation.
+  - The Order Matrix tab now shows a valuation guide and a reconciliation of the valuation basis to the approved order.
+  - The PO form explains that Multiple cost codes need contractual subcontract accounts.
+  - Detail: the 27 Nov UAT supplement, 7 December 2026 S0019 section.
+- **Independent acceptance.** Codex final GO on 7 December 2026, after its cost-code identity challenges passed with exit 0. Accepted results:
+  - 75 plots and a £533,000 imported matrix, plus £325,000 of remaining scope: an £858,000 reconciled basis.
+  - Certificate: £100,533.30 gross, £5,026.67 retention and £95,506.63 net.
+  - Correct CVR attribution by cost code.
+- **Commit.** Committed and pushed on `buildlite-V1-1`. No migration; the frontier stays at 079.
+- **Release.** Category A, application only. The Product Owner manually selects the commit on Render and then publishes the matching Netlify build.
+- **Unchanged.** Valhalla's contractual activation state and both notice dispatch suspensions are preserved. Rollback to `068a935` remains excluded.
+- **Outstanding non-blocking UAT observations (not developed):**
+  - House type is missing from the certificate grid.
+  - The package header shows "Unknown Development".
+  - Review bulk plot selection usability during independent UAT.
+- **Next.** Product Owner manual deployment, then resumed independent Valhalla UAT.
+
+## Previous checkpoint - 7 December 2026 (hosted Valhalla UAT corrections: Codex GO, committed, awaiting manual release)
+
+Historical except where the S0019 checkpoint above changes it.
 
 - **What.** Corrections from the Product Owner's hosted Valhalla UAT of PO-001:
   - an explicit Single / Multiple cost-code choice, code descriptions and word search in the pickers, and the fix for the lost first keystroke;

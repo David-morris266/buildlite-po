@@ -13988,3 +13988,36 @@
 .po-application-variation-entry__form .po-application-variation-entry__wide { flex: 3 1 260px; }
 .po-application-variation-entry__derived { display: flex; flex-direction: column; gap: 4px; min-width: 110px; }
 .admin-contract-activation__history { margin-top: 12px; }
+
+/* S0019 UAT (7 Dec 2026): valuation basis guide, remaining order scope and imported stage codes. */
+.po-matrix-basis-guide__steps {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.8125rem;
+}
+
+.po-mixed__remaining {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  border-radius: 6px;
+  background: rgba(96, 165, 250, 0.06);
+}
+
+.po-matrix-imported__stage-code,
+.po-import-stage-totals {
+  font-size: 0.75rem;
+}
+
+.po-matrix-imported__stage-code {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.po-mixed__remaining .po-data-table th[scope='row'],
+.po-mixed__remaining .po-data-table td {
+  vertical-align: middle;
+}

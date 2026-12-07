@@ -60,6 +60,7 @@ export default function OrderMatrixImportWizard({
   onImport,
   requirePlotStageLayout = false,
   importing = false,
+  nonPlotWorksAvailable = false,
 }) {
   const fileInputRef = useRef(null);
   const [stepIndex, setStepIndex] = useState(0);
@@ -404,12 +405,24 @@ export default function OrderMatrixImportWizard({
                 <thead>
                   <tr>
                     <th className="po-matrix-imported__plot">Plot</th>
+                    {plotStagePreview.houseTypeHeader ? (
+                      <th className="po-matrix-imported__plot">{plotStagePreview.houseTypeHeader}</th>
+                    ) : null}
                     {plotStagePreview.stages.map((stage) => (
                       <th key={stage} className="po-matrix-imported__stage">
                         {stage}
                       </th>
                     ))}
                   </tr>
+                  {plotStagePreview.stageCostCodes ? (
+                    <tr data-testid="po-import-stage-codes">
+                      <th scope="row" className="po-matrix-imported__plot">Cost code</th>
+                      {plotStagePreview.houseTypeHeader ? <td /> : null}
+                      {plotStagePreview.stageCostCodes.map((code, index) => (
+                        <td key={`code-${index}`} className="po-matrix-imported__stage">{code || '—'}</td>
+                      ))}
+                    </tr>
+                  ) : null}
                 </thead>
                 <tbody>
                   {plotStagePreview.preview.length ? (
@@ -418,6 +431,7 @@ export default function OrderMatrixImportWizard({
                         <th scope="row" className="po-matrix-imported__plot">
                           {row.plot}
                         </th>
+                        {plotStagePreview.houseTypeHeader ? <td>{row.houseType || '—'}</td> : null}
                         {row.values.map((value, index) => (
                           <td
                             key={`${row.plot}-${index}`}
@@ -431,7 +445,7 @@ export default function OrderMatrixImportWizard({
                   ) : (
                     <tr>
                       <td
-                        colSpan={Math.max(plotStagePreview.stages.length + 1, 2)}
+                        colSpan={Math.max(plotStagePreview.stages.length + (plotStagePreview.houseTypeHeader ? 2 : 1), 2)}
                         className="po-data-table__empty"
                       >
                         No preview rows available yet.
@@ -589,6 +603,27 @@ export default function OrderMatrixImportWizard({
               </div>
             </dl>
 
+            {importLayout === 'plot-stage' && importResult.stageTotals?.length ? (
+              <table className="po-data-table po-import-stage-totals" data-testid="po-import-stage-totals">
+                <thead>
+                  <tr>
+                    <th scope="col">Payment stage</th>
+                    {importResult.stageCostCodes ? <th scope="col">Cost code</th> : null}
+                    <th scope="col" style={{ textAlign: 'right' }}>Imported value</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {importResult.stages.map((stage, index) => (
+                    <tr key={stage}>
+                      <th scope="row">{stage}</th>
+                      {importResult.stageCostCodes ? <td>{importResult.stageCostCodes[index] || '—'}</td> : null}
+                      <td style={{ textAlign: 'right' }}>£{formatMoney(importResult.stageTotals[index])}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+
             {importResult.warnings.length ? (
               <ul className="po-import-warnings">
                 {importResult.warnings.map((warning) => (
@@ -598,6 +633,12 @@ export default function OrderMatrixImportWizard({
             ) : (
               <p className="po-import-step__ok">Everything looks ready to import.</p>
             )}
+            {nonPlotWorksAvailable && importLayout === 'plot-stage' && importResult.difference > 0.005 ? (
+              <p className="po-import-step__lead" data-testid="po-import-non-plot-hint">
+                Order scope that is not in this plot matrix is valued in Non-plot works after import, from the
+                approved order lines.
+              </p>
+            ) : null}
           </section>
 
           <section className="po-module-card po-import-step">

@@ -428,16 +428,21 @@ describe('PO supplier classification and order type', () => {
     await completeRequiredFields('S');
     expect(container.querySelector('[aria-label="Cost code allocation"]')).toBeNull();
     expect(button('Choose Cost Code')).toBeTruthy();
+    // S0019 UAT: the absent choice is explained, with where activation is managed.
+    expect(container.querySelector('[data-testid="po-multiple-activation-note"]').textContent)
+      .toMatch(/Multiple cost codes are available on subcontract orders when contractual subcontract accounts are\s+active \(Administration → Company → Subcontract Accounts\)/);
     for (const orderType of ['M', 'P']) {
       await contractual();
       const select = await completeRequiredFields(orderType);
       expect(select.value).toBe(orderType);
       expect(container.querySelector('[aria-label="Cost code allocation"]')).toBeNull();
       expect(container.querySelector('.po-line-code')).toBeNull();
+      expect(container.querySelector('[data-testid="po-multiple-activation-note"]')).toBeNull();
     }
     await contractual();
     await completeRequiredFields('S');
     expect(radio('Multiple cost codes').disabled).toBe(false);
+    expect(container.querySelector('[data-testid="po-multiple-activation-note"]')).toBeNull();
   });
 
   it('PO closeout 7 Dec: an order already split on an unsupported type is never collapsed silently; it must be made single before saving', async () => {

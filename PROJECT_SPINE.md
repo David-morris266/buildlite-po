@@ -1,8 +1,22 @@
 # BuildLite Project Spine
 
-## Current checkpoint - 7 December 2026
+## Current checkpoint - 7 December 2026 (S0019)
 
 Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint.
+
+- **S0019 mixed valuation setup (PO-001):** Codex final GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
+  - Plot matrix import with House type and the Cost Code row; cost-code text identity is preserved.
+  - Remaining approved order scope is adopted without re-keying.
+  - Valuation basis reconciles to the order (£858,000 across five codes).
+  - PO form note explaining contractual activation.
+- **Release:** Category A, application only. The Product Owner deploys manually: Render commit selection, then Netlify publication.
+- **Unchanged:** Valhalla's activation state and both notice dispatch suspensions.
+- **Retained UAT observations (not developed):** House type in the certificate grid; "Unknown Development" package header; bulk plot selection usability.
+- **Next:** manual deployment, then resumed independent Valhalla UAT. Start new assignments from the current `buildlite-V1-1` head.
+
+## Previous checkpoint - 7 December 2026
+
+Historical except where the S0019 checkpoint above changes it.
 
 - **Hosted Valhalla UAT corrections (PO-001):** Codex GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
   - Company-master procurement eligibility.

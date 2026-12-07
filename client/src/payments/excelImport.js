@@ -440,18 +440,63 @@ function isPlotHeaderCell(value) {
   );
 }
 
+// S0019 UAT (7 Dec 2026): descriptive plot columns (house type, notes) are plot attributes,
+// never payment stages, so their contents are never read as money.
+const HOUSE_TYPE_HEADERS = new Set(['house type', 'housetype', 'house types', 'type', 'plot type', 'unit type', 'house', 'property type']);
+const DESCRIPTIVE_HEADERS = new Set([
+  ...HOUSE_TYPE_HEADERS,
+  'description', 'notes', 'note', 'comments', 'comment', 'address', 'block', 'phase', 'status',
+]);
+
+function isDescriptiveHeader(value) {
+  return DESCRIPTIVE_HEADERS.has(normaliseHeader(value));
+}
+
+// A reference row naming the cost code of each stage column ("Cost Code | | 5110 | 5515").
+const COST_CODE_ROW_LABELS = /^(cost ?codes?|codes?|cost code ref(erence)?|cc)$/;
+
+export function isCostCodeReferenceRow(label) {
+  return COST_CODE_ROW_LABELS.test(normaliseHeader(label));
+}
+
 function extractPlotStageHeaders(headerRow) {
   const stages = [];
   const columnIndexes = [];
+  let houseTypeIndex = -1;
 
   (headerRow || []).slice(1).forEach((cell, offset) => {
     const header = String(cell || '').trim();
     if (!header || isSummaryTotalRow(header)) return;
+    if (isDescriptiveHeader(header)) {
+      if (houseTypeIndex < 0 && HOUSE_TYPE_HEADERS.has(normaliseHeader(header))) houseTypeIndex = offset + 1;
+      return;
+    }
     stages.push(header);
     columnIndexes.push(offset + 1);
   });
 
-  return { stages, columnIndexes };
+  return { stages, columnIndexes, houseTypeIndex };
+}
+
+/** Rows that carry plot valuation data (not blank, totals or the cost-code reference row). */
+function plotDataRows(rows, headerRowIndex) {
+  return rows.slice(headerRowIndex + 1).filter((row) => {
+    if (isBlankRow(row)) return false;
+    const label = String(row[0] || '').trim();
+    return Boolean(label) && !isSummaryTotalRow(label) && !isCostCodeReferenceRow(label);
+  });
+}
+
+/** Stage cost codes from the first cost-code reference row below the header ('' where blank). */
+export function extractStageCostCodes(rows, headerRowIndex) {
+  const { columnIndexes } = extractPlotStageHeaders(rows[headerRowIndex] || []);
+  const row = rows.slice(headerRowIndex + 1).find((candidate) => isCostCodeReferenceRow(candidate?.[0]));
+  if (!row) return null;
+  // Cost codes are identifiers: keep the displayed text exactly ("5110.0" is not "5110", "0510" is
+  // not "510"). The server matches them to the approved order exactly; an unmatched code is reported
+  // as not on the order and must be resolved explicitly, never substituted.
+  const codes = columnIndexes.map((index) => String(row[index] ?? '').trim());
+  return codes.some(Boolean) ? codes : null;
 }
 
 /**
@@ -465,44 +510,33 @@ export function detectPlotStageLayout(rows, headerRowIndex = 0) {
   const { stages, columnIndexes } = extractPlotStageHeaders(headerRow);
   if (stages.length < 2) return false;
 
-  let plotRows = 0;
-  for (const row of rows.slice(headerRowIndex + 1)) {
-    if (isBlankRow(row)) continue;
-    const plotLabel = String(row[0] || '').trim();
-    if (!plotLabel || isSummaryTotalRow(plotLabel)) continue;
-    const numericValues = columnIndexes
-      .map((index) => row[index])
-      .filter((cell) => parseMoneyCell(cell) != null);
-    if (numericValues.length >= 1) plotRows += 1;
-  }
-
-  return plotRows >= 1;
+  return plotDataRows(rows, headerRowIndex).some((row) =>
+    columnIndexes.some((index) => parseMoneyCell(row[index]) != null)
+  );
 }
 
 export function buildPlotStagePreview(rows, headerRowIndex, limit = 5) {
   const headerRow = rows[headerRowIndex] || [];
-  const { stages, columnIndexes } = extractPlotStageHeaders(headerRow);
-  const preview = [];
+  const { stages, columnIndexes, houseTypeIndex } = extractPlotStageHeaders(headerRow);
+  const preview = plotDataRows(rows, headerRowIndex).slice(0, limit).map((row) => ({
+    plot: String(row[0] || '').trim(),
+    houseType: houseTypeIndex >= 0 ? String(row[houseTypeIndex] || '').trim() : '',
+    values: columnIndexes.map((index) => parseMoneyCell(row[index])),
+  }));
 
-  for (const row of rows.slice(headerRowIndex + 1)) {
-    if (preview.length >= limit) break;
-    if (isBlankRow(row)) continue;
-    const plot = String(row[0] || '').trim();
-    if (!plot || isSummaryTotalRow(plot)) continue;
-    preview.push({
-      plot,
-      values: columnIndexes.map((index) => parseMoneyCell(row[index])),
-    });
-  }
-
-  return { stages, preview };
+  return {
+    stages,
+    preview,
+    houseTypeHeader: houseTypeIndex >= 0 ? String(headerRow[houseTypeIndex]).trim() : '',
+    stageCostCodes: extractStageCostCodes(rows, headerRowIndex),
+  };
 }
 
 export function buildPlotStageImport(rows, headerRowIndex, committedValue) {
   const warnings = [];
   const errors = [];
   const headerRow = rows[headerRowIndex] || [];
-  const { stages, columnIndexes } = extractPlotStageHeaders(headerRow);
+  const { stages, columnIndexes, houseTypeIndex } = extractPlotStageHeaders(headerRow);
 
   if (!isPlotHeaderCell(headerRow[0])) {
     errors.push('The first column must identify each plot.');
@@ -522,7 +556,7 @@ export function buildPlotStageImport(rows, headerRowIndex, committedValue) {
     }
 
     const label = String(row[0] || '').trim();
-    if (!label || isSummaryTotalRow(label)) continue;
+    if (!label || isSummaryTotalRow(label) || isCostCodeReferenceRow(label)) continue;
 
     const values = columnIndexes.map((index) => {
       const parsed = parseMoneyCell(row[index]);
@@ -536,9 +570,11 @@ export function buildPlotStageImport(rows, headerRowIndex, committedValue) {
       plotLabelsSeen.add(key);
     }
 
+    const houseType = houseTypeIndex >= 0 ? String(row[houseTypeIndex] || '').trim() : '';
     plots.push({
       id: `plot-${plots.length}-${label.replace(/\s+/g, '-').toLowerCase()}`,
       label,
+      ...(houseType ? { houseType } : {}),
       values,
     });
   }
@@ -553,11 +589,13 @@ export function buildPlotStageImport(rows, headerRowIndex, committedValue) {
     errors.push('No plot rows were found in this worksheet.');
   }
 
-  const importedTotal = plots.reduce(
-    (sum, plot) =>
-      sum + plot.values.reduce((plotSum, value) => plotSum + (Number(value) || 0), 0),
-    0
+  // Summed in pence so a workbook's floating-point column totals never show as a variance.
+  const stagePence = stages.map((_, index) =>
+    plots.reduce((sum, plot) => sum + Math.round((Number(plot.values[index]) || 0) * 100), 0)
   );
+  const stageTotals = stagePence.map((pence) => pence / 100);
+  const importedTotal = stagePence.reduce((sum, pence) => sum + pence, 0) / 100;
+  const stageCostCodes = extractStageCostCodes(rows, headerRowIndex);
   const committed = Number(committedValue) || 0;
   const difference = committed - importedTotal;
 
@@ -577,6 +615,8 @@ export function buildPlotStageImport(rows, headerRowIndex, committedValue) {
     layout: 'plot-stage',
     stages,
     plots,
+    stageTotals,
+    ...(stageCostCodes ? { stageCostCodes } : {}),
     warnings: [...new Set(warnings)],
     errors,
     importedTotal,

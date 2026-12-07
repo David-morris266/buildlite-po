@@ -492,9 +492,11 @@ function orderLineCodes(contractLines = []) {
     const key = String(line.costCodeKey || "").trim().toLowerCase();
     if (!key) continue;
     const entry = codes.get(key) || {
-      costCodeId: line.costCodeId, costCodeKey: key, costCodeSnapshot: line.costCode || line.costCodeSnapshot || key, orderPence: 0,
+      costCodeId: line.costCodeId, costCodeKey: key, costCodeSnapshot: line.costCode || line.costCodeSnapshot || key, orderPence: 0, descriptions: [],
     };
     entry.orderPence += Math.round(Number(line.netValue || 0) * 100);
+    const description = String(line.description || "").trim();
+    if (description && !entry.descriptions.includes(description)) entry.descriptions.push(description);
     codes.set(key, entry);
   }
   return codes;
@@ -586,6 +588,8 @@ function reconcileMatrix({ cells, contractLines, matrixId, matrixVersion, accept
         costCodeId: code.costCodeId,
         costCodeKey: code.costCodeKey,
         costCodeSnapshot: code.costCodeSnapshot,
+        // S0019 UAT: approved order wording, so remaining scope is adopted without re-keying.
+        description: (code.descriptions || []).join("; "),
         matrixValue: m / 100,
         orderValue: code.orderPence / 100,
         variance: variancePence / 100,

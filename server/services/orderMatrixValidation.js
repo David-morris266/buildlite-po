@@ -112,9 +112,12 @@ function normalizePlot(plot, index, stageCount, errors) {
     return roundMoney(n);
   });
 
+  // S0019 UAT: an imported house type is kept as a plot attribute (never a value).
+  const houseType = typeof plot.houseType === "string" ? plot.houseType.trim().slice(0, MAX_LABEL_LENGTH) : "";
   return {
     id: id || `plot-${index}`,
     label,
+    ...(houseType ? { houseType } : {}),
     values,
   };
 }
