@@ -80,7 +80,22 @@ function validateCreate(body = {}, { direct = false } = {}) {
     const declaration = body.directInstruction || {};
     if (!['independent', 'link_variation_account'].includes(declaration.treatment)) errors.push('Direct instruction treatment is required.');
     if (declaration.treatment === 'link_variation_account' && !String(declaration.reason || '').trim()) errors.push('Direct instruction reason is required.');
-    if (declaration.treatment === 'link_variation_account' && !String(declaration.variationAccountItemId || '').trim()) errors.push('Linked Variation Account item is required.');
+    const lineLinks = declaration.lineLinks;
+    if (lineLinks != null) {
+      // Valhalla UAT (S0019): one VO line per linked VA line; each line keeps its own VA identity.
+      if (declaration.treatment !== 'link_variation_account') errors.push('Line links are only available when the instruction reconciles Variation Account items.');
+      else if (String(declaration.variationAccountItemId || '').trim()) errors.push('Link either one Variation Account item or each line, not both.');
+      else if (!Array.isArray(lineLinks) || !lineLinks.length) errors.push('Each Variation Order line needs its linked Variation Account item.');
+      else {
+        const count = Array.isArray(body.lines) ? body.lines.length : 0;
+        const indexes = lineLinks.map((link) => Number(link?.lineIndex));
+        if (lineLinks.some((link) => !String(link?.variationAccountItemId || '').trim())
+            || indexes.some((index) => !Number.isInteger(index) || index < 0 || index >= count)
+            || new Set(indexes).size !== indexes.length || indexes.length !== count) {
+          errors.push('Each Variation Order line needs exactly one linked Variation Account item.');
+        }
+      }
+    } else if (declaration.treatment === 'link_variation_account' && !String(declaration.variationAccountItemId || '').trim()) errors.push('Linked Variation Account item is required.');
   }
   if (body.supersedesId && body.reversesId) errors.push("A Variation Order cannot both supersede and reverse another Variation Order.");
   if (!VAT_TREATMENTS.has(body.vatTreatment || "inherit")) errors.push("vatTreatment is invalid.");
@@ -120,6 +135,44 @@ async function loadPotentialDirectOverlaps(db, clientId, packageId) {
 
 function evidenceKey(value) {
   return `${String(value?.type || '')}:${String(value?.id || '')}`;
+}
+
+// The Variation Account item each line of a direct VO reconciles: its own per-line link (Valhalla
+// UAT S0019, one VO across several VA lines), or the single item every line of an earlier direct
+// VO reconciles.
+function directLineItems(direct, lines) {
+  if (direct?.treatment !== 'link_variation_account') return new Map();
+  if (Array.isArray(direct.lineLinks)) return new Map(direct.lineLinks.map((link) => [String(link.lineId), String(link.variationAccountItemId)]));
+  return new Map((lines || []).map((line) => [String(line.id), String(direct.variationAccountItemId || '')]));
+}
+
+function linkedItemIds(direct) {
+  if (direct?.treatment !== 'link_variation_account') return [];
+  const ids = Array.isArray(direct.lineLinks) ? direct.lineLinks.map((link) => link.variationAccountItemId) : [direct.variationAccountItemId];
+  return [...new Set(ids.map((id) => String(id || '')).filter(Boolean))].sort();
+}
+
+// Every linked line reconciles an active VA item of this tenant and package on the same canonical
+// cost code; nothing is re-attributed across codes.
+async function assertDirectLinks(db, clientId, packageId, direct, lines) {
+  if (direct?.treatment !== 'link_variation_account') return;
+  const byLine = directLineItems(direct, lines);
+  const lineIds = new Set(lines.map((line) => String(line.id)));
+  if (lines.some((line) => !byLine.get(String(line.id))) || [...byLine.keys()].some((id) => !lineIds.has(id))) {
+    throw Object.assign(new Error('Every line of this Variation Order must keep its linked Variation Account item. Raise a new Variation Order from the variation to change its lines.'), { httpStatus: 409 });
+  }
+  const ids = [...new Set(byLine.values())];
+  const items = (await db.query(`SELECT id,variation_reference,cost_code,cost_code_id FROM package_variation_account_items
+    WHERE client_id=$1 AND package_id=$2 AND id::text=ANY($3::text[]) AND status='active'`, [clientId, packageId, ids])).rows;
+  const byId = new Map(items.map((item) => [String(item.id), item]));
+  if (ids.some((id) => !byId.has(id))) throw Object.assign(new Error('The linked Variation Account item is no longer valid for this package.'), { httpStatus: 409 });
+  for (const line of lines) {
+    const item = byId.get(byLine.get(String(line.id)));
+    const same = item.cost_code_id && line.cost_code_id
+      ? String(item.cost_code_id) === String(line.cost_code_id)
+      : sameCostCodeIdentity(line.cost_code, item.cost_code);
+    if (!same) throw Object.assign(new Error(`VO line ${line.line_number} cannot reconcile ${item.variation_reference}, which is attributed to cost code ${item.cost_code}. VO lines cannot reconcile a VA liability attributed to a different Cost Code.`), { httpStatus: 409 });
+  }
 }
 
 async function listDirectVariationOrderOverlaps(clientId, packageId, auth) {
@@ -238,6 +291,17 @@ async function loadVariationOrder(clientId, id, db = null, history = null) {
       readinessReason: anyRemaining ? null : "No certifiable balance remains.",
     };
   }
+  const direct = header.rows[0].terms_override?.directInstruction;
+  const linkedIds = linkedItemIds(direct);
+  if (linkedIds.length) {
+    const byLine = directLineItems(direct, lines.rows);
+    const items = new Map((await run.query(`SELECT id,variation_reference,cost_code FROM package_variation_account_items WHERE client_id=$1 AND id::text=ANY($2::text[])`,
+      [clientId, linkedIds])).rows.map((item) => [String(item.id), item]));
+    document.lines = document.lines.map((line) => {
+      const item = items.get(byLine.get(String(line.id)));
+      return item ? { ...line, linkedVariationAccountItem: { id: String(item.id), reference: item.variation_reference, costCode: item.cost_code } } : line;
+    });
+  }
   const conflicts=[...new Set(document.lines.map(line=>line.certificationConflict).filter(Boolean))];
   if(conflicts.length)document.certificationReadiness={...document.certificationReadiness,
     certifiable:document.lines.some(line=>!line.certificationConflict&&Math.abs(line.remainingCertifiableValue)>0.005),
@@ -323,12 +387,10 @@ async function validateCorrectiveRelationship(db, clientId, packageId, id, label
   return rows[0];
 }
 
-function assertDirectCostCodeScope(lines,packageCode,previous=[],corrective=false){
- for(const [index,line] of lines.entries()){
-  const prior=previous.find(p=>line.id&&p.id===line.id)||(corrective?previous[index]:null);
-  if(!sameCostCodeIdentity(line.costCode,packageCode)&&(!prior||!sameCostCodeIdentity(prior.cost_code,line.costCode)))throw Object.assign(new Error('Use the package cost code for this Variation Order. Changing to another cost code is currently withheld; existing line allocations can be retained.'),{httpStatus:409});
- }
-}
+// Product Owner decision (7 December 2026): a Variation Order may introduce any valid active
+// company-master cost code, including codes outside the original order; neither a budget nor an
+// existing commitment is a prerequisite. Line codes are validated against the Cost Code Master on
+// save and Submit (resolveDraftLineCostCodes, validateVariationOrderForSubmit).
 async function createDraftVariationOrder(clientId, body = {}, { actor = actorFrom(body), auth = null, creationOrigin = null } = {}) {
   assertServicePermission(auth, PERMISSIONS.VO_CREATE);
   const direct = creationOrigin === 'direct_po';
@@ -371,7 +433,7 @@ async function createDraftVariationOrder(clientId, body = {}, { actor = actorFro
         throw Object.assign(new Error('A direct corrective or reversal VO must relate to an existing direct VO.'), { httpStatus: 409 });
       }
       if (body.directInstruction?.treatment !== predecessorDirect.treatment
-          || (body.directInstruction?.variationAccountItemId || null) !== (predecessorDirect.variationAccountItemId || null)) {
+          || linkedItemIds(body.directInstruction).join(',') !== linkedItemIds(predecessorDirect).join(',')) {
         throw Object.assign(new Error('A direct corrective or reversal VO must preserve its predecessor direct-instruction relationship.'), { httpStatus: 409 });
       }
     }
@@ -405,13 +467,14 @@ async function createDraftVariationOrder(clientId, body = {}, { actor = actorFro
         throw Object.assign(new Error(`Independent direct instruction requires explicit review of overlapping records: ${overlaps.map((item) => item.reference || item.id).join(', ')}.`), { httpStatus: 409 });
       }
     }
-    if (direct && body.directInstruction?.treatment === 'link_variation_account' && !overlaps.some((item) => item.type === 'variation_account' && item.id === body.directInstruction.variationAccountItemId)) {
+    if (direct && linkedItemIds(body.directInstruction).some((id) => !overlaps.some((item) => item.type === 'variation_account' && String(item.id) === id))) {
       throw Object.assign(new Error('Linked Variation Account evidence is not an active overlap for this package.'), { httpStatus: 409 });
     }
+    const perLine = direct && Array.isArray(body.directInstruction?.lineLinks);
     const directInstruction = direct ? {
       schemaVersion: 'direct_vo_v1', treatment: body.directInstruction.treatment,
       reason: String(body.directInstruction.reason || '').trim(),
-      variationAccountItemId: body.directInstruction.variationAccountItemId || null,
+      variationAccountItemId: perLine ? null : body.directInstruction.variationAccountItemId || null,
       reviewedEvidence: overlaps.map((item) => ({ type: item.type, id: item.id, reference: item.reference || item.id, status: item.status })),
     } : null;
     const safeTermsOverride = { ...(body.termsOverride || {}) };
@@ -430,16 +493,24 @@ async function createDraftVariationOrder(clientId, body = {}, { actor = actorFro
     );
     const vo = inserted.rows[0];
     const resolvedLines = await resolveDraftLineCostCodes(db, clientId, body.lines, { inheritPackageCode: direct ? pkg.cost_code : null });
-    if(direct){const previous=superseded||reversed;const prior=previous?(await db.query('SELECT id,cost_code FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2 ORDER BY line_number',[clientId,previous.id])).rows:[];assertDirectCostCodeScope(resolvedLines,pkg.cost_code,prior,true);}
+    const insertedLines = [];
     for (const [index, line] of resolvedLines.entries()) {
-      await db.query(
+      insertedLines.push((await db.query(
         `INSERT INTO variation_order_lines
          (client_id, variation_order_id, line_number, cost_code_id, cost_code, cost_code_description, cost_code_source_evidence, description, net_value, vat_treatment, retention_treatment)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
         [clientId, vo.id, index + 1, line.costCodeId, line.costCode, line.costCodeDescription, line.costCodeSourceEvidence, String(line.description).trim(), Number(line.netValue),
           line.vatTreatment || "inherit", line.retentionTreatment || "inherit"]
-      );
+      )).rows[0]);
     }
+    if (perLine) {
+      // Each line keeps its own VA identity, recorded against the line's durable id.
+      directInstruction.lineLinks = body.directInstruction.lineLinks.map((link) => ({
+        lineId: insertedLines[Number(link.lineIndex)].id, variationAccountItemId: String(link.variationAccountItemId),
+      }));
+      await db.query('UPDATE variation_orders SET terms_override=$3 WHERE client_id=$1 AND id=$2', [clientId, vo.id, { ...termsOverride, directInstruction }]);
+    }
+    if (direct) await assertDirectLinks(db, clientId, pkg.id, directInstruction, insertedLines);
     for (const source of body.sourceCommercialEvents || []) {
       const sourceId = String(source.commercialEventId || source.id || "").trim();
       await db.query(
@@ -586,7 +657,6 @@ async function updateDraftVariationOrder(clientId, id, body = {}, { actor = acto
     const resolvedLines = await resolveDraftLineCostCodes(db, clientId, body.lines.map((line) => line.id && existingSourceEvidence.has(line.id)
       ? { ...line, costCodeSourceEvidence: existingSourceEvidence.get(line.id) }
       : line), { inheritPackageCode: directPackage?.cost_code || null });
-    if(directPackage)assertDirectCostCodeScope(resolvedLines,directPackage.cost_code,existingLines.rows);
     await db.query("DELETE FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2", [clientId, id]);
     for (const [index, line] of resolvedLines.entries()) {
       if (line.id) {
@@ -602,6 +672,10 @@ async function updateDraftVariationOrder(clientId, id, body = {}, { actor = acto
           [clientId, id, index + 1, line.costCodeId, line.costCode, line.costCodeDescription, line.costCodeSourceEvidence, String(line.description).trim(), Number(line.netValue), line.vatTreatment || "inherit", line.retentionTreatment || "inherit"]
         );
       }
+    }
+    if (directPackage) {
+      await assertDirectLinks(db, clientId, row.package_id, row.terms_override.directInstruction,
+        (await db.query('SELECT * FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2 ORDER BY line_number', [clientId, id])).rows);
     }
     await db.query("DELETE FROM variation_order_line_commercial_event_allocations WHERE client_id=$1 AND variation_order_id=$2", [clientId, id]);
     for (const allocation of body.sourceLineAllocations || []) {
@@ -785,11 +859,7 @@ async function validateVariationOrderForSubmit(db, clientId, row) {
     if (overlaps.length && (!String(direct.reason || '').trim() || required.size !== reviewed.size || [...required].some((key) => !reviewed.has(key)))) {
       throw Object.assign(new Error(`Direct instruction overlap review is stale. Review these records before Submit/Issue: ${overlaps.map((item) => item.reference || item.id).join(', ')}.`), { httpStatus: 409 });
     }
-    if (direct.treatment === 'link_variation_account') {
-      const linked = await db.query(`SELECT cost_code FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3 AND status='active'`,[clientId,row.package_id,direct.variationAccountItemId]);
-      if (!linked.rows.length) throw Object.assign(new Error('The linked Variation Account item is no longer valid for this package.'), { httpStatus: 409 });
-      if(lines.rows.some(line=>!sameCostCodeIdentity(line.cost_code,linked.rows[0].cost_code)))throw Object.assign(new Error('VO lines cannot reconcile a VA liability attributed to a different Cost Code. Governed cross-code attribution is required.'),{httpStatus:409});
-    }
+    await assertDirectLinks(db, clientId, row.package_id, direct, lines.rows);
     return { lines: lines.rows, directInstruction: direct };
   }
   const relation = await db.query(
@@ -809,6 +879,10 @@ async function reconcileDirectVariationAccount(db, clientId, row, actor, auth) {
   // A reversal removes the predecessor's live contractual authority. It must
   // not create a second, negative VA allocation against the same item.
   if (row.reverses_id) return;
+  const lines = (await db.query('SELECT * FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2 ORDER BY line_number',[clientId,row.id])).rows;
+  // Each line reconciles its own VA item (Valhalla UAT S0019); every linked item is checked first.
+  const itemByLine = directLineItems(direct, lines);
+  for (const itemId of new Set(itemByLine.values())) {
   const ambiguous = await db.query(`SELECT a.id,a.source_type,a.source_reference_snapshot,
     a.signed_allocated_amount
       + COALESCE((SELECT SUM(r.signed_allocated_amount) FROM package_variation_account_authority_allocations r
@@ -830,17 +904,18 @@ async function reconcileDirectVariationAccount(db, clientId, row, actor, auth) {
             AND (successor.supersedes_id=allocated_vo.id OR successor.reverses_id=allocated_vo.id)
             AND successor.status='issued')
       ))`,
-  [clientId,direct.variationAccountItemId,row.supersedes_id || null]);
+  [clientId,itemId,row.supersedes_id || null]);
   const liveAmbiguous = ambiguous.rows.filter((entry) => Math.abs(Number(entry.effective)) > 0.005);
   if (liveAmbiguous.length) {
     throw Object.assign(new Error(`Linked Variation Account has CE/VO authority that cannot be silently replaced: ${liveAmbiguous.map((entry) => entry.source_reference_snapshot || entry.id).join(', ')}.`), { httpStatus: 409 });
   }
-  const lines = (await db.query('SELECT * FROM variation_order_lines WHERE client_id=$1 AND variation_order_id=$2 ORDER BY line_number',[clientId,row.id])).rows;
+  }
   for (const line of lines) {
+    const itemId = itemByLine.get(String(line.id));
     const allocation = (await db.query(`INSERT INTO package_variation_account_authority_allocations
       (client_id,development_id,package_id,variation_account_item_id,source_type,variation_order_line_id,signed_allocated_amount,reason,source_status_snapshot,source_value_snapshot,source_reference_snapshot,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name)
       VALUES($1,$2,$3,$4,'variation_order_line',$5,$6,$7,'issued',$6,$8,$9,$10,$11,$12) RETURNING *`,
-    [clientId,row.development_id,row.package_id,direct.variationAccountItemId,line.id,line.net_value,direct.reason,`${row.source_po_number}/${row.variation_order_number}`,auth.userId,auth.membershipId,auth.providerUserId,actor])).rows[0];
+    [clientId,row.development_id,row.package_id,itemId,line.id,line.net_value,direct.reason,`${row.source_po_number}/${row.variation_order_number}`,auth.userId,auth.membershipId,auth.providerUserId,actor])).rows[0];
     let remaining = Math.abs(Number(line.net_value));
     const predecessors = (await db.query(`SELECT a.*,
       a.signed_allocated_amount
@@ -851,21 +926,21 @@ async function reconcileDirectVariationAccount(db, clientId, row, actor, auth) {
       FROM package_variation_account_authority_allocations a
       WHERE a.client_id=$1 AND a.variation_account_item_id=$2 AND a.id<>$3
         AND a.source_type='payment_authority' AND a.allocation_kind='authority'
-      ORDER BY a.created_at,a.id FOR UPDATE`,[clientId,direct.variationAccountItemId,allocation.id])).rows;
+      ORDER BY a.created_at,a.id FOR UPDATE`,[clientId,itemId,allocation.id])).rows;
     for (const predecessor of predecessors) {
       if (!remaining || Math.sign(Number(predecessor.effective)) !== Math.sign(Number(line.net_value))) continue;
       const amount = Math.sign(Number(line.net_value))*Math.min(remaining,Math.abs(Number(predecessor.effective)));
       if (!amount) continue;
       const substitution = (await db.query(`INSERT INTO package_variation_account_authority_substitutions
         (client_id,package_id,variation_account_item_id,successor_allocation_id,predecessor_allocation_id,signed_substituted_amount,reason,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,[clientId,row.package_id,direct.variationAccountItemId,allocation.id,predecessor.id,amount,direct.reason,auth.userId,auth.membershipId,auth.providerUserId,actor])).rows[0];
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,[clientId,row.package_id,itemId,allocation.id,predecessor.id,amount,direct.reason,auth.userId,auth.membershipId,auth.providerUserId,actor])).rows[0];
       await db.query(`INSERT INTO package_variation_account_authority_audit
         (client_id,variation_account_item_id,substitution_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
-        VALUES($1,$2,$3,'substituted',$4,$5,$6,$7,$8)`,[clientId,direct.variationAccountItemId,substitution.id,JSON.stringify({directVariationOrderId:row.id,lineId:line.id,predecessorAllocationId:predecessor.id,amount}),auth.userId,auth.membershipId,auth.providerUserId,actor]);
+        VALUES($1,$2,$3,'substituted',$4,$5,$6,$7,$8)`,[clientId,itemId,substitution.id,JSON.stringify({directVariationOrderId:row.id,lineId:line.id,predecessorAllocationId:predecessor.id,amount}),auth.userId,auth.membershipId,auth.providerUserId,actor]);
       remaining -= Math.abs(amount);
     }
     await db.query(`INSERT INTO package_variation_account_authority_audit(client_id,variation_account_item_id,allocation_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name)
-      VALUES($1,$2,$3,'allocated',$4,$5,$6,$7,$8)`,[clientId,direct.variationAccountItemId,allocation.id,JSON.stringify({directVariationOrderId:row.id,lineId:line.id,reconciled:true}),auth.userId,auth.membershipId,auth.providerUserId,actor]);
+      VALUES($1,$2,$3,'allocated',$4,$5,$6,$7,$8)`,[clientId,itemId,allocation.id,JSON.stringify({directVariationOrderId:row.id,lineId:line.id,reconciled:true}),auth.userId,auth.membershipId,auth.providerUserId,actor]);
   }
 }
 
@@ -892,8 +967,7 @@ async function reviewDirectVariationOrderOverlaps(clientId, id, body = {}, { act
     }
     const reason = String(body.reason || '').trim();
     if (overlaps.length && !reason) throw Object.assign(new Error('An overlap re-review reason is required.'), { httpStatus: 400 });
-    if (direct.treatment === 'link_variation_account'
-        && !overlaps.some(item => item.type === 'variation_account' && item.id === direct.variationAccountItemId)) {
+    if (linkedItemIds(direct).some(itemId => !overlaps.some(item => item.type === 'variation_account' && String(item.id) === itemId))) {
       throw Object.assign(new Error('The linked Variation Account item is no longer valid for this package.'), { httpStatus: 409 });
     }
     const previous = new Set((direct.reviewedEvidence || []).map(evidenceKey));

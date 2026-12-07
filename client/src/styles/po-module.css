@@ -14031,3 +14031,10 @@
   width: 7.5rem;
   text-align: right;
 }
+
+/* Valhalla UAT S0019: the multi-line direct / raised Variation Order form spans the drawer width. */
+.po-commercial-form>.direct-vo-lines,.po-commercial-form>.direct-vo-lines__add { grid-column:1/-1; }
+.po-commercial-form>.direct-vo-lines__add { justify-self:start; }
+.direct-vo-lines td small { display:block; opacity:.8; }
+.direct-vo-lines input[type=number] { min-width:8rem; }
+.vo-cost-code-authority small { display:block; font-weight:400; opacity:.8; }

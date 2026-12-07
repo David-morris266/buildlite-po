@@ -104,7 +104,9 @@ async function loadPositions(db,clientId,packageId){
   const allocations=await read(`SELECT a.*,l.assessment_id payment_authority_assessment_id FROM package_variation_account_authority_allocations a LEFT JOIN payment_authority_decision_lines l ON l.client_id=a.client_id AND l.id=a.payment_authority_decision_line_id WHERE a.client_id=$1 AND a.package_id=$2`);
   const substitutions=await read('SELECT * FROM package_variation_account_authority_substitutions WHERE client_id=$1 AND package_id=$2');
   const supportUsages=await read(`SELECT u.*,l.assessment_id FROM payment_authority_support_usages u JOIN payment_authority_decision_lines l ON l.client_id=u.client_id AND l.id=u.decision_line_id WHERE u.client_id=$1 AND l.package_id=$2`);
-  const voLines=await read(`SELECT l.id,l.net_value,vo.id variation_order_id,vo.supersedes_id,vo.reverses_id,vo.normal_source_commercial_event_id,vo.terms_override->'directInstruction'->>'variationAccountItemId' direct_item_id,
+  const voLines=await read(`SELECT l.id,l.net_value,vo.id variation_order_id,vo.supersedes_id,vo.reverses_id,vo.normal_source_commercial_event_id,
+    COALESCE((SELECT link->>'variationAccountItemId' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(vo.terms_override->'directInstruction'->'lineLinks')='array' THEN vo.terms_override->'directInstruction'->'lineLinks' ELSE '[]'::jsonb END) link WHERE link->>'lineId'=l.id::text LIMIT 1),
+      vo.terms_override->'directInstruction'->>'variationAccountItemId') direct_item_id,
     (vo.status='issued' AND vo.reverses_id IS NULL AND NOT EXISTS(SELECT 1 FROM variation_orders successor WHERE successor.client_id=vo.client_id AND (successor.supersedes_id=vo.id OR successor.reverses_id=vo.id) AND successor.status='issued')) live_authority
     FROM variation_order_lines l JOIN variation_orders vo ON vo.client_id=l.client_id AND vo.id=l.variation_order_id WHERE vo.client_id=$1 AND vo.package_id=$2`);
   const ceLinks=await read(`SELECT x.* FROM variation_order_line_commercial_event_allocations x JOIN variation_orders vo ON vo.client_id=x.client_id AND vo.id=x.variation_order_id WHERE vo.client_id=$1 AND vo.package_id=$2`);

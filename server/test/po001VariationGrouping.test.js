@@ -213,10 +213,10 @@ if (!isDbConfigured()) {
 
   // CVR close candidate from the live sources (POs, CEs, VOs, certificates, VA exposure) with
   // the TEST-002 Site Start budget per code.
-  async function cvr(development, { requireReady = true } = {}) {
+  async function cvr(development, { requireReady = true, budgets = BUDGET_BY_CODE } = {}) {
     const certificates = (await pool.query('SELECT * FROM package_payment_certificates WHERE client_id = $1 AND development_id = $2 ORDER BY order_key ASC, certificate_number ASC', [clientId, development.id])).rows.map((row) => certificateRowToDocument(row, []));
     const ok = (value) => ({ loaded: true, ready: true, value });
-    const inputs = Object.entries(BUDGET_BY_CODE).map(([code, budget]) => ({ costCodeKey: code, costCodeLabel: label(code), originalBudget: budget, currentBudget: budget, commercialAdjustment: 0, adjustmentReason: '' }));
+    const inputs = Object.entries(budgets).map(([code, budget]) => ({ costCodeKey: code, costCodeLabel: LABELS[code] ? label(code) : code, originalBudget: budget, currentBudget: budget, commercialAdjustment: 0, adjustmentReason: '' }));
     const sources = {
       development: ok({ id: development.id }), period: ok({ id: 'p-slice6', periodKey: '2026-12', status: 'draft', version: 1 }),
       inputs: ok(inputs), purchaseOrders: ok(await loadPurchaseOrdersForCvr(clientId, development.id)),
@@ -2451,6 +2451,182 @@ if (!isDbConfigured()) {
     // A negative revision of the cumulative claim on a later application is still a signed claim.
     const credit = await linePost(fixture.packageId, app2.id, cv27({ contractorReference: 'CV28', previousClaim: 0, currentClaim: -1500, cumulativeClaim: -1500, contractorValue: -1500 }));
     assert.equal(credit.status, 201, JSON.stringify(credit.body));
+  });
+
+
+  // ------------------------------------------------------------------ Valhalla UAT S0019: multi-code Variation Order (7 Dec 2026)
+  // The approved S0019 order (five codes, £858,000) with CV-0001 "Prelims additions" (VO01): VA-0001
+  // 3380 Road Cleaning £2,500 and VA-0002 3410 Skips £5,000, on codes outside the original order.
+  const S19 = { 2420: 'Sewers Adoption (s104)', 4210: 'Roads to Basecourse', 5110: 'Plot Build Groundworks', 5515: 'Drives', 3342: 'Services', 3380: 'Road Cleaning', 3410: 'Skips' };
+  const S19_ORDER = { 2420: 125000, 4210: 150000, 5110: 358000, 5515: 175000, 3342: 50000 };
+  const S19_BUDGETS = { ...Object.fromEntries(Object.keys(S19_ORDER).map((code) => [code, 0])), 3380: 0, 3410: 0 };
+  const voApi = () => request(vaApp());
+  async function s0019() {
+    for (const [code, description] of Object.entries(S19)) {
+      if ((await pool.query('SELECT 1 FROM cost_codes WHERE client_id=$1 AND lower(code)=lower($2)', [clientId, code])).rowCount) continue;
+      created.costCodes.push((await pool.query('INSERT INTO cost_codes (client_id, code, description, is_active) VALUES ($1,$2,$3,true) RETURNING id', [clientId, code, description])).rows[0].id);
+    }
+    await setActivation(true);
+    const development = await createDevelopment();
+    const supplierId = await createSupplier();
+    await bindDefaultTerms(development.id);
+    const po = draftPo({ development, supplierId, lines: Object.entries(S19_ORDER).map(([code, amount]) => ({ costCode: `${code} — ${S19[code]}`, amount, description: S19[code] })) });
+    const approved = await approvePo(po);
+    const { packageId, orderKey } = approved.contractPackage;
+    created.packages.push(packageId);
+    const matrix = await request(app).put(`/api/packages/${packageId}/matrix`).send({ layout: 'plot-stage', valuationModel: 2, committedValue: 858000, stages: [], stageIds: [], plots: [],
+      items: Object.entries(S19_ORDER).map(([code, value]) => ({ id: `item-${code}`, label: S19[code], basis: 'percent', value, costCode: code })) });
+    assert.ok([200, 201].includes(matrix.status), JSON.stringify(matrix.body));
+    await establishCodes(pool, clientId, development.id, new Map([['3380', '3380 — Road Cleaning'], ['3410', '3410 — Skips']]));
+    const group = await groupSave({ packageId, description: 'Prelims additions', contractorReference: 'VO01', reason: 'Prelims additions instructed on site',
+      lines: [{ key: 'clean', costCodeId: await codeId('3380'), qsForecast: 2500 }, { key: 'skips', costCodeId: await codeId('3410'), qsForecast: 5000 }] });
+    assert.equal(group.status, 201, JSON.stringify(group.body));
+    assert.deepEqual(group.body.lines.map((line) => [line.reference, line.costCode]), [['VA-0001', '3380'], ['VA-0002', '3410']]);
+    return { development, supplierId, po, packageId, orderKey, group: group.body, items: group.body.lines.map((line) => line.variationAccountItemId) };
+  }
+  // Previously certified £163,959.94: one locked certificate on ordered work (exact monetary assessment).
+  async function certifyOrderedWork(fixture, pence) {
+    const draft = await draftCertificate(fixture.packageId);
+    const cellId = `${encodeURIComponent('item:item-5110')}::whole`;
+    const saved = await request(app).patch(base(fixture.packageId, draft.id)).send({ actor: 'slice-6', version: draft.version, progress: { [cellId]: { plotId: 'item:item-5110', stageKey: 'whole', cumulativeAssessmentPence: pence } } });
+    assert.equal(saved.status, 200, saved.body?.message);
+    await submitCertificate(fixture.packageId, draft.id);
+    return lockCertificate(fixture.packageId, draft.id);
+  }
+  const position = async (fixture) => {
+    const pkg = await require('../services/packageRepository').findPackageById(clientId, fixture.packageId);
+    const account = await request(vaApp()).get(`/api/variation-account?packageId=${fixture.packageId}`);
+    assert.equal(account.status, 200, JSON.stringify(account.body));
+    const p = pkg.commercialPosition;
+    return { formal: p.currentFormalContract, exposure: account.body.packageExposure.unresolvedExposure, forecast: p.packageForecastLiability, certified: p.approvedCertification, remaining: p.remainingForecastLiability };
+  };
+  async function directVo(fixture, { lines, links = null, reference = 'VO01', description = 'Prelims additions', treatment = links ? 'link_variation_account' : 'independent' }) {
+    const overlaps = (await voApi().get(`/api/variation-orders/direct-overlaps/${fixture.packageId}`)).body.records;
+    return voApi().post('/api/variation-orders/direct').send({
+      developmentId: fixture.development.id, packageId: fixture.packageId, sourcePoNumber: fixture.po.poNumber, supplierId: fixture.supplierId, reference, description,
+      lines: await Promise.all(lines.map(async (line) => ({ costCodeId: await codeId(line.code), costCode: line.code, description: line.description || `${description}: ${S19[line.code]}`, netValue: line.value }))),
+      directInstruction: { treatment, reason: 'Formal instruction of CV-0001 Prelims additions', ...(links ? { lineLinks: links.map((itemId, lineIndex) => ({ lineIndex, variationAccountItemId: itemId })) } : {}), reviewedEvidence: overlaps.map(({ type, id }) => ({ type, id })) },
+    });
+  }
+  async function issue(vo) {
+    const submitted = await voApi().post(`/api/variation-orders/${vo.id}/submit`).send({ version: vo.version });
+    assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+    return voApi().post(`/api/variation-orders/${submitted.body.id}/approve-and-issue`).send({ version: submitted.body.version, comment: 'Formal instruction approved and issued.' });
+  }
+  const cvrCodes = (rows, codes) => Object.fromEntries(codes.map((code) => [code, { committed: rows[code]?.committed ?? 0, exposure: rows[code]?.changeExposure ?? 0, efc: rows[code]?.finalForecast ?? 0 }]));
+
+  test('Valhalla S0019: CV-0001 is formalised by one £7,500 VO with both cost-code lines; formal contract £865,500, exposure £0, forecast unchanged; per-code CVR; later certification', async () => {
+    const fixture = await s0019();
+    await certifyOrderedWork(fixture, 16395994);
+    assert.deepEqual(await position(fixture), { formal: 858000, exposure: 7500, forecast: 865500, certified: 163959.94, remaining: 701540.06 });
+    const before = cvrCodes(await cvr(fixture.development, { budgets: S19_BUDGETS }), ['3380', '3410']);
+    assert.deepEqual(before, { 3380: { committed: 0, exposure: 2500, efc: 2500 }, 3410: { committed: 0, exposure: 5000, efc: 5000 } });
+
+    const created = await directVo(fixture, { lines: [{ code: '3380', value: 2500 }, { code: '3410', value: 5000 }], links: fixture.items });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.equal(created.body.reference, 'VO01');
+    assert.deepEqual(created.body.lines.map((line) => [line.costCode, line.netValue, line.linkedVariationAccountItem?.reference]), [['3380', 2500, 'VA-0001'], ['3410', 5000, 'VA-0002']]);
+    assert.deepEqual(created.body.termsOverride.directInstruction.lineLinks.map((link) => link.variationAccountItemId), fixture.items);
+    // Drafting and submission change nothing commercially.
+    assert.deepEqual(await position(fixture), { formal: 858000, exposure: 7500, forecast: 865500, certified: 163959.94, remaining: 701540.06 });
+
+    const issued = await issue(created.body);
+    assert.equal(issued.status, 200, JSON.stringify(issued.body));
+    assert.equal(issued.body.status, 'issued');
+    assert.equal(issued.body.totalNetValue, 7500);
+    assert.deepEqual(await position(fixture), { formal: 865500, exposure: 0, forecast: 865500, certified: 163959.94, remaining: 701540.06 });
+    // Each VO line is authority on its own VA line, once.
+    const allocations = (await pool.query(`SELECT a.variation_account_item_id, l.cost_code, a.signed_allocated_amount FROM package_variation_account_authority_allocations a
+      JOIN variation_order_lines l ON l.id=a.variation_order_line_id WHERE a.client_id=$1 AND l.variation_order_id=$2 ORDER BY l.line_number`, [clientId, created.body.id])).rows;
+    assert.deepEqual(allocations.map((row) => [row.variation_account_item_id, row.cost_code, Number(row.signed_allocated_amount)]), [[fixture.items[0], '3380', 2500], [fixture.items[1], '3410', 5000]]);
+    const items = await Promise.all(fixture.items.map(getItem));
+    assert.deepEqual(items.map((item) => [item.authority.effectiveVoAuthority, item.authority.remainingForecastExposure]), [[2500, 0], [5000, 0]]);
+    // CVR: commitment moves to each code, exposure to zero, final forecast unchanged; nothing doubles.
+    const rows = await cvr(fixture.development, { budgets: S19_BUDGETS });
+    assert.deepEqual(cvrCodes(rows, ['3380', '3410']), { 3380: { committed: 2500, exposure: 0, efc: 2500 }, 3410: { committed: 5000, exposure: 0, efc: 5000 } });
+    assert.equal(Object.keys(S19).reduce((sum, code) => sum + (rows[code]?.committed ?? 0), 0), 865500);
+    assert.equal(Object.keys(S19).reduce((sum, code) => sum + (rows[code]?.changeExposure ?? 0), 0), 0);
+
+    // The issued VO is the formal document: both lines, one VO; it is immutable.
+    const reopened = await voApi().get(`/api/variation-orders/${created.body.id}`);
+    assert.deepEqual(reopened.body.lines.map((line) => [line.lineNumber, line.costCode, line.description]), [[1, '3380', 'Prelims additions: Road Cleaning'], [2, '3410', 'Prelims additions: Skips']]);
+    assert.equal((await voApi().put(`/api/variation-orders/${created.body.id}`).send({ version: reopened.body.version, description: 'x', lines: reopened.body.lines })).status, 409);
+
+    // Later certification of VA-0001 (VO optional for certification; one identity, no second route).
+    const cert = await draftCertificate(fixture.packageId);
+    const assessed = await groupSave({ packageId: fixture.packageId, groupId: fixture.group.groupId, expectedVersion: fixture.group.group.version, certificateId: cert.id,
+      assessments: [{ ref: fixture.items[0], currentAssessment: 2500, basis: 'Road cleaning complete' }] });
+    assert.equal(assessed.status, 200, JSON.stringify(assessed.body));
+    await submitCertificate(fixture.packageId, cert.id);
+    await lockCertificate(fixture.packageId, cert.id);
+    const after = await position(fixture);
+    assert.deepEqual(after, { formal: 865500, exposure: 0, forecast: 865500, certified: 166459.94, remaining: 699040.06 });
+    const ready = (await voApi().get(`/api/variation-orders/certificate-readiness/${fixture.packageId}`)).body.lines.find((line) => line.costCode === '3380');
+    assert.deepEqual([ready.previouslyCertifiedValue, ready.remainingCertifiableValue, ready.eligible], [2500, 0, false]);
+  });
+
+  test('Valhalla S0019: partial formalisation leaves the remaining exposure; existing authority is not silently replaced; links are validated server-side', async () => {
+    const fixture = await s0019();
+    // Partial: £2,000 of VA-0001 only.
+    const partial = await directVo(fixture, { lines: [{ code: '3380', value: 2000 }], links: [fixture.items[0]] });
+    assert.equal(partial.status, 201, JSON.stringify(partial.body));
+    assert.equal((await issue(partial.body)).status, 200);
+    assert.deepEqual(await position(fixture), { formal: 860000, exposure: 5500, forecast: 865500, certified: 0, remaining: 865500 });
+    let rows = await cvr(fixture.development, { budgets: S19_BUDGETS });
+    assert.deepEqual(cvrCodes(rows, ['3380', '3410']), { 3380: { committed: 2000, exposure: 500, efc: 2500 }, 3410: { committed: 0, exposure: 5000, efc: 5000 } });
+
+    // A second VO on VA-0001 cannot silently replace its live VO authority; nothing changes.
+    const again = await directVo(fixture, { lines: [{ code: '3380', value: 500 }, { code: '3410', value: 5000 }], links: fixture.items });
+    assert.equal(again.status, 201, JSON.stringify(again.body));
+    const refused = await issue(again.body);
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.message, /cannot be silently replaced/);
+    assert.equal((await voApi().get(`/api/variation-orders/${again.body.id}`)).body.status, 'submitted');
+    assert.deepEqual(await position(fixture), { formal: 860000, exposure: 5500, forecast: 865500, certified: 0, remaining: 865500 });
+    // The remaining VA-0002 is formalised on its own.
+    const rest = await directVo(fixture, { lines: [{ code: '3410', value: 5000 }], links: [fixture.items[1]] });
+    assert.equal((await issue(rest.body)).status, 200);
+    assert.deepEqual(await position(fixture), { formal: 865000, exposure: 500, forecast: 865500, certified: 0, remaining: 865500 });
+
+    // Cross-code, foreign-package, malformed and edited links are refused; nothing is created.
+    const voCount = async () => Number((await pool.query('SELECT COUNT(*) n FROM variation_orders WHERE client_id=$1 AND package_id=$2', [clientId, fixture.packageId])).rows[0].n);
+    const count = await voCount();
+    const crossed = await directVo(fixture, { lines: [{ code: '3410', value: 100 }], links: [fixture.items[0]] });
+    assert.equal(crossed.status, 409);
+    assert.match(crossed.body.message, /different Cost Code/);
+    const other = await groundworks();
+    const foreign = (await vaCreate(other.packageId, { description: 'Other package work', qsForecast: 100, costCodeId: await codeId('5510') })).body.item;
+    const notOverlap = await directVo(fixture, { lines: [{ code: '3380', value: 100 }], links: [foreign.id] });
+    assert.equal(notOverlap.status, 409);
+    const unlinked = await voApi().post('/api/variation-orders/direct').send({ developmentId: fixture.development.id, packageId: fixture.packageId, sourcePoNumber: fixture.po.poNumber, supplierId: fixture.supplierId, description: 'Missing link',
+      lines: [{ costCodeId: await codeId('3380'), costCode: '3380', description: 'One', netValue: 1 }, { costCodeId: await codeId('3410'), costCode: '3410', description: 'Two', netValue: 1 }],
+      directInstruction: { treatment: 'link_variation_account', reason: 'x', lineLinks: [{ lineIndex: 0, variationAccountItemId: fixture.items[0] }] } });
+    assert.equal(unlinked.status, 400);
+    assert.match(unlinked.body.message, /exactly one linked Variation Account item/);
+    assert.equal(await voCount(), count);
+    // A linked line cannot be moved to another code in Draft.
+    const draft = (await directVo(fixture, { lines: [{ code: '3380', value: 1 }], links: [fixture.items[0]] })).body;
+    const moved = await voApi().put(`/api/variation-orders/${draft.id}`).send({ version: draft.version, description: draft.description, lines: [{ ...draft.lines[0], costCodeId: await codeId('3410'), costCode: '3410' }] });
+    assert.equal(moved.status, 409);
+    assert.equal((await voApi().get(`/api/variation-orders/${draft.id}`)).body.lines[0].costCode, '3380');
+  });
+
+  test('Valhalla S0019: a direct VO without VA or CE may carry several active company codes, including codes outside the order; invalid codes are refused', async () => {
+    const fixture = await s0019();
+    const created = await directVo(fixture, { description: 'Additional site welfare', lines: [{ code: '5110', value: 1200, description: 'Welfare cabin hire' }, { code: '3380', value: 300, description: 'Road sweeper' }] });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.deepEqual(created.body.lines.map((line) => [line.costCode, line.netValue, line.linkedVariationAccountItem ?? null]), [['5110', 1200, null], ['3380', 300, null]]);
+    assert.equal((await issue(created.body)).status, 200);
+    // Independent instructed work: formal contract rises, the CV-0001 exposure is untouched.
+    assert.deepEqual(await position(fixture), { formal: 859500, exposure: 7500, forecast: 867000, certified: 0, remaining: 867000 });
+    const rows = await cvr(fixture.development, { budgets: S19_BUDGETS });
+    assert.deepEqual([rows['5110'].committed, rows['3380'].committed, rows['3380'].changeExposure], [359200, 300, 2500]);
+    // An inactive or unknown code is refused.
+    const inactive = (await pool.query("INSERT INTO cost_codes (client_id, code, description, is_active) VALUES ($1,$2,'Retired',false) RETURNING id", [clientId, `X${run}`.slice(0, 20)])).rows[0].id;
+    const refused = await voApi().post('/api/variation-orders/direct').send({ developmentId: fixture.development.id, packageId: fixture.packageId, sourcePoNumber: fixture.po.poNumber, supplierId: fixture.supplierId, description: 'Retired code',
+      lines: [{ costCodeId: inactive, costCode: 'X', description: 'Retired', netValue: 10 }], directInstruction: { treatment: 'independent', reason: 'Separate work', reviewedEvidence: (await voApi().get(`/api/variation-orders/direct-overlaps/${fixture.packageId}`)).body.records.map(({ type, id }) => ({ type, id })) } });
+    assert.equal(refused.status, 400);
+    await pool.query('DELETE FROM cost_codes WHERE id=$1', [inactive]);
   });
 
 }

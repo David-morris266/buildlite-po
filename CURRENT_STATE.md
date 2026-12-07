@@ -1,8 +1,41 @@
 # BuildLite Current State
 
-## Current checkpoint - 7 December 2026 (S0019 exact monetary assessment: Codex final GO, committed, awaiting manual release)
+## Current checkpoint - 7 December 2026 (S0019 multi-code Variation Order: Codex GO, committed, awaiting manual release)
 
 Read this section first. The earlier 7 December and 4 December checkpoints below remain in force except where this section changes it.
+
+- **What.** Multi-code Variation Orders from Valhalla UAT S0019 (PO-001; Product Owner decision, 7 December 2026).
+  - One formal VO may carry several cost-code lines on any valid active company cost code. Neither an existing budget nor an existing commitment is required.
+  - It uses the existing VO mechanism, approval workflow and document.
+  - **Raise VO** on a multi-code variation opens one pre-filled VO: one line per Variation Account line, on that line's governed code, at the QS forecast, with the contractor reference. Values remain editable.
+  - Each linked VO line keeps its own VA identity and code. This is stored per line as `directInstruction.lineLinks`, with no migration.
+  - The server validates tenant, package, active item, code identity and existing authority on create, update, submit and issue.
+  - On issue, each line's formal authority replaces that VA line's forecast exposure, with no double counting.
+  - Direct VOs still need no VA or CE and may also span several codes. A VO remains optional for variation certification.
+  - Create Variation Order opens in one click.
+  - The Claim / add code form no longer discards unsaved entries or shows obsolete success messages.
+  - Detail: the 27 Nov UAT supplement, 7 December 2026 S0019 multi-code Variation Order section.
+- **Independent acceptance.** Codex GO on 7 December 2026, with no material commercial defects. Accepted:
+  - full and partial linked formalisation (S0019: formal £858,000 → £865,500, exposure £7,500 → £0, forecast £865,500);
+  - per-code commitment and exposure attribution without double counting;
+  - concurrent issue protection: 200/409/409, exactly two allocations totalling £7,500;
+  - code deactivation after submission prevents issue;
+  - direct multi-code VOs without VA, CE or original order-code prerequisites;
+  - subsequent certification, and the existing Additional/Replaces and corrective safeguards.
+- **Commit.** Committed and pushed on `buildlite-V1-1`. No migration; the frontier stays at 079.
+- **Release.** Category A, application only. The Product Owner manually selects the commit on Render and then publishes the matching Netlify build.
+- **Unchanged.** Existing draft and Locked certificates, Valhalla's contractual activation state and both notice dispatch suspensions are preserved. Rollback to `068a935` remains excluded.
+- **Outstanding non-blocking observations (not developed):**
+  - Raise VO remains visible against fully formalised variations. A second VO is refused at issue.
+  - Actual VO PDF output remains for independent hosted UAT. Local verification confirmed only that Print / Save PDF fires.
+  - House type is missing from the certificate grid.
+  - The package header shows "Unknown Development".
+  - Review bulk plot selection usability during independent UAT.
+- **Next.** Product Owner manual deployment, then resumed independent Valhalla UAT.
+
+## Previous checkpoint - 7 December 2026 (S0019 exact monetary assessment: Codex final GO, committed, awaiting manual release)
+
+Historical except where the multi-code Variation Order checkpoint above changes it.
 
 - **What.** An exact cumulative £ assessment, alongside % entry, for non-plot items valued by percentage complete (PO-001, Valhalla UAT S0019, Option A approved by the Product Owner on 7 December 2026).
   - A £ entry is held as exact integer pence. The % beside it is indicative only and never overwrites the £ amount.

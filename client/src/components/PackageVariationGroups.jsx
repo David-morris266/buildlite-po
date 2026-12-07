@@ -76,7 +76,7 @@ function assessmentEntry(entry) {
   return { currentAssessment: value, decision: value === 0 ? entry.decision : 'assessed' };
 }
 
-export default function PackageVariationGroups({ packageId, canCreate = false, refreshToken = 0, onChanged = null, onGroupingInfo = null, certificate = null, applicationLines = [], groupedApplicationLines = [] }) {
+export default function PackageVariationGroups({ packageId, canCreate = false, refreshToken = 0, onChanged = null, onGroupingInfo = null, certificate = null, applicationLines = [], groupedApplicationLines = [], dismissToken = 0, onRaiseVariationOrder = null }) {
   // PO-001 Slice 7A: in a Draft payment certificate the same governed group save records the
   // contractor's claim from this certificate's application and, optionally, the QS assessment of
   // each allocation line on this certificate, in one transaction under one durable request ID.
@@ -97,6 +97,15 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
   const packageRef = useRef(packageId);
   packageRef.current = packageId;
   const navigation = useOptionalUnsavedChanges();
+  // Valhalla UAT (S0019): the form's content as opened. Entries that differ from it are unsaved and
+  // are never discarded silently: switching variation is blocked and Cancel becomes an explicit
+  // discard. Opening any form clears an earlier, now obsolete, success message.
+  const originRef = useRef(null);
+  const content = value => (value ? JSON.stringify({ ...value, formId: null, requestId: null, version: null, proposal: null, proposalDecision: null }) : null);
+  const dirty = Boolean(form) && content(form) !== originRef.current;
+  const openForm = next => { originRef.current = content(next); setFormError(''); setFeedback(''); setForm(next); };
+  const switchBlocked = Boolean(pending) || busy || dirty;
+  const switchTitle = pending ? 'Recover the unconfirmed save first' : dirty ? 'Save or discard the open variation entries first' : undefined;
   // On-screen ownership: the operation (package + durable request ID + originating form) that owns
   // the recovery, busy state and form on screen, and the latest attempt sent for it. Responses for
   // anything else, or for an older attempt, change no on-screen state.
@@ -120,7 +129,7 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
   // An unresolved commercial operation is never silently discarded by navigation: it registers
   // with the application's unsaved-change protection and the browser's leave/reload warning.
   useEffect(() => {
-    if (!pending) return undefined;
+    if (!pending) return undefined; // unsaved entries are registered separately below
     const before = event => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', before);
     const unregister = navigation?.registerUnsavedChanges({
@@ -144,6 +153,23 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
   }, [packageId, refreshToken, localRefresh]);
 
   const group = form?.groupId ? state.groups.find(item => item.id === form.groupId) : null;
+  useEffect(() => {
+    if (!dirty || pending) return undefined;
+    return navigation?.registerUnsavedChanges({ title: 'Unsaved variation entries', message: 'The multi-code variation form has entries that have not been saved.' });
+  }, [dirty, pending, navigation]);
+  // Another Variation Account action was opened: a clean form closes and old messages clear; a form
+  // with unsaved entries stays open, and the QS is told so.
+  const dismissed = useRef(dismissToken);
+  useEffect(() => {
+    if (dismissed.current === dismissToken) return;
+    dismissed.current = dismissToken;
+    if (formRef.current && content(formRef.current) !== originRef.current) {
+      setFeedback('Unsaved variation entries are kept below. Save or discard them.');
+      return;
+    }
+    setFeedback(''); setFormError('');
+    if (!pending && !busy) setForm(null);
+  }, [dismissToken]); // eslint-disable-line react-hooks/exhaustive-deps
   const codeLabel = useMemo(() => new Map(state.costCodes.map(code => [String(code.costCodeId), `${code.costCode}${code.description ? ` — ${code.description}` : ''}`])), [state.costCodes]);
   // Allocation lines: the group's existing lines, then any new lines in entry order.
   const allocationLines = useMemo(() => {
@@ -324,12 +350,24 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
     onChanged?.();
   }
 
+  function raiseVariationOrder(group) {
+    const lines = (group.lines || []).filter(line => line.status !== 'withdrawn').map(line => {
+      const code = state.costCodes.find(entry => String(entry.costCodeId) === String(line.costCodeId));
+      return { variationAccountItemId: line.id, reference: line.reference, costCodeId: line.costCodeId, costCode: line.costCode,
+        costCodeLabel: codeLabel.get(String(line.costCodeId)) || line.costCode,
+        description: `${group.description}${code?.description ? `: ${code.description}` : ''}`,
+        amount: line.forecastStatus === 'pending' || line.qsForecast == null ? null : line.qsForecast };
+    });
+    onRaiseVariationOrder({ groupId: group.id, groupReference: group.reference, description: group.description, reference: group.contractorReference || '',
+      reason: `Formal instruction of ${group.reference}${group.contractorReference ? ` (${group.contractorReference})` : ''}`, lines });
+  }
+
   const toggle = id => setExpanded(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   return <section className="po-variation-groups" aria-label="Multi-code variations">
     <header className="po-variation-groups__header">
       <div><h3>{certificateMode ? 'Multi-code contractor variations on this certificate' : 'Multi-code variations'}</h3><p>One contractor variation, allocated across the cost codes it affects. Each line is a Variation Account line on its own code; the variation total adds nothing on its own.</p></div>
-      {canCreate && offerGrouping ? <button type="button" className="po-list-btn-secondary" disabled={Boolean(pending) || busy} title={pending ? 'Recover the unconfirmed save first' : undefined} onClick={() => { if (pending || busy) return; setFormError(''); setForm(blankForm()); }}>New multi-code variation</button> : null}
+      {canCreate && offerGrouping ? <button type="button" className="po-list-btn-secondary" disabled={switchBlocked} title={switchTitle} onClick={() => { if (switchBlocked) return; openForm(blankForm()); }}>New multi-code variation</button> : null}
     </header>
     {state.error ? <div role="alert" className="po-list-feedback po-list-feedback--error">{state.error}</div> : null}
     {feedback ? <p role="status">{feedback}</p> : null}
@@ -342,7 +380,7 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
     {certificateMode && ((offerGrouping && applicationLines.length) || groupedApplicationLines.length) ? <div className="po-variation-groups__application" aria-label="Contractor application variation lines">
       {offerGrouping && applicationLines.length ? <><p><strong>Application lines awaiting reconciliation.</strong> A claim that spans several cost codes is resolved once into a multi-code variation; it is then not available for separate reconciliation.</p>
         <ul>{applicationLines.map(line => <li key={line.id}><span>{line.contractorReference ? `${line.contractorReference} · ` : ''}{line.description} · {money(line.claimToDate)}</span>
-          {canCreate && offerGrouping ? <button type="button" className="po-cert-workspace__link" aria-label={`Group across cost codes ${line.contractorReference || line.description}`} disabled={Boolean(pending) || busy} onClick={() => { if (pending || busy) return; setFormError(''); setForm(blankForm(null, line)); }}>Group across cost codes</button> : null}</li>)}</ul></> : null}
+          {canCreate && offerGrouping ? <button type="button" className="po-cert-workspace__link" aria-label={`Group across cost codes ${line.contractorReference || line.description}`} disabled={switchBlocked} title={switchTitle} onClick={() => { if (switchBlocked) return; openForm(blankForm(null, line)); }}>Group across cost codes</button> : null}</li>)}</ul></> : null}
       {groupedApplicationLines.length ? <ul aria-label="Application lines resolved into multi-code variations">{groupedApplicationLines.map(line => <li key={line.id}>{line.contractorReference ? `${line.contractorReference} · ` : ''}{line.description} · {money(line.claimToDate)}: resolved into <strong>{line.groupReference}</strong> (claim {line.claimSequence})</li>)}</ul> : null}
     </div> : null}
     {state.groups.length ? <div className="po-table-wrap"><table className="po-data-table po-variation-account__table po-variation-groups__table">
@@ -356,7 +394,8 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
           <td className="po-money">{item.totals.claimAllocated == null ? (item.totals.contractorClaim == null ? '—' : 'Not allocated') : money(item.totals.claimAllocated)}</td>
           <td className="po-money">{money(item.totals.cumulativeCertified)}</td>
           <td><button type="button" className="po-cert-workspace__link" aria-expanded={expanded.has(item.id)} aria-label={`${expanded.has(item.id) ? 'Hide' : 'Show'} lines ${item.reference}`} onClick={() => toggle(item.id)}>{item.totals.lineCount} line{item.totals.lineCount === 1 ? '' : 's'}</button>
-            {canCreate ? <button type="button" className="po-cert-workspace__link" aria-label={`Record claim or add cost code ${item.reference}`} disabled={Boolean(pending) || busy} title={pending ? 'Recover the unconfirmed save first' : undefined} onClick={() => { if (pending || busy) return; setFormError(''); setForm(blankForm(item)); }}>Claim / add code</button> : null}</td>
+            {canCreate ? <button type="button" className="po-cert-workspace__link" aria-label={`Record claim or add cost code ${item.reference}`} disabled={switchBlocked} title={switchTitle} onClick={() => { if (switchBlocked) return; openForm(blankForm(item)); }}>Claim / add code</button> : null}
+            {onRaiseVariationOrder && !certificateMode ? <button type="button" className="po-cert-workspace__link" aria-label={`Raise Variation Order ${item.reference}`} disabled={Boolean(pending) || busy} onClick={() => raiseVariationOrder(item)}>Raise VO</button> : null}</td>
         </tr>
         {expanded.has(item.id) ? <tr className="po-variation-account__evidence"><td colSpan="7">
           <table className="po-data-table po-variation-groups__lines" aria-label={`${item.reference} lines`}>
@@ -440,7 +479,7 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
         {assessed.length ? <label><span>QS assessment basis</span><textarea rows="2" className="input" aria-label="QS assessment basis" value={form.assessmentBasis || ''} onChange={e => update({ assessmentBasis: e.target.value })} /></label> : null}
         {assessmentInvalid ? <p role="note" aria-label="Assessment incomplete">{assessmentInvalid.entry.needsDecision ? `Say whether the zero on ${assessmentInvalid.line.label} is a rejection or no draw this certificate.` : `Enter a valid signed amount for ${assessmentInvalid.line.label}.`}</p> : null}
       </fieldset> : null}
-      <div className="po-commercial-editor__actions"><button type="submit" disabled={!canSave}>{busy ? 'Saving variation' : 'Save variation'}</button><button type="button" className="po-cert-workspace__link" disabled={busy || Boolean(pending)} onClick={() => { if (pending) return; setForm(null); setFormError(''); }}>Cancel</button></div>
+      <div className="po-commercial-editor__actions"><button type="submit" disabled={!canSave}>{busy ? 'Saving variation' : 'Save variation'}</button><button type="button" className="po-cert-workspace__link" disabled={busy || Boolean(pending)} title={dirty ? 'Discards the unsaved entries in this form' : undefined} onClick={() => { if (pending) return; setForm(null); setFormError(''); setFeedback(''); }}>Cancel</button></div>
     </form> : null}
   </section>;
 }

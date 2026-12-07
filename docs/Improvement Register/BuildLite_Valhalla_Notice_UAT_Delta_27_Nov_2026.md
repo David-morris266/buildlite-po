@@ -2170,3 +2170,97 @@ An exact monetary assessment therefore cannot be kept by the client alone; the d
 - The mixed-valuation suite gives 24 of 24.
 
 **Final independent acceptance.** Codex final GO on 7 December 2026. The unsupported-method challenge passed with exit 0, and all earlier commercial and financial findings remain accepted. Committed and pushed on `buildlite-V1-1` as a Category A, application-only release: no migration, frontier 079. The Product Owner deploys manually: Render commit selection, then the matching Netlify publication. Existing draft and Locked certificates, Valhalla's contractual activation and both notice dispatch suspensions are preserved.
+
+### 7 December 2026: independent Valhalla UAT, S0019 multi-code Variation Order (PO approved; Codex GO; committed, awaiting manual release)
+
+**Finding.** S0019 CV-0001 (Prelims additions, contractor reference VO01) is one contractor variation spanning two cost codes: VA-0001 on 3380 Road Cleaning (£2,500) and VA-0002 on 3410 Skips (£5,000). Neither code is on the original order. The investigation found:
+- A direct VO could only use the package cost code.
+- A direct VO could link to only one Variation Account item.
+- There was no route from a multi-code variation to its formal instruction.
+
+The QS also had to click Create Variation Order twice to reach the form. The Claim / add code form had three faults, reproduced in the local browser before correction:
+- It stayed open with typed entries after another Variation Account action was opened.
+- "New multi-code variation" silently replaced a typed claim.
+- An earlier "CV-0001 saved" message stayed on screen after the form was reopened and cancelled.
+
+**Decision (Product Owner, 7 December 2026).**
+- A VO may introduce any valid active company cost code. Neither an existing budget nor an existing commitment is required.
+- One formal VO may carry several cost-code lines, through the existing VO mechanism, approval workflow and document.
+- A **Raise Variation Order** action is provided on an existing multi-code variation. It pre-populates descriptions, governed codes, QS forecast values and the contractor reference, and the values stay editable.
+- Each linked VO line keeps its own VA identity and code, validated server-side.
+- Direct VOs need no VA or CE and also support several codes.
+- A VO remains optional for variation certification.
+- Correct the form lifecycle without discarding input.
+
+No migration, no historical rewrite and no new VO mechanism.
+
+**Correction implemented (local, uncommitted).**
+- **Per-line linkage (server, no migration).**
+  - A direct VO's `terms_override.directInstruction` now records `lineLinks` (`lineId` → `variationAccountItemId`). The request sends `{lineIndex, variationAccountItemId}`.
+  - The legacy single `variationAccountItemId` still reads and applies to every line.
+  - Every line must be linked exactly once. Each linked item must be active, in the same tenant and package, and on the same canonical cost code as its line (by `cost_code_id`, otherwise by code identity). This is enforced on create, update, submit and issue.
+  - On issue, `reconcileDirectVariationAccount` writes one `variation_order_line` authority allocation per line to that line's own VA item. VA exposure becomes forecast − authority, so nothing is double counted.
+  - The existing overlap, corrective-predecessor, "cannot be silently replaced" ambiguity, approval and audit safeguards now run per linked item.
+  - The certification-integrity identity join reads each line's own link.
+  - The package-code-only restriction on direct VO lines is removed; any active company code is accepted.
+- **Client.**
+  - The Create Variation Order panel takes multiple lines, each on any active company code (or the package code), with Add line / Remove.
+  - In "Reconciles existing Variation Account items" mode, each line selects its own VA item and takes that item's code.
+  - A **Raise VO** button on each multi-code variation (not offered on payment certificates) opens the panel in one step. It is pre-filled with one linked line per VA line, at the QS forecast, with the contractor reference and an audited reason.
+  - Create Variation Order opens the form in one click.
+  - The VO drawer holds a linked line to its VA code ("Formalises VA-x; its cost code is kept"). Other lines may use any active company code.
+- **Form lifecycle.**
+  - While a multi-code form has unsaved entries, starting or opening another variation is blocked, with a title explaining why.
+  - Opening another Variation Account action keeps the entries and says "Unsaved variation entries are kept below. Save or discard them." An untouched form simply closes.
+  - Cancel is the explicit discard and is titled as such.
+  - Opening any form clears an obsolete success message.
+  - Unsaved entries register with the navigation guard, separately from the existing unconfirmed-save protection.
+
+**Acceptance.**
+- **Server tests** (sequential, `buildlite_test`).
+  - Three new S0019 lifecycle tests in `po001VariationGrouping.test.js`:
+    1. **Full formalisation.** Before issue: formal £858,000, exposure £7,500, forecast £865,500. After one linked £7,500 VO: formal £865,500, exposure £0, forecast £865,500, remaining forecast liability £701,540.06 (after £163,959.94 previously certified). Also covered:
+       - one authority allocation per line;
+       - CVR commitment attributed per code, with total committed £865,500 and no double counting;
+       - the issued document has two lines and is immutable;
+       - later certification of VA-0001 £2,500 gives certified £166,459.94 and remaining £699,040.06.
+    2. **Partial formalisation.** A £2,000 VO gives formal £860,000 and exposure £5,500. A second overlapping VO is refused at issue, and VA-0002 is then formalised separately. Cross-code, foreign-package, malformed-link and draft code-move attempts are refused.
+    3. **Independent direct VO.** 5110 £1,200 plus 3380 £300 gives formal £859,500, exposure £7,500 and forecast £867,000, with CVR committed per code. An inactive code is refused.
+  - The three earlier tests asserting the package-code-only rule now assert the new decision.
+  - Results: directVoPackageCostCodeInheritance 7/7, variationOrderFoundation 18/18, variationCertificationIntegrity 14/14, paymentAuthorityCombinedApproval 95/95, po001VariationGrouping 44/44.
+- **Client tests.**
+  - `DirectVariationOrderPanel` was rewritten (6 tests): multi-code lines, per-line links, Raise VO prefill and editing, unsaved-entry guard, refusal kept on screen.
+  - `PackageVariationGroups` gained 3 lifecycle / Raise VO tests. Existing protection tests now separate unconfirmed-save protection from unsaved-entry protection.
+  - Three earlier assertions expected switching to stay enabled while kept entries were unsaved; they now expect it blocked.
+  - One `VariationOrderDrawer` test was updated to the new alternative-code decision.
+  - The affected files give 82/82. The full client suite gives 2,703 pass and 9 fail, none in changed files:
+    - 7 fail identically on a clean checkout of `3474bb2`;
+    - 1 is in main's unrelated dirty `DevelopmentWorkspace.orderMatrices.test.jsx`;
+    - 1 is the Hawthorn recovery fixture, which needs a regenerated local manifest.
+- **Local browser** (guarded test database, S0019-shaped package S0112 with CV-0001 VA-0001 3380 £2,500 and VA-0002 3410 £5,000):
+  1. The stale-form behaviour was reproduced, then confirmed corrected. A typed £9,000 claim was kept when Create Variation Order was opened and closed, with the kept-entries message shown and New multi-code variation blocked. Cancel discarded it and cleared the message.
+  2. Create Variation Order opened in one click.
+  3. CV-0001 → Raise VO showed two linked lines (VA-0001 · 3380 £2,500, VA-0002 · 3410 £5,000, total £7,500, reference VO01).
+  4. Create Draft VO opened S0112/VO-0001 directly. It was then submitted, approved and issued, with audit entries created_direct / edited / submit / approve / issue.
+  5. The issued formal VO document shows both lines on their own codes, £7,500, with approval and issue stamps. Print / Save PDF fired; the native print dialog was stubbed in the pane.
+  6. After reload: original £858,000, issued VOs +£7,500, current contract £865,500, unresolved exposure £0.00, package forecast £865,500. VA-0001 and VA-0002 each show their own formal VO amount.
+  - The browser fixture had no prior certification, so remaining liability showed £865,500. The £163,959.94 certified case is covered by server test 1.
+- **Evidence** (local, not for commit): `.claude/uat-evidence-s0019-vo/` in the worktree. Fixtures were removed afterwards, and activation was restored to off.
+
+**Residual observation (not developed).** Raise VO remains offered on a variation whose lines are already fully formalised. A second VO would be refused at issue by the existing "cannot be silently replaced" safeguard, so no liability can be duplicated, but the button could be hidden once every line is formalised.
+
+**Final independent acceptance.** Codex GO on 7 December 2026, with no material commercial defects. Accepted:
+- full and partial linked multi-code VO formalisation;
+- correct per-code commitment and exposure attribution without double counting;
+- concurrent issue protection: 200/409/409, exactly two allocations totalling £7,500;
+- code deactivation after submission prevents issue;
+- direct multi-code VOs without VA, CE or original order-code prerequisites;
+- subsequent certification, and the existing Additional/Replaces and corrective safeguards.
+
+Codex's independent verification ran 3 maintained server tests, 3 independent server challenges and 61 client tests; every final run exited 0.
+
+Two observations are retained as non-blocking:
+- Raise VO remains visible against fully formalised variations.
+- Actual VO PDF output remains for independent hosted UAT.
+
+**Status.** Committed and pushed on `buildlite-V1-1` as a Category A, application-only release. The Product Owner deploys manually: Render commit selection, then the matching Netlify publication. Valhalla's contractual account activation and both notice dispatch suspensions are preserved. Frontier remains 079. Master Improvement Register v1.1 is unchanged. Retained UAT observations (house type in the certificate grid, "Unknown Development" header, bulk plot selection) are not developed.

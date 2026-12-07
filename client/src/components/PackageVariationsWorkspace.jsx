@@ -48,6 +48,7 @@ export default function PackageVariationsWorkspace({
   const canViewVa = useBuildLitePermission('variation_account.view');
   const canCreateVa = useBuildLitePermission('variation_account.create');
   const canForecast = useBuildLitePermission('variation_account.forecast_edit');
+  const canCreateVo = useBuildLitePermission('vo.create');
   const [variationOrders, setVariationOrders] = useState([]);
   const [variationItems, setVariationItems] = useState([]);
   const [packageExposure, setPackageExposure] = useState(null);
@@ -58,6 +59,11 @@ export default function PackageVariationsWorkspace({
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(new Set());
   const [actionPanel, setActionPanel] = useState(null);
+  // Valhalla UAT (S0019): a VO raised from a multi-code variation carries its lines; opening any
+  // workbench action dismisses a clean multi-code variation form (unsaved entries are kept).
+  const [voPrefill, setVoPrefill] = useState(null);
+  const [dismissToken, setDismissToken] = useState(0);
+  const openPanel = (panel, prefill = null) => { setVoPrefill(prefill); setActionPanel(panel); setDismissToken(value => value + 1); };
   const [selectedCeTarget, setSelectedCeTarget] = useState(commercialEventTarget);
   const [selectedVaTarget, setSelectedVaTarget] = useState(variationAccountTarget);
   const [selectedVo, setSelectedVo] = useState(null);
@@ -209,10 +215,10 @@ export default function PackageVariationsWorkspace({
         <p>Contractor positions, QS forecast liability and approved certification.</p>
       </div>
       <div className="po-variation-account__actions">
-        <button type="button" className="po-list-btn-secondary" onClick={() => setActionPanel('ce')}>New / review CE</button>
-        <button type="button" className="po-list-btn-secondary" onClick={() => setActionPanel('vo')}>Create Variation Order</button>
-        {canCreateVa ? <button type="button" className="po-list-btn-secondary" onClick={() => { setCreateVariationError(''); setActionPanel('add-va'); }}>Add Variation</button> : null}
-        {canViewVa ? <button type="button" className="po-list-btn-secondary" onClick={() => {setSelectedVaTarget(null);setActionPanel('va');}}>Authority and history</button> : null}
+        <button type="button" className="po-list-btn-secondary" onClick={() => openPanel('ce')}>New / review CE</button>
+        {canCreateVo ? <button type="button" className="po-list-btn-secondary" onClick={() => openPanel('vo')}>Create Variation Order</button> : null}
+        {canCreateVa ? <button type="button" className="po-list-btn-secondary" onClick={() => { setCreateVariationError(''); openPanel('add-va'); }}>Add Variation</button> : null}
+        {canViewVa ? <button type="button" className="po-list-btn-secondary" onClick={() => {setSelectedVaTarget(null);openPanel('va');}}>Authority and history</button> : null}
         <button type="button" className="po-list-btn-secondary" onClick={onOpenCertificates}>Open Certificates</button>
       </div>
     </header>
@@ -246,13 +252,13 @@ export default function PackageVariationsWorkspace({
       </table></div>}
     {loading&&rows.length>0?<p role="status">Refreshing saved evidence; unsaved forecast retained.</p>:null}
     {forecastFeedback?<p role="status">{forecastFeedback}</p>:null}
-    {canViewVa ? <PackageVariationGroups packageId={packageId} canCreate={canCreateVa} refreshToken={refreshToken + localRefresh} onGroupingInfo={setGrouping} onChanged={() => { setLocalRefresh(value => value + 1); notifyCommercialChanged({ source: 'variation_group', packageId, developmentId: order?.developmentId }); }} /> : null}
+    {canViewVa ? <PackageVariationGroups packageId={packageId} canCreate={canCreateVa} refreshToken={refreshToken + localRefresh} onGroupingInfo={setGrouping} dismissToken={dismissToken} onRaiseVariationOrder={canCreateVo ? prefill => openPanel('vo', prefill) : null} onChanged={() => { setLocalRefresh(value => value + 1); notifyCommercialChanged({ source: 'variation_group', packageId, developmentId: order?.developmentId }); }} /> : null}
     <details className="po-variation-account__supporting"><summary>Supporting CE / VO records and history ({rows.filter(row=>row.supporting).length}){rows.some(row=>row.supporting&&row.attention)?` · ${rows.filter(row=>row.supporting&&row.attention).length} require review`:null}</summary>{rows.filter(row=>row.supporting).map(row=><div key={row.key}><strong>{row.reference}</strong> — {row.description} · {row.status}{row.attention?<span role="status"> Review authority</span>:null}<button onClick={()=>row.kind==='vo'?openVariationOrder(row):openCommercialEvent(row)}>Open {row.kind.toUpperCase()}</button></div>)}</details>
 
     {actionPanel ? <section className="po-variation-account__workbench" aria-label="Variation account workbench">
       <header><h3>{actionPanel === 'ce' ? 'Commercial Event workflow' : actionPanel === 'vo' ? 'Variation Order workflow' : actionPanel === 'add-va' ? 'Add independent variation' : 'Advanced authority and history'}</h3><button type="button" className="po-cert-workspace__link" onClick={() => setActionPanel(null)}>Close workbench</button></header>
       {actionPanel === 'ce' ? <PackageCommercialEvents order={order} refreshToken={refreshToken + localRefresh} commercialEventTarget={selectedCeTarget} commercialEventsLoading={commercialEventsLoading} commercialEventsReady={commercialEventsReady} onCommercialEventsChanged={() => { setLocalRefresh(value => value + 1); onCommercialEventsChanged?.(); }} onNavigateToLinkedCommercialEvent={onNavigateToLinkedCommercialEvent} /> : null}
-      {actionPanel === 'vo' ? <DirectVariationOrderPanel order={order} packageId={packageId} onChanged={() => setLocalRefresh(value => value + 1)} /> : null}
+      {actionPanel === 'vo' ? <DirectVariationOrderPanel key={voPrefill?.groupId || 'direct'} order={order} packageId={packageId} initialOpen prefill={voPrefill} onClose={() => { setActionPanel(null); setVoPrefill(null); }} onChanged={() => { setLocalRefresh(value => value + 1); notifyCommercialChanged({ source: 'variation-order', packageId, developmentId: order?.developmentId }); }} /> : null}
       {actionPanel === 'add-va' ? <PODrawerShell open wide ariaLabel="Add independent variation" onClose={()=>{if(!creatingVariation)setActionPanel(null);}}><form className="po-cert-application__form po-commercial-form" onSubmit={createIndependentVariation}><h3>Add independent variation</h3>
         <p>Record the contractor's position and the QS forecast as one independent package variation. This does not create a Commercial Event or Variation Order.</p>
         {createVariationError ? <div role="alert" className="po-list-feedback po-list-feedback--error">{createVariationError}</div> : null}

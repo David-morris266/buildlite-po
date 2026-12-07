@@ -133,14 +133,15 @@ test('inactive canonical authority is explained rather than guessed', async t =>
   assert.equal(refused.status, 400); assert.match(refused.message, /inactive/);
 });
 
-test('alternative cost-code allocation remains withheld for label-coded packages', async t => {
+// Product Owner decision (7 December 2026): a direct VO may use any active company cost code.
+test('label-coded packages: a direct VO may use another active company cost code, on creation and in Draft', async t => {
   if (!isDbConfigured()) return t.skip();
   const s = await seed('ALT');
   const alternative = await createHostedShapeDraft(s, '5105');
-  assert.equal(alternative.status, 409); assert.match(alternative.message, /package cost code/);
+  assert.equal(alternative.ok, true, alternative.message); assert.equal(alternative.variationOrder.lines[0].costCode, '5105');
   const created = await createHostedShapeDraft(s); assert.equal(created.ok, true, created.message);
   const codes = (await pool.query("SELECT id,code FROM cost_codes WHERE client_id=$1", [s.client.id])).rows;
   const other = codes.find(code => code.code === '5105');
   const changed = await repository.updateDraftVariationOrder(s.client.id, created.variationOrder.id, { version: created.variationOrder.version, description: created.variationOrder.description, lines: [{ ...created.variationOrder.lines[0], costCodeId: other.id, costCode: '5105' }] });
-  assert.equal(changed.status, 409); assert.match(changed.message, /Use the package cost code/);
+  assert.equal(changed.ok, true, changed.message); assert.equal(changed.variationOrder.lines[0].costCode, '5105');
 });

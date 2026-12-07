@@ -739,21 +739,21 @@ test("multi-line historically over-certified authority issues with explicit capp
   assert.equal(vo.certificationReadiness.certifiable, false);
 });
 
-test('new cross-code direct instructions are withheld server-side, while package-code multiline needs no positive budget',async t=>{
+test('PO decision 7 Dec: direct instructions may use other active company codes, and package-code multiline needs no positive budget',async t=>{
  if(!isDbConfigured())return t.skip();const overlap=await repository.listDirectVariationOrderOverlaps(a.client.id,a.pkg.id,null);const directInstruction={treatment:'independent',reason:'Distinct independent work',reviewedEvidence:overlap.records.map(({type,id})=>({type,id}))};
- const bad=await repository.createDirectVariationOrder(a.client.id,directBody(a,{sourceCommercialEvents:[],directInstruction,lines:[{costCodeId:a.costCodeIds['5219'],costCode:'5219',description:'Not package attributed',netValue:123}]}));assert.equal(bad.status,409);assert.match(bad.message,/withheld/);
+ const bad=await repository.createDirectVariationOrder(a.client.id,directBody(a,{sourceCommercialEvents:[],directInstruction,lines:[{costCodeId:a.costCodeIds['5219'],costCode:'5219',description:'Another company code',netValue:123}]}));assert.equal(bad.ok,true,bad.message);assert.equal(bad.variationOrder.lines[0].costCode,'5219');
  const good=await repository.createDirectVariationOrder(a.client.id,directBody(a,{sourceCommercialEvents:[],directInstruction}));assert.equal(good.ok,true,good.message);assert.equal(good.variationOrder.lines.length,2);
 });
 
 
-test('direct draft rejects an alternative then saves the package code, reloads and submits without losing evidence',async t=>{
+test('direct draft saves another active company code, then the package code, reloads and submits without losing evidence',async t=>{
  if(!isDbConfigured())return t.skip();
  const overlap=await repository.listDirectVariationOrderOverlaps(a.client.id,a.pkg.id,null);
  const created=await repository.createDirectVariationOrder(a.client.id,directBody(a,{sourceCommercialEvents:[],description:'Further works to plot 3 drainage runs',lines:[{costCodeId:a.costCodeIds['5218'],costCode:'5218',description:'Drainage runs',netValue:1750}],directInstruction:{treatment:'independent',reason:'Separate drainage works',reviewedEvidence:overlap.records.map(({type,id})=>({type,id}))}}));
  assert.equal(created.ok,true,created.message);const draft=created.variationOrder;
  const rejected=await repository.updateDraftVariationOrder(a.client.id,draft.id,{version:draft.version,description:draft.description,lines:[{...draft.lines[0],costCodeId:a.costCodeIds['5219'],costCode:'5219'}]});
- assert.equal(rejected.status,409,rejected.message);assert.match(rejected.message,/Use the package cost code/);
- const saved=await repository.updateDraftVariationOrder(a.client.id,draft.id,{version:draft.version,description:draft.description,lines:[{...draft.lines[0],costCodeId:a.costCodeIds['5218'],costCode:'5218'}]});
+ assert.equal(rejected.ok,true,rejected.message);assert.equal(rejected.variationOrder.lines[0].costCode,'5219');
+ const saved=await repository.updateDraftVariationOrder(a.client.id,draft.id,{version:rejected.variationOrder.version,description:draft.description,lines:[{...draft.lines[0],costCodeId:a.costCodeIds['5218'],costCode:'5218'}]});
  assert.equal(saved.ok,true,saved.message);
  const loaded=await repository.loadVariationOrder(a.client.id,draft.id);assert.equal(loaded.lines[0].costCode,'5218');assert.equal(loaded.lines[0].netValue,1750);assert.equal(loaded.version,saved.variationOrder.version);
  const submitted=await repository.transitionVariationOrder(a.client.id,draft.id,'submit',{version:loaded.version});assert.equal(submitted.ok,true,submitted.message);assert.equal(submitted.variationOrder.status,'submitted');

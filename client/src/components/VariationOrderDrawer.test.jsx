@@ -91,10 +91,11 @@ describe('direct draft package cost-code recovery',()=>{
   expect(button(host,'Submit').disabled).toBe(true);expect(button(host,'Save Draft').disabled).toBe(false);
   await act(async()=>root.unmount());
  });
- it('retains an existing historical alternative on its own line without offering new alternatives',async()=>{
+ // Product Owner decision (7 December 2026): a VO line may use any active company cost code.
+ it('keeps an existing alternative on its own line and offers every active company cost code',async()=>{
   mocks.codes.mockResolvedValue([{id:'code-5571',code:'5571'},{id:'code-4110',code:'4110'},{id:'code-9999',code:'9999'}]);
   const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
   await act(async()=>root.render(<VariationOrderDrawer open variationOrder={{...vo,status:'draft',packageCostCode:'5571',lines:[{...vo.lines[0],costCode:'4110',costCodeId:'code-4110'}]}}/>));
-  expect([...host.querySelector('select').options].map(o=>o.value)).toEqual(['5571','4110']);await act(async()=>root.unmount());
+  expect([...host.querySelector('select').options].map(o=>o.value)).toEqual(['5571','4110','9999']);await act(async()=>root.unmount());
  });
 });

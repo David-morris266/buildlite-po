@@ -1,8 +1,27 @@
 # BuildLite Project Spine
 
-## Current checkpoint - 7 December 2026 (S0019 exact monetary assessment)
+## Current checkpoint - 7 December 2026 (S0019 multi-code Variation Order)
 
 Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint.
+
+- **S0019 multi-code Variation Order (PO-001):** Codex GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
+  - One formal VO may span several active company cost codes.
+  - Raise VO formalises an existing multi-code variation with one linked line per Variation Account line (per-line `lineLinks`). Issued authority replaces the forecast exposure without double counting.
+  - Direct VOs need no VA or CE.
+  - The variation form lifecycle protects unsaved entries.
+- **Release:** Category A, application only. The Product Owner deploys manually: Render commit selection, then Netlify publication.
+- **Unchanged:** existing draft and Locked certificates; Valhalla's activation state and both notice dispatch suspensions.
+- **Retained observations (not developed):**
+  - Raise VO is still visible on fully formalised variations.
+  - Actual VO PDF output is for independent hosted UAT.
+  - House type in the certificate grid.
+  - "Unknown Development" package header.
+  - Bulk plot selection usability.
+- **Next:** manual deployment, then resumed independent Valhalla UAT. Start new assignments from the current `buildlite-V1-1` head.
+
+## Previous checkpoint - 7 December 2026 (S0019 exact monetary assessment)
+
+Historical except where the multi-code Variation Order checkpoint above changes it.
 
 - **S0019 exact monetary assessment (PO-001):** Codex final GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
   - Percentage-valued non-plot items accept % or an exact cumulative £, held as integer pence under `cumulative_assessment_v1`.

@@ -356,6 +356,57 @@ describe('multi-code variation grouping panel', () => {
     expect(host.querySelector('[data-variation-group="CV-0027"]').textContent).toContain('Not allocated');
   });
 
+  it('Valhalla UAT S0019: typed claim entries are never silently discarded by switching forms or opening another Variation Account action', async () => {
+    await render();
+    await click(el('Record claim or add cost code CV-0027'));
+    await setValue('Contractor claim', '7500');
+    // Switching to another variation form is blocked while entries are unsaved.
+    expect(button('New multi-code variation').disabled).toBe(true);
+    expect(button('New multi-code variation').title).toBe('Save or discard the open variation entries first');
+    await click(button('New multi-code variation'));
+    expect(el('Contractor claim').value).toBe('7500');
+    // Opening another Variation Account action (for example Create Variation Order) keeps them and says so.
+    await render({ dismissToken: 1 });
+    expect(el('Contractor claim').value).toBe('7500');
+    expect(host.querySelector('[role="status"]').textContent).toContain('Unsaved variation entries are kept below');
+    // Cancel is the explicit discard.
+    expect(button('Cancel').title).toBe('Discards the unsaved entries in this form');
+    await click(button('Cancel'));
+    expect(el('Contractor claim')).toBeNull();
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(button('New multi-code variation').disabled).toBe(false);
+  });
+
+  it('Valhalla UAT S0019: an untouched form closes when another action opens, and an obsolete success message is cleared when a form is reopened', async () => {
+    await render();
+    await newVariation();
+    mocks.save.mockResolvedValueOnce({ groupId: 'grp-2', groupReference: 'CV-0028', created: true });
+    await click(button('Save variation'));
+    expect(host.textContent).toContain('CV-0028 saved');
+    await click(el('Record claim or add cost code CV-0027'));
+    expect(host.textContent).not.toContain('CV-0028 saved');
+    expect(el('Contractor claim')).not.toBeNull();
+    await render({ dismissToken: 1 });
+    expect(el('Contractor claim')).toBeNull();
+    expect(host.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('Valhalla UAT S0019: Raise VO pre-populates one formal VO line per Variation Account line, on its own code, at the QS forecast', async () => {
+    const onRaiseVariationOrder = vi.fn();
+    await render({ onRaiseVariationOrder });
+    await click(el('Raise Variation Order CV-0027'));
+    expect(onRaiseVariationOrder).toHaveBeenCalledWith({
+      groupId: 'grp-1', groupReference: 'CV-0027', description: 'Road and drainage diversion', reference: 'CV27', reason: 'Formal instruction of CV-0027 (CV27)',
+      lines: [
+        expect.objectContaining({ variationAccountItemId: 'va-31', reference: 'VA-0031', costCode: '5510', amount: 6500 }),
+        expect.objectContaining({ variationAccountItemId: 'va-32', reference: 'VA-0032', costCode: '5530', amount: 12000 }),
+      ],
+    });
+    // Not offered on a payment certificate, where the formal VO is not raised.
+    await render({ onRaiseVariationOrder, certificate: { id: 'cert-1', status: 'draft' } });
+    expect(el('Raise Variation Order CV-0027')).toBeNull();
+  });
+
   it('shows a governed-onboarding refusal from the server without losing the entry', async () => {
     mocks.save.mockRejectedValue(Object.assign(new Error('Cost code 5590 is not yet part of this development. Add it to the development\'s CVR cost codes (governed onboarding).'), { status: 409, code: 'cost-code-onboarding-required' }));
     await render();
@@ -397,7 +448,8 @@ describe('multi-code variation grouping panel', () => {
     await click(button('Retry original save'));
     expect(mocks.save.mock.calls[1][0]).toEqual(original);
     expect(recovery()).toBeNull();
-    expect(button('New multi-code variation').disabled).toBe(false);
+    // Valhalla UAT S0019: the kept entries are unsaved, so starting another variation stays blocked until they are saved or discarded.
+    expect(button('New multi-code variation').disabled).toBe(true);
     await setValue('Reason for adding cost code', 'Sewer connection added');
     mocks.save.mockResolvedValueOnce({ groupId: 'grp-2', groupReference: 'CV-0028', created: false });
     await click(button('Save variation'));
@@ -434,10 +486,12 @@ describe('multi-code variation grouping panel', () => {
     await setValue('Contractor claim', '5000');
     await setValue('Allocated claim VA-0031 · 5510', '5000');
     await setValue('Allocated claim VA-0032 · 5530', '0');
-    expect(registerUnsavedChanges).not.toHaveBeenCalled();
+    const pendingCalls = () => registerUnsavedChanges.mock.calls.filter(call => call[0].title === 'Variation save not yet confirmed');
+    // Unsaved entries are protected as ordinary unsaved changes; save protection only starts on save.
+    expect(registerUnsavedChanges.mock.calls.map(call => call[0].title)).toEqual(['Unsaved variation entries']);
+    expect(pendingCalls()).toHaveLength(0);
     await click(button('Save variation'));
-    expect(registerUnsavedChanges).toHaveBeenCalledTimes(1);
-    expect(registerUnsavedChanges.mock.calls[0][0].title).toBe('Variation save not yet confirmed');
+    expect(pendingCalls()).toHaveLength(1);
     expect(leaveBlocked()).toBe(true);
     // Repeated uncertainty stays protected and recoverable.
     await click(button('Retry original save'));
@@ -453,7 +507,8 @@ describe('multi-code variation grouping panel', () => {
     expect(host.querySelector('[role="alert"]').textContent).toContain('changed elsewhere');
     expect(el('Contractor claim').value).toBe('5000');
     expect(button('Cancel').disabled).toBe(false);
-    expect(button('New multi-code variation').disabled).toBe(false);
+    // Valhalla UAT S0019: the kept entries are unsaved, so starting another variation stays blocked until they are saved or discarded.
+    expect(button('New multi-code variation').disabled).toBe(true);
     mocks.save.mockResolvedValueOnce({ groupId: 'grp-1', groupReference: 'CV-0027', created: false });
     await click(button('Save variation'));
     expect(mocks.save.mock.calls[3][0].requestId).not.toBe(mocks.save.mock.calls[0][0].requestId);
@@ -516,7 +571,7 @@ describe('multi-code variation grouping panel', () => {
     expect(host.textContent).toContain('CV-0028 saved');
     expect(recovery()).toBeNull();
     expect(storedPending()).toBeNull();
-    expect(registerUnsavedChanges).not.toHaveBeenCalled();
+    expect(registerUnsavedChanges.mock.calls.filter(call => call[0].title === 'Variation save not yet confirmed')).toHaveLength(0);
   });
 
 
@@ -745,7 +800,8 @@ describe('multi-code variation grouping panel', () => {
       </ProtectionContext.Provider>));
     await act(async () => Promise.resolve());
   }
-  const protectedNow = () => registrations.some(entry => entry.active);
+  // Save-operation protection (separate from the ordinary unsaved-entries protection of an open form).
+  const protectedNow = () => registrations.some(entry => entry.active && entry.blocker.title === 'Variation save not yet confirmed');
   // Codex's sequence: A sent and left pending; away and back; A retried identically and that newer
   // attempt left pending. Returns both attempts' deferreds and A's payload.
   async function aRetriedWhileOriginalPending() {
@@ -849,7 +905,8 @@ describe('multi-code variation grouping panel', () => {
     expect(protectedNow()).toBe(false);
     expect(host.querySelector('[role="alert"]').textContent).toContain('changed elsewhere');
     expect(el('Variation description').value).toBe('Contractor variation 27: road and drainage diversion');
-    expect(button('New multi-code variation').disabled).toBe(false);
+    // Valhalla UAT S0019: the kept entries are unsaved, so starting another variation stays blocked until they are saved or discarded.
+    expect(button('New multi-code variation').disabled).toBe(true);
     // The superseded original attempt answering late (uncertain) recreates nothing.
     await settle(() => a1.reject(timeout504()));
     expect(storedPending()).toBeNull();
