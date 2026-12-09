@@ -505,6 +505,20 @@ async function saveGroup(clientId, body, auth) {
       if (text(body.claim.certificateId)) {
         sourceCertificateId = (await lockDraftCertificate(db, clientId, packageId, text(body.claim.certificateId))).id;
       }
+      // Valhalla UAT (S0019 Certificate 2, 9 Dec 2026): a separate per-line claim already recorded on
+      // this certificate's current application for one of this group's lines would count the same
+      // liability twice alongside the group claim. It is superseded only through a revised
+      // application (the earlier line and its history are kept; saved assessments remain).
+      if (sourceCertificateId) {
+        const separate = (await db.query(`SELECT l.contractor_reference, l.cumulative_claim, v.variation_reference FROM subcontract_payment_application_variation_lines l
+            JOIN subcontract_payment_applications a ON a.client_id=l.client_id AND a.id=l.application_id
+            JOIN package_variation_account_items v ON v.client_id=l.client_id AND v.id=l.variation_account_item_id
+           WHERE l.client_id=$1 AND a.certificate_id=$2 AND a.status='recorded' AND v.variation_group_id=$3 ORDER BY v.variation_group_line`, [clientId, sourceCertificateId, group.id])).rows;
+        if (separate.length) {
+          const listed = separate.map((row) => `${row.variation_reference} (${row.contractor_reference ? `${row.contractor_reference}, ` : ''}${Number(row.cumulative_claim).toFixed(2)})`).join(', ');
+          throw failure(409, `This application already records a separate claim for ${listed}. ${group.group_reference}'s claim is recorded once for all its cost-code lines, so recording it as well would count the same liability twice. Record a revised application in Stage 1 to supersede the separate claim (it is kept as history and saved assessments are retained), then record ${group.group_reference}'s claim. Nothing has been saved.`, { code: 'group-line-separately-claimed' });
+        }
+      }
       if (applicationLine && claimPence !== proRata.toPence(applicationLine.cumulative_claim)) {
         throw failure(409, `The contractor claim (${money(claimPence).toFixed(2)}) must equal the application line's cumulative claim (${Number(applicationLine.cumulative_claim).toFixed(2)}). The claim is recorded once, from the application; nothing has been saved.`, { code: 'application-line-claim-mismatch' });
       }

@@ -2342,3 +2342,107 @@ The formal VO document and the package position were correct.
 Codex's independent results: 29 server and 17 client tests passed, and `git diff --check` passed.
 
 **Status.** Committed and pushed on `buildlite-V1-1` as a Category A, application-only release. The Product Owner deploys manually: Render commit selection, then the matching Netlify publication. Frontier remains 079. Valhalla's contractual activation and both notice dispatch suspensions are preserved. The VO PDF output observation remains for independent hosted UAT.
+
+## 9 December 2026: S0019 Certificate 2 grouped variation claim correction (Codex final GO, committed and pushed, awaiting manual release)
+
+**Finding (hosted UAT, investigation only).**
+- S0019 Certificate 2: CV-0001 (contractor reference VO01) groups VA-0001 on 3380 (£2,500 VO authority) and VA-0002 on 3410 (£5,000 VO authority).
+- The QS saved the VA-0001 claim and assessment of £1,500 from the certificate's Variations table.
+- VA-0002 at £2,500 was then refused: "VO01 is already recorded on this application (matched to a variation)…".
+
+**Root cause.**
+- The duplicate safeguard was correct: one contractor reference is one claim per application.
+- The defect was an integration gap.
+  - The certificate's per-variation grid treated each grouped line as a single-code variation.
+  - Saving a claim on a grouped line created a separate application claim line that inherited the group's contractor reference.
+  - So the second line of the same contractor variation looked like a duplicate claim.
+- The governed group mechanism already existed (Slices 6 and 7A: one group claim, allocated across the cost-code lines and assessed per line). It sat in a separate panel and the Variations table did not use it.
+
+**Correction (no migration, no new mechanism).**
+- **Server.**
+  - Matching an application line to a grouped VA item is refused with `variation-group-line`. This covers the application variation repository and the reconcile-and-assess workflow. The refusal names the group and says that nothing has been saved.
+  - The cumulative grid save refuses grouped items in the same way.
+  - The cumulative read gives each grouped row its group context: the reference, contractor reference, current claim, allocated claim and any separate claim line.
+  - The group save is refused with `group-line-separately-claimed` when the certificate's recorded application already holds a separate matched claim line for one of the group's items. This stops the same liability being counted twice.
+- **Client: the certificate Variations table.**
+  - A grouped variation is presented once.
+    - A header row shows the reference, contractor reference, description, formal VO total, claim, cumulative assessment, previously certified and this certificate.
+    - Under it, each constituent VA has a line row with its cost code, formal VO, allocated claim, assessment to date, previous certification, this certificate and authority. Line rows have no separate claim or save inputs. Withdrawing a draft assessment is unchanged.
+  - **Claim and assess CV-0001** opens the existing grouped claim and assessment form in place, inside the table.
+    - The form shows the cumulative contractor claim and its allocation to each line.
+    - Per line, the assessment columns are Formal VO, Previously certified, This certificate and Cumulative assessment.
+    - Saved assessments are prefilled, and only changed lines are re-sent.
+    - Everything saves together through the existing group save.
+  - The panel below now only creates new multi-code variations. It no longer lists existing groups as a competing editable workflow.
+  - Single-code rows are unchanged.
+
+**Recovery of the existing partial draft (limitation reported).**
+- Migration 079's trigger forbids regrouping a matched application line, so converting the separate VO01 £1,500 line in place would need a migration.
+- The governed route is the existing **Record revised application** in Stage 1.
+  - The current application is superseded and kept as history, together with its VO01 £1,500 line.
+  - Saved draft assessments are retained.
+  - CV-0001's £4,000 claim is then recorded in the table: VA-0001's £1,500 is retained and not re-sent, and VA-0002's £2,500 is added.
+- It needs no direct database intervention, rewrites no locked history and creates no duplicate assessment.
+- Until the application is revised, the table shows an explanatory note, and the group save refuses with the same guidance.
+- The retained VA-0001 assessment keeps its historical link to the superseded line. The certificate submits and locks with it (tested).
+
+**Acceptance.**
+- **Server** (`po001VariationGrouping.test.js`, three new S0019 Certificate 2 tests, sequential on `buildlite_test`):
+  - **Fresh claim.**
+    - Per-line grid saves are refused.
+    - The group claim of £4,000 is allocated £1,500 to 3380 and £2,500 to 3410 and assessed.
+    - The database holds one group claim and no per-line application lines.
+    - Submit, approve and lock succeed.
+    - Formal contract is £865,500, exposure £0, forecast £865,500, certified £167,959.94 and remaining £697,540.06.
+    - Remaining authority is £1,000 on 3380 and £2,500 on 3410.
+    - The S0019 CVR Site Start position is unchanged, and the certificate is lockable.
+  - **Existing partial draft.** The hosted state is reproduced and the group claim is refused. A revised application is recorded (201). The group save then assesses VA-0002 only, and the final outcome is identical to the fresh claim.
+  - **Genuine duplicates remain refused.**
+    - `' vo01 '` is refused as `application-line-reference-duplicate`.
+    - Matching or reconciling to a grouped item is refused.
+    - A second grouping of the VO01 application line is refused.
+- **Server results:**
+
+  | Suites | Passed |
+  |---|---|
+  | PO-001 variation grouping | 48/48 |
+  | Variation assessment save contract, variation-only certificate and VA certificate assessment | 18/18 |
+  | Cumulative variation permissions, existing VA application claim and combined payment authority | 102/102 |
+
+  - User triggers left disabled by the VA certificate assessment teardown were re-enabled afterwards (0 disabled).
+  - `applicationVariationReconciliation.test.js` was not run, because it strips the 078 markers. The change there only adds a refusal for grouped items.
+- **Client:** `CumulativeCertificateVariations`, `PackageVariationGroups`, `PaymentCertificateVariationsWorkspace` and `PackageVariationsWorkspace` passed 123/123, including new S0019 tests for the grouped block, the in-place entry, the separate-claim note and payload minimality. Three `PaymentCertificates` hydration failures are pre-existing: they also fail with the HEAD components.
+- **Local browser** (the real app against the worktree API on `buildlite_test`, two seeded S0019-shaped packages with Certificate 1 locked at £163,959.94, VO01 issued for £7,500 and Certificate 2 in draft):
+  - **Fresh package.**
+    - CV-0001 appears once, with VO01, £7,500 formal VO and both lines marked "Not allocated".
+    - **Claim and assess** opens the entry in the table.
+    - Claim £4,000, allocation £1,500/£2,500 (unallocated £0), assessments £1,500/£2,500, then save.
+    - Result: "CV-0001 saved: claim and assessments recorded once for all its cost codes." The certificate shows assessment £4,000, retention £200 and net £3,800.
+    - It persisted after reload, with no contractor application variation lines.
+  - **Partial package.**
+    - It showed the separate VO01 £1,500 line matched to VA-0001, with the guidance note.
+    - Saving CV-0001 first was refused with the explanatory message, "Nothing has been saved"; the entries were kept.
+    - Stage 1 **Record revised application** saved Revision 2. The separate claim was superseded and the £1,500 assessment retained.
+    - CV-0001 £4,000 then saved with VA-0001 prefilled at £1,500 and VA-0002 £2,500 added. The outcome was the same as the fresh package.
+  - **Database read-back.** Each package has one £4,000 VO01 group claim and two assessments (£1,500 and £2,500). In the partial package, revision 1 is superseded with its line kept as history and revision 2 has no lines.
+  - The pane was too narrow for legible screenshots, so evidence was taken from live DOM and accessibility reads.
+  - Fixtures were removed afterwards, including the seeded terms family, and activation was restored. No local browser files remain.
+
+**Final independent acceptance.** Codex final GO on 9 December 2026. Accepted:
+- one £4,000 grouped claim with correct £1,500 and £2,500 allocations;
+- governed recovery of the existing partial draft through application revision;
+- superseded claim history and retained assessment evidence preserved;
+- successful submission, locking and subsequent cumulative certification;
+- correct remaining VO authority and CVR attribution;
+- genuine duplicate claims and separate grouped-line claims refused;
+- existing single-code assessment and permission safeguards preserved.
+
+Codex's independent results: 11 server and 68 client tests passed, with successful process exits.
+
+**Hosted recovery route for the existing S0019 Certificate 2 draft (after release).**
+1. Open S0019 Certificate 2. In Stage 1 (Application), select **Record revised application**. The current application is superseded and kept as history with its VO01 £1,500 line; the saved £1,500 VA-0001 assessment is retained.
+2. In Stage 3 (Variations), select **Claim and assess CV-0001**. Enter the contractor claim £4,000, allocate £1,500 to 3380 and £2,500 to 3410, keep VA-0001 at the retained £1,500, assess VA-0002 at £2,500 and save.
+3. Continue the certificate through Reconcile, Submit and approval as normal. Expected: remaining VO authority £1,000 on 3380 and £2,500 on 3410; formal contract, forecast liability and CVR exposure unchanged.
+- Before step 1, the table shows an explanatory note and the group save is refused; nothing is saved. No direct database intervention is needed.
+
+**Status.** Committed and pushed on `buildlite-V1-1` as a Category A, application-only release. The Product Owner deploys manually: Render commit selection, then the matching Netlify publication. No migration; frontier remains 079. Valhalla's contractual activation and both notice dispatch suspensions are preserved. No hosted writes were made.

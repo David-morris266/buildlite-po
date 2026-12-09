@@ -1,8 +1,36 @@
 # BuildLite Current State
 
-## Current checkpoint - 7 December 2026 (S0019 CVR formal variation overlap: Codex final GO, committed, awaiting manual release)
+## Current checkpoint - 9 December 2026 (S0019 grouped variation certification: Codex final GO, committed, awaiting manual release)
 
-Read this section first. The earlier 7 December and 4 December checkpoints below remain in force except where this section changes it.
+Read this section first. The 7 December and 4 December checkpoints below remain in force except where this section changes it.
+
+- **What.** A correction to grouped (multi-code) variation certification, from hosted Valhalla UAT (PO-001, S0019 Certificate 2; Product Owner approval, 9 December 2026).
+  - **Defect.** CV-0001 (contractor reference VO01) groups VA-0001 on 3380 (£2,500 VO authority) and VA-0002 on 3410 (£5,000). After VA-0001's £1,500 claim and assessment were saved from the certificate Variations table, VA-0002's £2,500 was refused as a duplicate VO01 claim.
+  - **Root cause.** The duplicate safeguard was correct. The Variations table treated each grouped line as a single-code variation and created a separate application claim line per line, each inheriting VO01. The governed group claim mechanism (Slices 6 and 7A) existed but was not used by the table.
+  - **Correction.** The certificate Variations table presents a grouped variation once, as a header row with its constituent VA cost-code lines. **Claim and assess** opens the existing grouped claim and assessment form in place. It records one cumulative contractor claim, allocates it across the lines and assesses each line, showing previous certification, this certificate and the cumulative assessment. Everything saves through the existing group save. The server refuses separate application claim lines for grouped items, and refuses a group claim while the application still holds a separate claim for one of its lines. Single-code rows are unchanged.
+  - **Recovery of the existing hosted S0019 Certificate 2 draft (no database intervention).** In-place regrouping of the matched VO01 £1,500 line is forbidden by migration 079, so the route is the existing governed application revision:
+    1. On Certificate 2, Stage 1 (Application), select **Record revised application**. The current application is superseded and kept as history with its VO01 £1,500 line; the saved £1,500 VA-0001 assessment is retained.
+    2. In Stage 3 (Variations), select **Claim and assess CV-0001**. Enter the contractor claim £4,000, allocate £1,500 to 3380 and £2,500 to 3410, leave VA-0001 at its retained £1,500 and assess VA-0002 at £2,500, then save.
+    - Until step 1 is done, the table shows an explanatory note and the group save is refused with the same guidance; nothing is saved.
+    - Expected outcome after certification: remaining VO authority £1,000 on 3380 and £2,500 on 3410; formal contract, forecast liability and CVR exposure unchanged.
+  - Detail: the 27 Nov UAT supplement, 9 December 2026 S0019 Certificate 2 section.
+- **Independent acceptance.** Codex final GO on 9 December 2026. Accepted:
+  - one £4,000 grouped claim with £1,500 and £2,500 allocations;
+  - governed recovery of the partial draft through application revision, with superseded claim history and retained assessment evidence preserved;
+  - successful submission, locking and subsequent cumulative certification;
+  - correct remaining VO authority and CVR attribution;
+  - genuine duplicate claims and separate grouped-line claims refused;
+  - existing single-code assessment and permission safeguards preserved.
+  - Codex ran 11 server and 68 client tests, all passing.
+- **Commit.** Committed and pushed on `buildlite-V1-1`. No migration; the frontier stays at 079.
+- **Release.** Category A, application only. The Product Owner manually selects the commit on Render and then publishes the matching Netlify build.
+- **Unchanged.** Existing Locked certificates and locked CVR snapshots, the Site Start Budget and Projected Adjustments, Valhalla's contractual activation state and both notice dispatch suspensions are preserved. Rollback to `068a935` remains excluded.
+- **Outstanding non-blocking observations (not developed):** as listed in the 7 December CVR checkpoint below.
+- **Next.** Product Owner manual deployment, then completion of the hosted S0019 Certificate 2 draft through the recovery route above and resumed independent Valhalla UAT.
+
+## Previous checkpoint - 7 December 2026 (S0019 CVR formal variation overlap: Codex final GO, committed, awaiting manual release)
+
+Historical except where the 9 December grouped variation certification checkpoint above changes it.
 
 - **What.** A correction to the development CVR's variation overlap, from hosted Valhalla UAT after `33aa69f` (PO-001, S0019; Product Owner decision, 7 December 2026).
   - **Defect.** After S0019/VO-0001 was issued, the draft CVR showed the formalised liability both as commitment and as change exposure: 3380 exposure £2,500, 3410 exposure £5,000.

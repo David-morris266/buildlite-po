@@ -109,3 +109,34 @@ it('Slice 7A: a submitted or read-only certificate does not mount the multi-code
  groupPanel.props.length=0;await render({certificate:{id:'certificate',version:3,status:'submitted'}});expect(groupPanel.props).toHaveLength(0);
  await render({editable:false});expect(groupPanel.props).toHaveLength(0);
 });
+// Valhalla UAT (S0019 Certificate 2, 9 Dec 2026): a variation group is one contractor variation in the
+// Variations table; its lines are never separate editable claim rows, and its entry is hosted here.
+const grouped=(i,line,code,vo,extra={})=>({...row(i),variationAccountItemId:'s19-'+line,reference:`VA-000${line}`,description:'Prelims additions: '+code,previousCertified:0,previousClaim:null,claimToDate:null,claimLineId:null,assessmentToDate:null,assessment:null,authority:{effectiveVoAuthority:vo},
+ variationGroup:{id:'cv1',reference:'CV-0001',contractorReference:'VO01',description:'Prelims additions',version:4,line,costCode:code,currentClaim:null,allocatedClaim:null,separateClaimLineId:null},...extra});
+it('Valhalla S0019 Certificate 2: CV-0001 is presented once in the Variations table with its VO01 reference, formal VO and cost-code lines; its entry opens in place',async()=>{
+ groupPanel.props.length=0;data.rows=[row(9),grouped(2,1,'3380',2500),grouped(3,2,'3410',5000)];await render();
+ const head=host.querySelector('[data-variation-group="CV-0001"]');
+ expect(head.textContent).toContain('Contractor ref VO01');expect(head.textContent).toContain('One contractor variation across 2 cost codes');expect(head.textContent).toContain('£7,500.00');expect(head.textContent).toContain('No claim recorded');
+ // The grouped lines show their own code, formal VO and certification but offer no per-line claim entry.
+ const line1=host.querySelector('[data-variation-id="s19-1"]');expect(line1.textContent).toContain('VA-0001 · 3380');expect(line1.textContent).toContain('£2,500.00');
+ expect(input('VA-0001 claim to date')).toBeNull();expect(input('VA-0002 QS assessment to date')).toBeNull();expect([...line1.querySelectorAll('button')].some(b=>b.textContent==='Save row')).toBe(false);
+ // The ordinary single-code row keeps its existing entry.
+ expect(input('VA-0009 claim to date')).toBeTruthy();expect([...host.querySelector('[data-variation-id="va-9"]').querySelectorAll('button')].some(b=>b.textContent==='Save row')).toBe(true);
+ let props=groupPanel.props.at(-1);expect(props).toMatchObject({groupsInTable:true,certificate:{id:'certificate'}});expect(props.certificateRows.map(r=>r.variationAccountItemId)).toEqual(['va-9','s19-1','s19-2']);
+ await act(async()=>[...head.querySelectorAll('button')].find(b=>b.textContent==='Claim and assess').click());
+ props=groupPanel.props.at(-1);expect(props.openRequest.groupId).toBe('cv1');
+ const entry=host.querySelector('.po-variation-group-entry');expect(entry.hidden).toBe(true);expect(props.formHosts.cv1).toBe(entry.querySelector('div'));
+ await act(async()=>props.onActiveGroupChange('cv1'));expect(entry.hidden).toBe(false);expect(head.textContent).toContain('Entry open below');
+ await act(async()=>groupPanel.props.at(-1).onChanged({groupReference:'CV-0001'}));expect(host.textContent).toContain('CV-0001 saved: claim and assessments recorded once for all its cost codes.');
+});
+it('Valhalla S0019 Certificate 2: a separately recorded per-line claim is explained with the governed revised-application route; saved allocations and certification are shown per line',async()=>{
+ data.rows=[grouped(2,1,'3380',2500,{claimLineId:'line-1',claimToDate:1500,contractorReference:'VO01',assessment:{id:'a1',currentAssessment:1500},assessmentToDate:1500}),grouped(3,2,'3410',5000)];
+ data.rows[0].variationGroup.separateClaimLineId='line-1';await render();
+ expect(host.textContent).toContain('VA-0001 (VO01, £1,500.00) has a separate claim recorded on this application');expect(host.textContent).toContain('record a revised application in Stage 1');
+ data.rows=[grouped(2,1,'3380',2500,{assessment:{id:'a1',currentAssessment:1500},assessmentToDate:1500}),grouped(3,2,'3410',5000,{assessment:{id:'a2',currentAssessment:2500},assessmentToDate:2500})];
+ for(const r of data.rows){r.variationGroup.currentClaim={sequence:1,contractorClaim:4000,onThisCertificate:true};}data.rows[0].variationGroup.allocatedClaim=1500;data.rows[1].variationGroup.allocatedClaim=2500;
+ await render({applicationRefreshKey:2});
+ const head=host.querySelector('[data-variation-group="CV-0001"]');expect(head.textContent).toContain('£4,000.00');expect(head.textContent).toContain('Claim 1 · this application');
+ const line2=host.querySelector('[data-variation-id="s19-2"]');expect(line2.textContent).toContain('Allocated from CV-0001 claim 1');expect(line2.textContent).toContain('£2,500.00');
+ expect(host.textContent).not.toContain('separate claim recorded');expect(host.textContent).toContain('Saved variation assessment this certificate: £4,000.00');
+});

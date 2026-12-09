@@ -2655,6 +2655,135 @@ if (!isDbConfigured()) {
     assert.equal((await voApi().get(`/api/variation-orders/${draft.id}`)).body.lines[0].costCode, '3380');
   });
 
+  // ------------------------------------------------------------------ Valhalla UAT S0019 Certificate 2 (9 Dec 2026)
+  // CV-0001 (VO01) formalised by issued VO01 (£2,500 on 3380, £5,000 on 3410). The contractor claims
+  // VO01 £4,000 on application 2: £1,500 road cleaning, £2,500 skips. Its lines share VO01, so the
+  // claim is recorded once for the group and allocated; per-line claims were refused as duplicates.
+  async function s0019Certificate2() {
+    const fixture = await s0019();
+    await certifyOrderedWork(fixture, 16395994);
+    const vo = await directVo(fixture, { lines: [{ code: '3380', value: 2500 }, { code: '3410', value: 5000 }], links: fixture.items });
+    assert.equal((await issue(vo.body)).status, 200);
+    const cert = await draftCertificate(fixture.packageId);
+    const app2 = await application(fixture.packageId, cert.id, 4000, 'APP-02');
+    return { ...fixture, cert, app2 };
+  }
+  const register = async (fixture) => {
+    const res = await request(vaApp()).get(`/api/packages/${fixture.packageId}/certificates/${fixture.cert.id}/cumulative-variations`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    return res.body;
+  };
+  const gridSave = async (fixture, itemId, claim, assessment) => {
+    const current = await register(fixture);
+    const row = current.rows.find((entry) => entry.variationAccountItemId === itemId);
+    return request(vaApp()).post(`/api/packages/${fixture.packageId}/certificates/${fixture.cert.id}/cumulative-variations`).send({ requestId: randomUUID(), applicationId: current.application.id, variationAccountItemId: itemId, expectedToken: row.token, claimToDate: claim, assessmentToDate: assessment, basis: 'Assessed' });
+  };
+  const groupVersion = async (fixture) => Number((await pool.query('SELECT version FROM package_variation_groups WHERE id=$1', [fixture.group.groupId])).rows[0].version);
+  const vo01Claim = async (fixture, assessments) => groupSave({ packageId: fixture.packageId, groupId: fixture.group.groupId, expectedVersion: await groupVersion(fixture),
+    claim: { contractorClaim: 4000, certificateId: fixture.cert.id },
+    allocation: { basis: 'contractor_breakdown', lines: [{ ref: fixture.items[0], value: 1500 }, { ref: fixture.items[1], value: 2500 }] },
+    certificateId: fixture.cert.id, assessments });
+  const certificate2Lines = async (fixture) => (await pool.query(`SELECT l.contractor_reference, l.cumulative_claim::numeric claim, l.reconciliation_state, a.status FROM subcontract_payment_application_variation_lines l
+    JOIN subcontract_payment_applications a ON a.id=l.application_id WHERE a.certificate_id=$1 ORDER BY l.created_at`, [fixture.cert.id])).rows;
+  async function assertCertificate2Outcome(fixture) {
+    assert.deepEqual((await certificateAssessments(fixture.cert.id)).map((entry) => [entry.variation_reference, Number(entry.n)]), [['VA-0001', 1500], ['VA-0002', 2500]]);
+    const claims = (await pool.query('SELECT contractor_claim::numeric c, contractor_reference r FROM package_variation_group_claims WHERE variation_group_id=$1', [fixture.group.groupId])).rows;
+    assert.deepEqual(claims.map((claim) => [Number(claim.c), claim.r]), [[4000, 'VO01']], 'one contractor claim for VO01');
+    // No separate per-line claim stays active on the current application.
+    assert.equal((await certificate2Lines(fixture)).filter((line) => line.status === 'recorded').length, 0);
+    const shown = await register(fixture);
+    const lines = shown.rows.filter((row) => row.variationGroup?.id === fixture.group.groupId).sort((a, b) => a.variationGroup.line - b.variationGroup.line);
+    assert.deepEqual(lines.map((row) => [row.reference, row.variationGroup.reference, row.variationGroup.contractorReference, row.variationGroup.currentClaim.contractorClaim, row.variationGroup.allocatedClaim, row.previousCertified, row.assessment.currentAssessment, row.assessmentToDate, row.authority.effectiveVoAuthority, row.variationGroup.separateClaimLineId]),
+      [['VA-0001', 'CV-0001', 'VO01', 4000, 1500, 0, 1500, 1500, 2500, null], ['VA-0002', 'CV-0001', 'VO01', 4000, 2500, 0, 2500, 2500, 5000, null]]);
+    await submitCertificate(fixture.packageId, fixture.cert.id);
+    await lockCertificate(fixture.packageId, fixture.cert.id);
+    // Certified against the existing issued VO authority: formal contract, forecast and exposure unchanged.
+    assert.deepEqual(await position(fixture), { formal: 865500, exposure: 0, forecast: 865500, certified: 167959.94, remaining: 697540.06 });
+    const ready = (await voApi().get(`/api/variation-orders/certificate-readiness/${fixture.packageId}`)).body.lines;
+    assert.deepEqual(['3380', '3410'].map((code) => { const line = ready.find((entry) => entry.costCode === code); return [code, line.previouslyCertifiedValue, line.remainingCertifiableValue]; }), [['3380', 1500, 1000], ['3410', 2500, 2500]]);
+    const rows = await cvr(fixture.development, { budgets: S19_SITE_START });
+    assert.deepEqual(cvrFull(rows, ['3380', '3410']), { 3380: { committed: 2500, uncommitted: 27500, exposure: 0, efc: 30000 }, 3410: { committed: 5000, uncommitted: 62500, exposure: 0, efc: 67500 } });
+    assert.deepEqual([rows['3380'].certified, rows['3410'].certified], [1500, 2500]);
+    assertLockable(rows);
+  }
+
+  test('Valhalla S0019 Certificate 2: VO01 claimed once (£4,000 → 1,500 / 2,500) and assessed per line in the Variations workflow; per-line claims are refused; authority remaining 1,000 / 2,500', async () => {
+    const fixture = await s0019Certificate2();
+    const before = await register(fixture);
+    assert.deepEqual(before.rows.filter((row) => row.variationGroup).sort((x, y) => x.variationGroup.line - y.variationGroup.line).map((row) => [row.reference, row.variationGroup.reference, row.variationGroup.contractorReference, row.variationGroup.line, row.variationGroup.costCode, row.variationGroup.currentClaim]),
+      [['VA-0001', 'CV-0001', 'VO01', 1, '3380', null], ['VA-0002', 'CV-0001', 'VO01', 2, '3410', null]]);
+    // Reproduction of the hosted refusal path: a per-line claim is now refused for either line, before
+    // anything is written, so the same contractor reference is never split into per-line claims.
+    for (const [index, claim] of [[0, 1500], [1, 2500]]) {
+      const refused = await gridSave(fixture, fixture.items[index], claim, claim);
+      assert.equal(refused.status, 409, JSON.stringify(refused.body));
+      assert.equal(refused.body.code, 'variation-group-line');
+      assert.match(refused.body.message, new RegExp(`VA-000${index + 1} is line ${index + 1} of CV-0001 \\(VO01\\)`));
+    }
+    assert.deepEqual(await certificate2Lines(fixture), []);
+    assert.deepEqual(await certificateAssessments(fixture.cert.id), []);
+    const saved = await vo01Claim(fixture, [{ ref: fixture.items[0], currentAssessment: 1500, basis: 'Road cleaning to date' }, { ref: fixture.items[1], currentAssessment: 2500, basis: 'Skips to date' }]);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    await assertCertificate2Outcome(fixture);
+  });
+
+  test('Valhalla S0019 Certificate 2 recovery: a separately recorded VA-0001 £1,500 claim is superseded by a revised application; VO01 £4,000 is then recorded once, £1,500 kept, £2,500 added', async () => {
+    const fixture = await s0019Certificate2();
+    // The hosted draft (recorded before this correction): VO01 £1,500 matched to VA-0001 alone,
+    // assessed £1,500 on that line. Reproduced exactly as the earlier per-line save stored it.
+    const line = await applicationLine(fixture.packageId, fixture.app2.id, { reference: 'VO01', description: 'Prelims additions', current: 1500 });
+    await pool.query("UPDATE subcontract_payment_application_variation_lines SET variation_account_item_id=$2,reconciliation_state='matched' WHERE id=$1", [line.id, fixture.items[0]]);
+    const assessed = await request(app).post(`/api/packages/${fixture.packageId}/certificates/${fixture.cert.id}/variation-assessments`).send({ variationAccountItemId: fixture.items[0], applicationVariationLineId: line.id, currentAssessment: 1500, basis: 'Road cleaning to date' });
+    assert.ok([200, 201].includes(assessed.status), JSON.stringify(assessed.body));
+    const hosted = await register(fixture);
+    assert.equal(hosted.rows.find((row) => row.variationAccountItemId === fixture.items[0]).variationGroup.separateClaimLineId, line.id);
+    // Recording the group claim as well would leave two active claims for the same liability: refused.
+    const doubled = await vo01Claim(fixture, [{ ref: fixture.items[1], currentAssessment: 2500, basis: 'Skips to date' }]);
+    assert.equal(doubled.status, 409, JSON.stringify(doubled.body));
+    assert.equal(doubled.body.code, 'group-line-separately-claimed');
+    assert.match(doubled.body.message, /VA-0001 \(VO01, 1500\.00\).*Record a revised application in Stage 1/);
+    assert.deepEqual((await certificateAssessments(fixture.cert.id)).map((entry) => [entry.variation_reference, Number(entry.n)]), [['VA-0001', 1500]]);
+    assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM package_variation_group_claims WHERE variation_group_id=$1', [fixture.group.groupId])).rows[0].n), 0);
+    // Governed recovery through the existing draft workflow: a revised application supersedes the
+    // separate line (kept as history, unchanged); the saved £1,500 assessment is retained.
+    const revised = await request(app).post(`/api/packages/${fixture.packageId}/payment-applications/${fixture.app2.id}/revisions`).send({ applicationReference: 'APP-02', receivedAt: '2026-11-28', applicationBasis: 'current_period_gross', currentPeriodGrossClaimed: 4000, actor: 'QS', comment: 'VO01 recorded once as CV-0001' });
+    assert.equal(revised.status, 201, JSON.stringify(revised.body));
+    assert.deepEqual((await certificate2Lines(fixture)).map((entry) => [entry.contractor_reference, Number(entry.claim), entry.reconciliation_state, entry.status]), [['VO01', 1500, 'matched', 'superseded']]);
+    const recovered = await register(fixture);
+    const va1 = recovered.rows.find((row) => row.variationAccountItemId === fixture.items[0]);
+    assert.deepEqual([va1.variationGroup.separateClaimLineId, va1.assessment.currentAssessment], [null, 1500]);
+    // VA-0001 is not re-entered: its £1,500 stands; only VA-0002's £2,500 is added.
+    const saved = await vo01Claim(fixture, [{ ref: fixture.items[1], currentAssessment: 2500, basis: 'Skips to date' }]);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    await assertCertificate2Outcome(fixture);
+  });
+
+  test('Valhalla S0019 Certificate 2: genuine duplicate claims stay refused; an application VO01 line is grouped once; no route matches a separate claim to one grouped line', async () => {
+    const fixture = await s0019Certificate2();
+    const vo01 = await applicationLine(fixture.packageId, fixture.app2.id, { reference: 'VO01', description: 'Prelims additions', current: 4000 });
+    const again = await request(app).post(`/api/packages/${fixture.packageId}/payment-applications/${fixture.app2.id}/variation-lines`).send({ contractorReference: ' vo01 ', description: 'Prelims additions', contractorValue: 4000, previousClaim: 0, currentClaim: 4000, cumulativeClaim: 4000 });
+    assert.equal(again.status, 409, JSON.stringify(again.body));
+    assert.equal(again.body.code, 'application-line-reference-duplicate');
+    // Matching a separate application line, or reconciling it, to one grouped line is refused.
+    const other = await applicationLine(fixture.packageId, fixture.app2.id, { reference: 'RC-1', description: 'Road cleaning', current: 1500 });
+    const matched = await request(app).post(`/api/packages/${fixture.packageId}/payment-applications/${fixture.app2.id}/variation-lines/${other.id}/match`).send({ variationAccountItemId: fixture.items[0] });
+    assert.equal(matched.status, 409, JSON.stringify(matched.body));
+    assert.equal(matched.body.code, 'variation-group-line');
+    const reconciled = await reconcileLine(fixture.packageId, fixture.cert.id, fixture.app2.id, other.id, { candidateId: `va:${fixture.items[0]}`, currentAssessment: 1500, basis: 'x' });
+    assert.equal(reconciled.status, 409, JSON.stringify(reconciled.body));
+    assert.match(reconciled.body.message, /VA-0001 is line 1 of CV-0001/);
+    assert.deepEqual(await certificateAssessments(fixture.cert.id), []);
+    // The contractor's VO01 application line resolves into CV-0001 once, with the allocation and assessments.
+    const grouped = await groupSave({ packageId: fixture.packageId, groupId: fixture.group.groupId, expectedVersion: await groupVersion(fixture),
+      claim: { contractorClaim: 4000, certificateId: fixture.cert.id, applicationVariationLineId: vo01.id },
+      allocation: { basis: 'contractor_breakdown', lines: [{ ref: fixture.items[0], value: 1500 }, { ref: fixture.items[1], value: 2500 }] },
+      certificateId: fixture.cert.id, assessments: [{ ref: fixture.items[0], currentAssessment: 1500, basis: 'Road cleaning' }, { ref: fixture.items[1], currentAssessment: 2500, basis: 'Skips' }] });
+    assert.equal(grouped.status, 200, JSON.stringify(grouped.body));
+    const second = await groupSave({ packageId: fixture.packageId, groupId: fixture.group.groupId, expectedVersion: await groupVersion(fixture), claim: { contractorClaim: 4000, certificateId: fixture.cert.id, applicationVariationLineId: vo01.id } });
+    assert.equal(second.status, 409, JSON.stringify(second.body));
+    assert.deepEqual((await certificateAssessments(fixture.cert.id)).map((entry) => [entry.variation_reference, Number(entry.n)]), [['VA-0001', 1500], ['VA-0002', 2500]]);
+  });
+
   test('Valhalla S0019 CVR: explicit Site Start absorption and payment-discovered certification keep their rules; formalisation never changes the EFC', async () => {
     const fixture = await s0019();
     const [clean, skips] = fixture.items;

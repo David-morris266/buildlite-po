@@ -99,10 +99,21 @@ async function addLine(clientId,packageId,applicationId,body,auth){
 // PO-001 Slice 7A (migration 079): a line resolved into a variation group is never matched,
 // reconciled into a separate Variation Account item or re-confirmed individually.
 async function groupedRefusal(db,clientId,row){if(row.reconciliation_state!=='grouped')return null;const g=(await db.query('SELECT g.group_reference,c.claim_sequence FROM package_variation_group_claims c JOIN package_variation_groups g ON g.id=c.variation_group_id WHERE c.client_id=$1 AND c.id=$2',[clientId,row.variation_group_claim_id])).rows[0];return {...fail(409,`This application variation line is resolved into ${g?.group_reference||'a variation group'} (claim ${g?.claim_sequence??'?'}). It cannot be matched, reconciled or assessed separately; assess it through the variation group. Nothing has been saved.`),code:'application-line-grouped'};}
+// Valhalla UAT (S0019 Certificate 2, 9 Dec 2026): a line of a variation group (one contractor
+// variation across several cost codes) carries the group's contractor reference. Its claim is the
+// group's claim, recorded once and allocated across the lines; no route may record or match a
+// separate application claim line to one grouped line.
+async function groupLineRefusal(db,clientId,item){
+  if(!item?.variation_group_id)return null;
+  const group=(await db.query('SELECT group_reference,contractor_reference FROM package_variation_groups WHERE client_id=$1 AND id=$2',[clientId,item.variation_group_id])).rows[0];
+  const name=`${group?.group_reference||'its variation group'}${group?.contractor_reference?` (${group.contractor_reference})`:''}`;
+  return {...fail(409,`${item.variation_reference} is line ${item.variation_group_line??'?'} of ${name}. The contractor's claim for ${name} is recorded once and allocated across its cost-code lines; record the claim and assessments through ${group?.group_reference||'the variation group'} in the certificate's Variations table. Nothing has been saved.`),code:'variation-group-line'};
+}
 async function lockLine(db,clientId,packageId,applicationId,lineId){const app=await loadEditableApplication(db,clientId,packageId,applicationId);if(app.error)return app;const row=(await db.query('SELECT * FROM subcontract_payment_application_variation_lines WHERE client_id=$1 AND package_id=$2 AND application_id=$3 AND id=$4 FOR UPDATE',[clientId,packageId,applicationId,lineId])).rows[0];if(!row)return {error:fail(404,'Application variation line not found.')};const grouped=await groupedRefusal(db,clientId,row);return grouped?{error:grouped}:{row,application:app.row};}
 async function matchLine(clientId,packageId,applicationId,lineId,itemId,auth){
   requirePermission(auth,PERMISSIONS.VARIATION_ACCOUNT_CREATE);const db=await pool.connect();try{await db.query('BEGIN');const lock=await lockLine(db,clientId,packageId,applicationId,lineId);if(lock.error){await db.query('ROLLBACK');return lock.error;}
     const item=(await db.query('SELECT * FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3',[clientId,packageId,itemId])).rows[0];if(!item){await db.query('ROLLBACK');return fail(404,'Variation Account item not found for this package.');}
+    const groupLine=await groupLineRefusal(db,clientId,item);if(groupLine){await db.query('ROLLBACK');return groupLine;}
     const row=(await db.query(`UPDATE subcontract_payment_application_variation_lines SET variation_account_item_id=$1,reconciliation_state='matched',updated_at=NOW() WHERE id=$2 RETURNING *`,[itemId,lineId])).rows[0];
     await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,'matched',$3,$4,$5,$6,$7)`,[clientId,lineId,JSON.stringify({variationAccountItemId:itemId,reference:item.variation_reference}),...actor(auth)]);await db.query('COMMIT');return {ok:true,status:200,line:{...mapLine(row),matchedVariation:{reference:item.variation_reference,qsForecast:Number(item.current_qs_forecast),confirmedContractorValue:item.current_contractor_value==null?null:Number(item.current_contractor_value)}}};
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
@@ -128,4 +139,4 @@ async function confirmContractorPosition(clientId,packageId,applicationId,lineId
     await db.query(`INSERT INTO subcontract_payment_application_variation_audit(client_id,line_id,action,detail,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,'contractor_position_confirmed',$3,$4,$5,$6,$7)`,[clientId,lineId,JSON.stringify({variationAccountItemId:item.id,priorContractorValue:item.current_contractor_value,newContractorValue:lock.row.contractor_variation_value,itemVersion:next}),...actor(auth)]);await db.query('COMMIT');return {ok:true,status:200};
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
 }
-module.exports={listLines,addLine,matchLine,createVariation,confirmContractorPosition,mapLine,groupedRefusal,referenceRefusal,referenceKey};
+module.exports={listLines,addLine,matchLine,createVariation,confirmContractorPosition,mapLine,groupedRefusal,groupLineRefusal,referenceRefusal,referenceKey};

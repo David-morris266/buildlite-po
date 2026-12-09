@@ -14038,3 +14038,13 @@
 .direct-vo-lines td small { display:block; opacity:.8; }
 .direct-vo-lines input[type=number] { min-width:8rem; }
 .vo-cost-code-authority small { display:block; font-weight:400; opacity:.8; }
+
+/* Valhalla UAT (S0019 Certificate 2): a multi-code contractor variation in the certificate Variations table. */
+.po-cumulative-variations .po-variation-group-row td{border-top:2px solid var(--po-border,#52677d);background:var(--po-surface,#142331)}
+.po-cumulative-variations .po-variation-group-row td>small,.po-cumulative-variations .po-variation-group-line td>small{display:block}
+.po-cumulative-variations .po-variation-group-line td:first-child{padding-left:24px}
+.po-cumulative-variations .po-variation-group-line__label{display:block;font-weight:600}
+.po-cumulative-variations .po-variation-group-note p{margin:4px 0;max-width:110ch;color:var(--po-warning-text,#f4bd62)}
+.po-cumulative-variations .po-variation-group-entry>td{padding:12px 16px;background:var(--po-surface,#142331)}
+.po-cumulative-variations .po-variation-group-entry .po-cert-application__form{grid-template-columns:1fr}
+.po-cumulative-variations .po-variation-group-entry .po-data-table input{max-width:12rem}

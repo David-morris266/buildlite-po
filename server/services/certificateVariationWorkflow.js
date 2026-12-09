@@ -164,6 +164,8 @@ async function reconcileAndAssessInTransaction(db,clientId, packageId, certifica
     if (candidateId.startsWith('va:')) {
       item = (await db.query("SELECT * FROM package_variation_account_items WHERE client_id=$1 AND package_id=$2 AND id=$3 AND status='active' FOR UPDATE", [clientId, packageId, candidateId.slice(3)])).rows[0];
       if (!item) {  return fail(409, 'The selected variation is no longer available. Refresh and retry.'); }
+      const groupLine = await require('./applicationVariationRepository').groupLineRefusal(db, clientId, item);
+      if (groupLine) return groupLine;
     } else if (candidateId.startsWith('authority:')||candidateId.startsWith('vo:')) {
       const candidates = await authorityCandidates(db, clientId, packageId);
       const candidate = candidates.find(entry => entry.id === candidateId);

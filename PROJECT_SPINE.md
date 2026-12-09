@@ -1,8 +1,21 @@
 # BuildLite Project Spine
 
-## Current checkpoint - 7 December 2026 (S0019 CVR formal variation overlap)
+## Current checkpoint - 9 December 2026 (S0019 grouped variation certification)
 
 Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint.
+
+- **S0019 grouped variation certification (PO-001):** Codex final GO on 9 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
+  - A grouped contractor variation is claimed once and assessed per cost-code line within the certificate Variations table, through the existing group claim mechanism.
+  - Separate application claim lines for grouped items are refused; genuine duplicate-reference protection is preserved.
+  - The existing hosted S0019 Certificate 2 draft is completed by **Record revised application** in Stage 1, then **Claim and assess CV-0001** (claim £4,000; £1,500 / £2,500).
+- **Release:** Category A, application only. The Product Owner deploys manually: Render commit selection, then Netlify publication.
+- **Unchanged:** existing Locked certificates and locked CVR snapshots; the Site Start Budget and Projected Adjustments; Valhalla's activation state and both notice dispatch suspensions.
+- **Retained observations (not developed):** as listed in the 7 December CVR checkpoint below.
+- **Next:** manual deployment, hosted completion of the S0019 Certificate 2 draft, then resumed independent Valhalla UAT. Start new assignments from the current `buildlite-V1-1` head.
+
+## Previous checkpoint - 7 December 2026 (S0019 CVR formal variation overlap)
+
+Historical except where the 9 December grouped variation checkpoint above changes it.
 
 - **S0019 CVR formal variation overlap (PO-001):** Codex final GO on 7 December 2026; committed and pushed on `buildlite-V1-1` (no migration, frontier 079).
   - Formalising an identified variation moves it from unresolved exposure to commitment without consuming the uncommitted budget allowance, so the EFC is unchanged on issue.

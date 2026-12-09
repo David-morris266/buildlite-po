@@ -1129,4 +1129,65 @@ describe('multi-code variation grouping panel', () => {
     expect(el('Application variation line')).toBeNull();
   });
 
+  // ------------------------------------------------ Valhalla UAT S0019 Certificate 2 (9 Dec 2026)
+  const s19 = {
+    id: 's19', reference: 'CV-0001', contractorReference: 'VO01', description: 'Prelims additions', version: 4, status: 'active',
+    lines: [
+      { id: 'va-1', reference: 'VA-0001', groupLine: 1, costCode: '3380', costCodeId: 'cc-3380', status: 'active', forecastStatus: 'assessed', qsForecast: 2500, contractorValue: null, cumulativeLockedCertification: 0 },
+      { id: 'va-2', reference: 'VA-0002', groupLine: 2, costCode: '3410', costCodeId: 'cc-3410', status: 'active', forecastStatus: 'assessed', qsForecast: 5000, contractorValue: null, cumulativeLockedCertification: 0 },
+    ],
+    currentClaim: null, totals: { lineCount: 2, qsForecast: 7500, qsForecastKnown: 7500, pendingForecastLines: 0, contractorClaim: null, claimAllocated: null, cumulativeCertified: 0 },
+  };
+  const s19Codes = [{ costCodeId: 'cc-3380', costCode: '3380', description: 'Road Cleaning', onPackageOrder: false }, { costCodeId: 'cc-3410', costCode: '3410', description: 'Skips', onPackageOrder: false }];
+  const s19Rows = [
+    { variationAccountItemId: 'va-1', previousCertified: 0, authority: { effectiveVoAuthority: 2500 }, assessment: { id: 'a-1', currentAssessment: 1500, decision: 'assessed' } },
+    { variationAccountItemId: 'va-2', previousCertified: 0, authority: { effectiveVoAuthority: 5000 }, assessment: null },
+  ];
+
+  it('Valhalla S0019 Certificate 2: the group entry opens in the Variations table host — one VO01 claim £4,000 allocated 1,500 / 2,500; the saved £1,500 is shown and only the new £2,500 is sent', async () => {
+    mocks.list.mockResolvedValue({ groupingAvailable: true, multiCodeAccount: true, costCodes: s19Codes, groups: [s19] });
+    mocks.save.mockResolvedValue({ groupId: 's19', groupReference: 'CV-0001', groupVersion: 5, created: false });
+    const tableHost = document.createElement('div'); document.body.appendChild(tableHost);
+    const active = vi.fn(); const changed = vi.fn();
+    const props = { certificate: { id: 'cert-2', certificateNumber: 2, status: 'draft' }, groupsInTable: true, formHosts: { s19: tableHost }, certificateRows: s19Rows, onActiveGroupChange: active, onChanged: changed };
+    await render(props);
+    expect(tableHost.querySelector('form')).toBeNull();
+    // The table's 'Claim and assess CV-0001' action.
+    await render({ ...props, openRequest: { groupId: 's19', nonce: 'open-1' } });
+    // One editable workflow: the group is not listed again below, and its entry renders in the table host.
+    expect(button('Claim / add code')).toBeUndefined();
+    expect(host.querySelector('form')).toBeNull();
+    const form = tableHost.querySelector('form');
+    expect(form?.getAttribute('aria-label')).toBe('Claim and assessment CV-0001');
+    expect(form.textContent).toContain('CV-0001 · VO01 · contractor claim and QS assessment');
+    expect(active).toHaveBeenLastCalledWith('s19');
+    const inTable = label => tableHost.querySelector(`[aria-label="${label}"]`);
+    const type = async (label, value) => act(async () => { const input = inTable(label); Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, input.tagName === 'TEXTAREA' ? 'value' : 'value').set.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    const typeText = async (label, value) => act(async () => { const input = inTable(label); Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    // Per line: formal VO authority, previous certification, this certificate and cumulative assessment.
+    const table = inTable('Certificate assessment by line');
+    expect([...table.querySelectorAll('th')].map(th => th.textContent)).toEqual(['Line', 'Formal VO', 'Previously certified', 'This certificate (£)', 'Cumulative assessment', 'Zero means']);
+    expect(table.textContent).toContain('£2,500.00'); expect(table.textContent).toContain('£5,000.00');
+    expect(inTable('Assessment VA-0001 · 3380 — Road Cleaning').value).toBe('1500');
+    expect(table.textContent).toContain('Saved on this certificate: £1,500.00');
+    await type('Contractor claim', '4000');
+    await type('Allocated claim VA-0001 · 3380 — Road Cleaning', '1500');
+    await type('Allocated claim VA-0002 · 3410 — Skips', '2500');
+    await type('Assessment VA-0002 · 3410 — Skips', '2500');
+    expect(inTable('Cumulative assessment VA-0002 · 3410 — Skips').textContent).toBe('£2,500.00');
+    await typeText('QS assessment basis', 'Skips hired to date');
+    const save = [...tableHost.querySelectorAll('button')].find(item => item.textContent === 'Save variation');
+    expect(save.disabled).toBe(false);
+    await act(async () => { save.click(); });
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    const payload = mocks.save.mock.calls[0][0];
+    expect(payload).toMatchObject({ groupId: 's19', expectedVersion: 4, claim: { contractorClaim: 4000, certificateId: 'cert-2' }, certificateId: 'cert-2' });
+    expect(payload.allocation).toEqual({ basis: 'contractor_breakdown', lines: [{ ref: 'va-1', value: 1500 }, { ref: 'va-2', value: 2500 }] });
+    expect(payload.assessments).toEqual([{ ref: 'va-2', currentAssessment: 2500, decision: 'assessed', basis: 'Skips hired to date' }]);
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ groupReference: 'CV-0001' }));
+    expect(tableHost.querySelector('form')).toBeNull();
+    expect(active).toHaveBeenLastCalledWith(null);
+    tableHost.remove();
+  });
+
 });
