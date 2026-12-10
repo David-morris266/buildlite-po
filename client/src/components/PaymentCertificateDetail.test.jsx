@@ -322,7 +322,8 @@ describe('PaymentCertificateDetail workflow feedback', () => {
     renderDetail();
     act(()=>variationDirtyChanged(true));
     clickButton('Submit');
-    expect(document.body.textContent).toContain('Save or discard unsaved variation changes');
+    // Codex P1 (10 Dec 2026): the same hold applies while saved variation entries await verification.
+    expect(document.body.textContent).toContain('Save or discard unsaved variation changes, and verify saved entries, before submitting.');
     const submit=[...document.querySelectorAll('button')].find(button=>button.textContent==='Submit for Approval');
     expect(submit.disabled).toBe(true);
     expect(submitCertificate).not.toHaveBeenCalled();
@@ -387,13 +388,16 @@ describe('PaymentCertificateDetail workflow feedback', () => {
     expect(confirm.disabled).toBe(false);
   });
 
-  it('keeps the full summary in normal flow and only four amounts in the compact scrolling strip',()=>{
-    const prior=globalThis.IntersectionObserver;let notify,observed;
-    globalThis.IntersectionObserver=class{constructor(callback){notify=callback;}observe(node){observed=node;}disconnect(){}};
-    try{setDraftCertificate();renderDetail();const strip=document.querySelector('[aria-label="Certificate amounts while scrolling"]');expect(strip.getAttribute('aria-hidden')).toBe('true');
-      act(()=>notify([{boundingClientRect:{bottom:-1},rootBounds:{top:0}}]));expect(strip.getAttribute('aria-hidden')).toBe('false');expect(strip.querySelectorAll('dt')).toHaveLength(4);expect(strip.textContent).not.toContain('Ordered works');expect(document.querySelector('[aria-label="Commercial position"]')).toBeTruthy();
-      act(()=>notify([{boundingClientRect:{bottom:250},rootBounds:{top:0}}]));expect(strip.getAttribute('aria-hidden')).toBe('true');
-    }finally{globalThis.IntersectionObserver=prior;}
+  // Approved certificate usability design (10 Dec 2026).
+  it('keeps one compact commercial strip with the stage navigation in a sticky header; notice governance shows at Submit only',()=>{
+    setDraftCertificate();renderDetail();
+    const header=document.querySelector('.po-cert-header');
+    expect(header.querySelector('[aria-label="Commercial position"]')).toBeTruthy();expect(header.querySelector('.po-cert-stages')).toBeTruthy();
+    expect([...header.querySelectorAll('[aria-label="Commercial position"] dt')].map(d=>d.textContent)).toEqual(['Application','Assessment','Difference','Retention','Net']);
+    expect(document.querySelector('[aria-label="Certificate amounts while scrolling"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Payment Notices');
+    const submit=[...header.querySelectorAll('.po-cert-stages button')].find(b=>b.textContent.includes('Submit'));act(()=>submit.click());
+    expect(document.body.textContent).toContain('Payment Notices');
   });
 
   it('keeps genuine authority exceptions visible without restoring the long Draft record', () => {

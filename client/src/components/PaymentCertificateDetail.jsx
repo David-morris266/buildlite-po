@@ -113,24 +113,37 @@ function CertificateAuditHistory({ items }) {
   );
 }
 
+// Approved certificate usability design (Product Owner, 10 Dec 2026): one compact commercial strip
+// that stays in view with the stage navigation. Figures are the saved position only; unsaved
+// variation entries are reported, never added.
+function useStickyHeaderScrollPadding(headerRef, active) {
+  useEffect(() => {
+    if (!active || !headerRef.current) return undefined;
+    let root = headerRef.current.parentElement;
+    while (root && !['auto', 'scroll'].includes(getComputedStyle(root).overflowY)) root = root.parentElement;
+    const scroller = root || document.documentElement, prior = scroller.style.scrollPaddingTop;
+    // The application brand bar is itself sticky in the same scroller: sit directly below it.
+    const place = () => {
+      const header = headerRef.current; if (!header) return;
+      const offset = scroller.querySelector('.brandbar')?.getBoundingClientRect().height || 0;
+      header.style.top = `${offset}px`;
+      scroller.style.scrollPaddingTop = `${offset + header.getBoundingClientRect().height + 8}px`;
+    };
+    place();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    observer?.observe(headerRef.current);
+    // A focused entry never sits underneath the sticky header.
+    const focus = event => {
+      const header = headerRef.current;
+      if (!header || header.contains(event.target) || !header.parentElement?.contains(event.target)) return;
+      if (event.target.getBoundingClientRect().top < header.getBoundingClientRect().bottom) event.target.scrollIntoView?.({ block: 'center' });
+    };
+    document.addEventListener('focusin', focus);
+    return () => { observer?.disconnect(); scroller.style.scrollPaddingTop = prior; document.removeEventListener('focusin', focus); };
+  }, [headerRef, active]);
+}
+
 function CertificateCommercialPosition({ totals, applicationComparison, locked, savedVariations, dirty, certificate }) {
-  const positionRef=useRef(null),[compact,setCompact]=useState(false);
-  useEffect(()=>{
-    if(typeof IntersectionObserver==='undefined')return;
-    let root=positionRef.current?.parentElement;
-    while(root&&!['auto','scroll'].includes(getComputedStyle(root).overflowY))root=root.parentElement;
-    const observer=new IntersectionObserver(([entry])=>setCompact(entry.boundingClientRect.bottom<=(entry.rootBounds?.top||0)),{root:root||null,threshold:[0]});
-    // Let the stage navigation leave the scrollport before showing the overlay.
-    // It must remain fully visible while the full summary scrolls away.
-    observer.observe(positionRef.current.parentElement.querySelector('.po-cert-stages')||positionRef.current);return()=>observer.disconnect();
-  },[certificate?.id]);
-  useEffect(()=>{
-    if(!compact)return;let root=positionRef.current?.parentElement;
-    while(root&&!['auto','scroll'].includes(getComputedStyle(root).overflowY))root=root.parentElement;
-    const scroller=root||document.documentElement,prior=scroller.style.scrollPaddingTop;scroller.style.scrollPaddingTop='76px';
-    const focus=event=>{if(positionRef.current?.parentElement?.contains(event.target)&&event.target.getBoundingClientRect().top<(root?.getBoundingClientRect().top||0)+72)event.target.scrollIntoView?.({block:'center'});};
-    document.addEventListener('focusin',focus);return()=>{scroller.style.scrollPaddingTop=prior;document.removeEventListener('focusin',focus);};
-  },[compact]);
 
   const assessedGross = totals?.grossWorksThisCertificate ?? totals?.grossThisCertificate;
   const netOnly = applicationComparison?.applicationBasis === APPLICATION_BASES.netOnly;
@@ -149,25 +162,23 @@ function CertificateCommercialPosition({ totals, applicationComparison, locked, 
     { label: 'Application', value: formatMoneyLabel(applicationValue), qualifier: netOnly ? 'Net only' : null },
     { label: 'Assessment', value: formatMoneyLabel(assessedGross) },
     { label: 'Difference', value: differenceLabel || formatMoneyLabel(null), qualifier: netOnly ? 'Gross comparison unavailable' : null },
+    { label: 'Retention', value: formatMoneyLabel(totals?.retention) },
     { label: 'Net', value: formatMoneyLabel(totals?.netPayment) },
   ];
+  const state = dirty ? 'Unsaved or unverified variation entries are not included; these totals may not reflect them.' : totals ? (locked ? 'Locked approved certification.' : 'Saved assessment; certification follows approval.') : 'Assessment incomplete; known saved evidence is shown separately.';
 
   return (
-    <><section ref={positionRef} className="po-cert-position" aria-label="Commercial position">
-      <div className="po-cert-position__heading">
-        <div>
-          <p className="po-cert-detail__eyebrow">{locked ? 'Frozen commercial position' : 'Commercial position'}</p>
-          <h3>Certificate assessment</h3>
-        </div>
-      </div>
+    <section className="po-cert-position po-cert-position--compact" aria-label="Commercial position">
       <dl className="po-cert-position__primary">
         {primary.map((item) => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}{item.qualifier?<small className="po-cert-position__qualifier">{item.qualifier}</small>:null}</dd></div>)}
       </dl>
-      <div className="po-cert-position__breakdown"><span>Ordered works: {totals?formatMoneyLabel(totals.matrixGrossThisCertificate):'Incomplete'}</span><span>Saved variations: {formatMoneyLabel(totals?.commercialEventGrossThisCertificate??savedVariations?.savedVariationGross)}</span><span>Retention: {formatMoneyLabel(totals?.retention)}</span><span>Recoveries: {formatMoneyLabel(totals?.recoveryDeductionSigned)}</span></div>
-      <p className="po-cert-position__state">{dirty?'Unsaved variation changes — excluded from these saved totals.':totals?(locked?'Locked approved certification.':'Saved current assessment; certification follows approval.'):'Assessment incomplete; known saved evidence is shown separately.'}</p>
-      {totals?<p className="po-cert-position__state">Previously approved: {formatMoneyLabel(totals.previousCertified)} · Saved current assessment: {formatMoneyLabel(totals.grossWorksThisCertificate)} · {locked?'Approved cumulative certification:':'Following approval:'} {formatMoneyLabel(totals.certifiedToDate)}</p>:null}
+      <details className="po-cert-position__more">
+        <summary><span className={dirty ? 'po-cert-position__state po-cert-position__state--dirty' : 'po-cert-position__state'}>{state}</span> <span className="po-cert-position__more-label">Breakdown</span></summary>
+        <div className="po-cert-position__breakdown"><span>Ordered works: {totals?formatMoneyLabel(totals.matrixGrossThisCertificate):'Incomplete'}</span><span>Saved variations: {formatMoneyLabel(totals?.commercialEventGrossThisCertificate??savedVariations?.savedVariationGross)}</span><span>Retention: {formatMoneyLabel(totals?.retention)}</span><span>Recoveries: {formatMoneyLabel(totals?.recoveryDeductionSigned)}</span></div>
+        {totals?<p className="po-cert-position__state">Previously approved: {formatMoneyLabel(totals.previousCertified)} · Saved current assessment: {formatMoneyLabel(totals.grossWorksThisCertificate)} · {locked?'Approved cumulative certification:':'Following approval:'} {formatMoneyLabel(totals.certifiedToDate)}</p>:null}
+      </details>
       {Number(certificate?.sourceAuthority?.unapprovedCertifiedGross||savedVariations?.unapprovedAmount)?<p className="po-cert-position__authority">{formatMoneyLabel(certificate?.sourceAuthority?.unapprovedCertifiedGross??savedVariations?.unapprovedAmount)} requires commercial approval. Payment Authority is separate from an issued VO.</p>:null}
-    </section><div className={'po-cert-position__sticky'+(compact?' po-cert-position__sticky--active':'')} aria-label="Certificate amounts while scrolling" aria-hidden={!compact}><dl>{primary.map(item=><div key={item.label}><dt>{item.label}{item.label==='Application'&&netOnly?' (net only)':null}</dt><dd>{item.value}</dd></div>)}</dl></div></>
+    </section>
   );
 }
 
@@ -212,6 +223,8 @@ export default function PaymentCertificateDetail({
   const [activeStage, setActiveStage] = useState('application');
   const [variationDirty,setVariationDirty]=useState(false);
   const [savedVariations,setSavedVariations]=useState(null);
+  const [applicationRemountKey,setApplicationRemountKey]=useState(0);
+  const headerRef=useRef(null);
 
   const summary = useMemo(() => {
     void refreshToken;
@@ -227,6 +240,7 @@ export default function PaymentCertificateDetail({
   const submitted = isCertificateSubmitted(certificate) && !certificatesPending;
   const auditItems = buildCertificateAuditItems(certificate);
   const locked = String(certificate?.status || '').toLowerCase() === 'locked';
+  useStickyHeaderScrollPadding(headerRef, editable);
   const lockedApplicationComparison = certificate?.lockedApplicationSnapshot?.comparison;
   const submittedApplicationComparison = certificate?.submissionApplicationSnapshot?.comparison;
 
@@ -261,6 +275,13 @@ export default function PaymentCertificateDetail({
   function handleApplicationChanged() {
     setApplicationRefreshKey(value => value + 1);
     refresh();
+  }
+
+  // Approved design (10 Dec 2026): Combine into a grouped variation records the revised application
+  // from Variations; Stage 1 then reloads the new active application.
+  function handleApplicationRevised() {
+    setApplicationRemountKey(value => value + 1);
+    handleApplicationChanged();
   }
 
   function handleProgressChange(patch) {
@@ -362,14 +383,11 @@ export default function PaymentCertificateDetail({
       ) : null}
 
       <NoticeDeadlineSummary packageId={authoritativePackageId} certificate={certificate} onOpenTimetable={!locked?()=>setActiveStage('application'):undefined}/>
-      {editable ? <CertificateCommercialPosition
+      {editable ? <div ref={headerRef} className="po-cert-header"><CertificateCommercialPosition
         totals={summary?.totals}
         applicationComparison={applicationComparison}
         locked={locked} savedVariations={savedVariations} dirty={variationDirty} certificate={certificate}
-      /> : null}
-
-      {editable&&activeStage!=='reconcile'?<PackageFormalPosition position={order.commercialPosition}/>:null}
-      {editable ? (
+      />
         <nav className="po-cert-stages" aria-label="Certificate assessment stages">
           {DRAFT_STAGES.map((stage, index) => (
             <button
@@ -383,7 +401,9 @@ export default function PaymentCertificateDetail({
             </button>
           ))}
         </nav>
-      ) : null}
+      </div> : null}
+
+      {editable&&activeStage!=='reconcile'?<PackageFormalPosition position={order.commercialPosition}/>:null}
 
       {!editable && !locked && !['reconcile', 'release'].includes(activeStage) && Number(certificate?.sourceAuthority?.unapprovedCertifiedGross || 0) !== 0 ? (
         <div className="po-list-feedback po-list-feedback--warning po-cert-detail__authority-alert" role="status">
@@ -410,9 +430,6 @@ export default function PaymentCertificateDetail({
                 Delete Draft
               </button>
             ) : null}
-            <p className="po-cert-detail__readonly-note">
-              Ordered-work progress saves as edited. Save variation rows explicitly; unsaved values are not certified.
-            </p>
           </>
         ) : null}
 
@@ -420,6 +437,7 @@ export default function PaymentCertificateDetail({
 
       {editable ? <div hidden={activeStage !== 'application'}>
         <PaymentCertificateApplication
+          key={applicationRemountKey}
           packageId={authoritativePackageId}
           certificate={certificate}
           assessmentGross={summary?.totals?.grossWorksThisCertificate ?? certificate.grossValue}
@@ -463,6 +481,7 @@ export default function PaymentCertificateDetail({
             applicationRefreshKey={applicationRefreshKey}
             onDirtyChange={setVariationDirty}
             onSavedPosition={setSavedVariations}
+            onApplicationRevised={handleApplicationRevised}
             onChanged={refresh}
           />
           {/* PO-001 Slice 7B (Product Owner decision D): approved recoveries are deliberately
@@ -484,7 +503,7 @@ export default function PaymentCertificateDetail({
 
       {editable && activeStage === 'release' ? (
         <>
-          {variationDirty?<p role="alert">Save or discard unsaved variation changes before submitting. <button type="button" onClick={()=>setActiveStage('variations')}>Return to variations</button></p>:null}
+          {variationDirty?<p role="alert">Save or discard unsaved variation changes, and verify saved entries, before submitting. <button type="button" onClick={()=>setActiveStage('variations')}>Return to variations</button></p>:null}
           <PaymentCertificateSubmissionReview
             certificate={certificate}
             totals={summary?.totals}
@@ -537,7 +556,9 @@ export default function PaymentCertificateDetail({
         <CertificateCostCodeBreakdown schedule={certificate?.costCodeAttribution} totals={summary?.totals} />
       ) : null}
 
-      {!locked ? <PaymentCertificateNotices certificate={certificate} packageId={authoritativePackageId} refreshKey={refreshToken} /> : null}
+      {/* Approved design (10 Dec 2026): detailed notice governance belongs to Submit; the deadline
+          itself stays visible above throughout the Draft. */}
+      {!locked && (!editable || activeStage === 'release') ? <PaymentCertificateNotices certificate={certificate} packageId={authoritativePackageId} refreshKey={refreshToken} /> : null}
 
       {locked ? (
         <PaymentCertificateLockedRecord

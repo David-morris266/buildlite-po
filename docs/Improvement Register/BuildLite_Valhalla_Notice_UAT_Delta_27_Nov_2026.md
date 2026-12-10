@@ -2446,3 +2446,184 @@ Codex's independent results: 11 server and 68 client tests passed, with successf
 - Before step 1, the table shows an explanatory note and the group save is refused; nothing is saved. No direct database intervention is needed.
 
 **Status.** Committed and pushed on `buildlite-V1-1` as a Category A, application-only release. The Product Owner deploys manually: Render commit selection, then the matching Netlify publication. No migration; frontier remains 079. Valhalla's contractual activation and both notice dispatch suspensions are preserved. No hosted writes were made.
+
+## 10 December 2026: certificate usability design, Variations stage (PO approved; implemented locally, uncommitted in main, awaiting review)
+
+**Origin.** The 9 December S0019 recovery worked but needed too many steps for a routine monthly assessment. The Product Owner reviewed an interactive certificate prototype and approved it as the visual and interaction benchmark. This change implements that design. It adds no new financial model, server change or migration.
+
+**Approved design principles.**
+- **Compact header.** One commercial strip stays in view with the stage navigation: Application, Assessment, Difference, Retention and Net. The figures are the saved position only, and unsaved entries are reported, never added. The breakdown is collapsed. The commercial-approval authority line stays visible.
+- **Payment Notice timing.** The deadline line stays visible on every stage. Detailed notice governance appears at Submit for a Draft, and unchanged for submitted and locked certificates.
+- **One Variations table** for single-code and multi-code variations. The columns are Variation, Formal VO, Claimed to date, Assessed to date (QS), Previously certified, This certificate and VO balance. Authority is shown as a small chip under the variation.
+- **Direct entry on cost-code lines.** The claimed and assessed amounts are typed into each line. A multi-code variation's contractor claim is the sum of its lines (contractor breakdown) and is calculated automatically. Entry is cumulative throughout. This certificate equals assessed to date minus previously certified, and is shown as provisional until saved.
+- **Alternative allocation methods** (QS allocation, pro-rata proposal) sit behind a small allocation selector. It opens the existing group form in place with the method preselected.
+- **One Save.**
+  - Every changed variation is saved through its own existing governed save, one after another.
+  - The result states exactly what was saved, for example "Saved 1 of 2. 1 not saved; those entries are kept and highlighted", with each reason given.
+  - Unsaved and failed entries stay on screen and are marked. A Discard action needs confirmation.
+  - A save whose outcome is unconfirmed keeps its exact request and retries it unchanged. Its entries stay visible but locked.
+  - A save that committed but whose refresh failed is reported as saved but unconfirmed, never as "not saved".
+- **Excel-style keyboard.** Typing replaces the selected cell. Enter or Down moves to the next row in the same column; Shift+Enter or Up moves back; Tab moves across. Ctrl+S saves.
+- **Collapsed by default:** row details and history (including withdrawing a draft assessment and the recorded-claim amendment), contractor application lines (an alert opens them when claims await reconciliation), and new multi-code variation and claim recovery.
+- **Reason only where needed.** A reason row appears on a line only when the client-side copy of the existing server rule requires one. That is when the assessment differs from the claim, rejects, reduces or reverses certification. Otherwise the established default basis is recorded.
+
+**Approved recovery: Combine into CV-0001.** When a line of a multi-code variation has a separate claim on the current application, the table explains this and offers **Combine into CV-0001**.
+- The confirmation states that the current application is superseded and kept as history with its separate claim line, and that saved assessments are retained.
+- It records the revised application through the existing governed revision (`revisePaymentApplication`, Application Record permission).
+- The separately claimed amount is then carried into the line as an unsaved claim, ready to complete and save.
+- Without Application Record permission, the existing Stage 1 route is explained instead.
+- If the application changed since the page loaded, nothing is revised and the user is told.
+
+**Implementation.**
+- `CumulativeCertificateVariations.jsx`: the unified table, inline group entry, one Save, keyboard movement and Combine.
+- `PaymentCertificateDetail.jsx`: the sticky header (offset below the application brand bar), notice placement, and the Stage 1 reload after a Combine.
+- `PackageVariationGroups.jsx`: opens its form with a preselected allocation method.
+- `po-module.css`: styles.
+- Reused unchanged: the governed group save, the single-code cumulative save, application revision, durable request identity, and the server validation, authority, approval and audit rules.
+
+**Focused tests.**
+- 26 Variations table tests, including new tests for:
+  - the grouped inline save payload;
+  - cumulative movement on a subsequent certificate with a reason only where required;
+  - assessment-only and partly entered claims;
+  - honest partial-save reporting;
+  - identical retry of an unconfirmed group save;
+  - rejection followed by confirmed Discard;
+  - keyboard movement and Ctrl+S;
+  - Combine confirmation, cancellation, the revision request and a stale-application refusal.
+- 20 certificate page tests (the compact header and Submit-only notice governance) and 51 group form tests (the preselected method). 34 workspace tests unchanged. All 131 pass.
+- The full client run shows 8 failures in six unrelated files. They fail identically against the committed components and relate to unrelated dirty files and fixtures in main. A ninth was a load-timing flake that passes in isolation.
+- The production build succeeds.
+
+**Local browser demonstration (guarded `buildlite_test`, fictional S0019-shaped data).**
+- **Partial package.** VO01 £1,500 had a separate claim on VA-0001 and was assessed at £1,500.
+  1. The table showed the Combine explanation, and the header showed no notice governance until Submit.
+  2. Combine confirmed: revision 1 superseded and kept with its VO01 line; revision 2 recorded; £1,500 carried in unsaved; the £1,500 assessment retained with its original basis.
+  3. VA-0002 was keyed at £2,500 / £2,500 using Tab and saved with Ctrl+S. CV-0001 claim 1 was recorded once at £4,000, allocated £1,500 / £2,500. The header updated to Assessment £4,000, Difference £0, Net £3,800. The result persisted after reload.
+  4. A further cumulative change (VA-0002 claimed £3,000, assessed £2,800) was refused until a reason was given. Nothing was sent, the entries were kept and the save bar showed the failure in red. With the reason, it saved as claim 2 of £4,500 and an assessed position of £4,300, with the reason recorded.
+- **Fresh package.** Enter moved down the claim column and the group sum updated live.
+- Database read-back matched each step.
+- Fixtures, the seeded terms family and the local harness files were removed afterwards. No disabled triggers remain.
+- A Certificate 3 cumulative assessment after approval was covered by the focused tests, not repeated in the browser.
+
+**Effect on the 9 December hosted recovery route (once this is released).** Stage 3 replaces steps 1 and 2:
+1. Select **Combine into CV-0001** and confirm. The Stage 1 revision is no longer needed.
+2. Enter £2,500 claimed and assessed on 3410 (3380 is prefilled at £1,500 with its assessment retained).
+3. Save.
+
+Until this is released, the 9 December route remains correct for the hosted build.
+
+**Status.** Local and uncommitted in main, awaiting review. No commit, push, deployment or hosted write. No migration; the frontier remains 079. Valhalla's contractual activation and both notice dispatch suspensions are preserved.
+
+### 10 December 2026: Codex assurance NO-GO (P1) and correction: grouped save verification guard (local, uncommitted in main, awaiting review)
+
+**Finding (Codex, reproduced independently).** A grouped save lost its verification guard when the refresh after a successful write failed. To reproduce: enter CV-0001 at £1,500 / £2,500, let the grouped write succeed, then fail the evidence GET. The result:
+- the entered amounts disappeared;
+- the parent's pending-entry and Submit protection was released;
+- the stale £0 saved assessment was shown;
+- one attempted group produced "Saved 1 of 2. 1 not saved".
+
+**Cause.** A `finally` cleared the submitted group entries even when `load()` threw. The thrown refresh error was then counted as a second, unsaved item.
+
+**Correction** (`CumulativeCertificateVariations.jsx`, with wording in `PaymentCertificateDetail.jsx`; no server change). Every changed variation is now in exactly one explicit state:
+- **Unsaved.** It is edited, counted in "N variations with unsaved entries", and can be discarded.
+- **Failed.** The server definitely refused it. The entries are kept and editable, and the next Save is a new request.
+- **Uncertain.** The outcome is unknown. The entries are locked, and Save retries the identical request.
+- **Committed, awaiting verification.** The write succeeded but authoritative evidence has not yet been refreshed and reconciled. The entries are shown, locked and labelled "Saved; awaiting verification"; the write is never re-sent.
+  - Saved totals read "awaiting verification", not stale amounts.
+  - The parent's dirty flag stays set, so Submit and navigation stay held.
+  - Discard keeps these entries.
+  - **Refresh evidence to verify** retries the refresh only.
+- **Saved and verified.** The refreshed evidence shows the saved allocation and each saved movement, and only then are the entries cleared. Entries edited during the save stay as unsaved.
+
+Transitions:
+- unsaved → (validation) failed, or → saving;
+- saving → failed (definite refusal), uncertain (no or 5xx response; retried with the same request), or committed;
+- committed → verified (refresh succeeds and reconciles), stays committed (refresh fails again), or failed for review (refresh succeeds but the evidence differs from the entries).
+
+After verification, a failed certificate-summary refresh keeps the entry committed and submission held.
+
+Save outcomes are counted once per attempted variation: saved and verified, awaiting verification, needs review, not saved, and not confirmed. Messages never contradict each other or inflate the count.
+
+The single-code path follows the same principles. A committed write whose refresh failed (or whose summary refresh failed) is reported as awaiting verification, not as saved or not saved. Discard keeps its entries, and the row's Refresh evidence verifies it without re-sending.
+
+**Regression evidence.** Four new focused tests, each failing on the pre-correction code and passing now:
+1. A successful grouped write followed by a failed refresh: entries preserved and locked; Submit protection held; no stale totals.
+2. A repeated refresh failure: nothing changes and nothing is re-sent.
+3. A successful refresh retry: verified without replaying the write; protection released.
+4. Mixed outcomes across three groups (committed, refused, uncertain): exact counts; Discard clears only the refused entries; the uncertain group still retries its identical request.
+
+Plus:
+- exact counts when the refresh succeeds, with a write the evidence does not show held for review;
+- the single-code committed path.
+
+Updated wording assertions cover the uncertain-retry and committed single-code messages, and the Submit hold message on the certificate page.
+
+**Results.**
+- Focused client suites: 30 Variations, 20 certificate page, 34 workspace and 51 group form tests, all passing (135 tests).
+- Lint: no errors (the 4 warnings were already there).
+- The production build succeeds.
+
+**Status.** Local and uncommitted in main, awaiting Codex review. No commit, push, deployment or hosted write. No migration; the frontier remains 079.
+
+### 10 December 2026: Codex second pass, remaining mismatch-and-discard bypass corrected (local, uncommitted in main, awaiting review)
+
+**Finding (Codex).** The P1 correction passed except for one bypass:
+1. Grouped claims and assessments of £1,500 / £2,500 were saved successfully.
+2. The refreshed evidence did not reflect the save, and the mismatch was reported correctly.
+3. The entry had been downgraded to an ordinary failed entry, so **Discard changes** removed it.
+4. That cleared the dirty flag and released Submit protection.
+
+**Invariant now enforced.** A confirmed successful write keeps its committed protection until current evidence reconciles with what was saved. This holds through a refresh failure, an evidence mismatch, Discard, editing, and any later save. Its write is never sent again. This supersedes the earlier "failed for review" transition: a mismatch now stays committed.
+
+**Correction** (`CumulativeCertificateVariations.jsx` only).
+- **Grouped path.** A mismatch stays committed, keeps its saved request, stays visible and locked, and is labelled "Saved, but current evidence does not yet show these entries".
+  - Discard keeps it.
+  - Save skips it.
+  - The allocation selector and full form cannot open over it.
+  - **Refresh evidence to verify** retries the check until the evidence shows the saved allocation and movements.
+- **Single-code path, two equivalent gaps closed:**
+  - The row's **Refresh evidence** used to release a committed write on a mismatch ("Saved operation verified"). It now releases only when current evidence shows the saved request (the claim, and the assessment where one was sent); otherwise the row stays committed and protected.
+  - A normal successful save used to accept the reloaded row without comparing its values. It now reconciles the saved claim and assessment first; a mismatch leaves the row committed, awaiting verification, with its entries kept.
+- **Editing** a field no longer wipes a committed state when it clears a validation message.
+
+**Regression evidence.**
+- Two new tests reproduce Codex's challenge:
+  - **Grouped:** the write succeeds but the evidence does not show it. The entries stay kept, locked and protected. Discard with another unsaved change removes only that change. A later Save sends only the other change. A repeated refresh still holds. Once the evidence shows the write, it is verified and protection is released. The group write is sent exactly once.
+  - **Single-code:** the same sequence, including Discard and editing and saving again; the write is sent exactly once.
+- **Behaviour before the correction:** with the wording assertions removed, both tests fail on the previous version.
+  - The mismatched group's entries were left editable.
+  - The single-code entry fell back to the stale £1,500 instead of keeping the saved £8,000.
+- **After:** all pass. Three existing wording assertions were updated to the clarified messages.
+
+**Results.**
+- Focused client suites: 32 Variations, 20 certificate page, 34 workspace and 51 group form tests, all passing (137 tests).
+- Lint: no errors.
+- The production build succeeds.
+- No server change or migration; the frontier remains 079.
+
+**Status.** Local and uncommitted in main, within the agreed eight-file scope, awaiting Codex review. No commit, push, deployment or hosted write.
+
+### 10 December 2026: compact payment certificate, independent assurance acceptance (Codex GO; committed and pushed, awaiting manual release)
+
+**Acceptance.** Codex confirmed GO for commit and deployment. P1 is closed: the second-pass mismatch-and-discard bypass is corrected, and Codex's independent reproduction passes. Codex's focused run: 103 tests passing. Accepted:
+- the approved compact certificate design;
+- one Variations table with inline cumulative entry;
+- one Save with honest outcome reporting;
+- Excel-style keyboard entry;
+- Combine into CV-0001 with explicit confirmation through the governed application revision;
+- Submit-only notice governance;
+- the committed-write invariant (a confirmed write keeps protection until current evidence reconciles and is never replayed).
+
+**Future governed recovery requirement (not implemented; for the backlog).** A confirmed write that current evidence never comes to show (for example, because of a concurrent change elsewhere) stays protected in that browser session and holds Submit. There is no in-screen way to release it.
+- The server holds the committed record, so reloading the page re-reads the authoritative position. The unsaved-changes warning applies first.
+- A later slice should provide a governed, audited recovery action for an unreconciled committed entry, rather than relying on a page reload. It should record who resolved it and why, and must not replay the write or discard the evidence. This is a Product Owner decision to schedule.
+
+**Release scope.** Category A, application-only. These eight files only:
+- `client/src/components/CumulativeCertificateVariations.jsx` and its test;
+- `PackageVariationGroups.jsx` and its test;
+- `PaymentCertificateDetail.jsx` and its test;
+- `client/src/styles/po-module.css`;
+- this supplement.
+
+No server change and no migration; the frontier remains 079. The client depends only on the server as of `92bc496`. The Product Owner publishes the matching Netlify build manually. If `92bc496` is not yet live on Render, select it (or this commit, which has identical server code) first. Valhalla's contractual activation and both notice dispatch suspensions are preserved. No hosted writes were made.

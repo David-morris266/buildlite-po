@@ -174,7 +174,10 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
     handledOpen.current = openRequest.nonce;
     if (form?.groupId === target.id) return;
     if (pending || busy || dirty) { setFeedback('Save or discard the open variation entries first.'); return; }
-    openForm(blankForm(target, null, rowsById));
+    // Approved design (10 Dec 2026): the Variations table enters a contractor breakdown inline; the
+    // alternative allocation methods open here, preselected (QS allocation or pro-rata proposal).
+    const next = blankForm(target, null, rowsById);
+    openForm(['qs_allocation', 'pro_rata'].includes(openRequest.basis) ? { ...next, basis: openRequest.basis } : next);
   }, [openRequest, state.groups]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { onActiveGroupChange?.(form?.groupId || null); }, [form?.groupId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {

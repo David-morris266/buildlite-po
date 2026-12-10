@@ -14048,3 +14048,65 @@
 .po-cumulative-variations .po-variation-group-entry>td{padding:12px 16px;background:var(--po-surface,#142331)}
 .po-cumulative-variations .po-variation-group-entry .po-cert-application__form{grid-template-columns:1fr}
 .po-cumulative-variations .po-variation-group-entry .po-data-table input{max-width:12rem}
+/* Approved certificate usability design (Product Owner, 10 Dec 2026): compact sticky commercial strip with
+   stage navigation; one Variations table with inline cumulative entry; one Save with explicit states. */
+.po-cert-header{position:sticky;top:0;z-index:25;display:grid;gap:8px;margin:0 0 14px;padding:8px 0 6px;background:var(--bg,#0b0f11);box-shadow:0 6px 10px -8px rgba(0,0,0,.6)}
+.po-cert-header .po-cert-stages{margin:0}
+.po-cert-header .po-cert-stages__tab{min-height:36px;padding:5px 8px}
+.po-cert-position--compact{padding:10px 14px;margin:0}
+.po-cert-position--compact .po-cert-position__primary{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.po-cert-position--compact .po-cert-position__primary div{padding:6px 10px}
+.po-cert-position--compact .po-cert-position__primary dd{font-size:1.05rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+.po-cert-position__more{margin-top:6px}
+.po-cert-position__more>summary{cursor:pointer;list-style:none;font-size:13px}
+.po-cert-position__more>summary::-webkit-details-marker{display:none}
+.po-cert-position__more .po-cert-position__state{margin:0;display:inline}
+.po-cert-position__more-label{color:var(--po-link,#94d6c4);font-size:12px;margin-left:8px}
+.po-cert-position__more-label::after{content:' ▸'}
+.po-cert-position__more[open] .po-cert-position__more-label::after{content:' ▾'}
+.po-cert-position__state--dirty{color:var(--po-warning-text,#f4bd62)!important;font-weight:600}
+.po-cert-position--compact .po-cert-position__authority{margin-top:6px}
+.po-cumulative-variations .po-variation-register th:nth-child(n+2){text-align:right}
+.po-cumulative-variations .po-variation-register th:first-child{width:30%}
+.po-cumulative-variations .po-variation-register th:last-child{width:11%}
+.po-cumulative-variations .po-variation-register input[type=number]{text-align:right;font-variant-numeric:tabular-nums;color:var(--po-text,#ecf3fa);background:var(--po-input-bg,#142331);-moz-appearance:textfield}
+.po-cumulative-variations .po-variation-register input[type=number]::-webkit-inner-spin-button,.po-cumulative-variations .po-variation-register input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.po-cumulative-variations .po-variation-register input:focus{outline:2px solid #60a5fa;outline-offset:-1px}
+.po-cumulative-variations .po-variation-register input.po-cell--dirty{border-color:#f4bd62;box-shadow:inset 3px 0 0 #f4bd62}
+.po-variation-row--dirty>td:first-child{box-shadow:inset 3px 0 0 #f4bd62}
+.po-variation-name{display:flex;align-items:flex-start;gap:6px}
+.po-variation-name>div{min-width:0}
+.po-variation-toggle{flex:none;width:22px;height:22px;margin:0!important;padding:0!important;border:1px solid rgba(148,163,184,.35);border-radius:4px;background:transparent;color:var(--po-text-muted,#c4d2df);font-size:11px;line-height:1;cursor:pointer}
+.po-variation-toggle:hover{color:var(--po-text,#ecf3fa)}
+.po-variation-ref{color:var(--po-text-muted,#c4d2df);font-size:12px;margin-left:4px}
+.po-variation-row-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;font-size:12px}
+.po-variation-authority{display:inline-block;padding:1px 7px;border-radius:10px;background:rgba(148,163,184,.14);color:var(--po-text-muted,#c4d2df)}
+.po-variation-attention{color:var(--po-warning-text,#f4bd62)}
+.po-variation-row-status{display:block;margin-top:3px;font-size:12px;color:var(--po-text-muted,#c4d2df)}
+.po-variation-row-status--failed{color:#fca5a5;font-weight:600}
+.po-variation-group-row>td{background:rgba(59,130,246,.07);border-top:1px solid rgba(96,165,250,.3)}
+.po-cumulative-variations .po-variation-register td.po-money{white-space:normal}
+.po-cumulative-variations .po-variation-register td small{white-space:normal;overflow-wrap:anywhere}
+.po-variation-group-line>td:first-child{padding-left:36px}
+.po-variation-alloc{display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--po-text-muted,#c4d2df)}
+.po-variation-register .po-variation-alloc select{width:auto;padding:2px 6px;font-size:12px;background:transparent;color:var(--po-text-muted,#c4d2df);border-color:rgba(148,163,184,.35)}
+.po-variation-reason-row td{padding-top:0!important}
+.po-variation-reason-row label{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--po-warning-text,#f4bd62)}
+.po-variation-reason-row input{flex:1}
+.po-variation-combine{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 12px;border:1px solid rgba(244,189,98,.45);border-radius:6px;background:rgba(244,189,98,.08)}
+.po-variation-combine p{margin:0}
+.po-variation-combine .po-btn-primary{flex:none;white-space:nowrap}
+.po-variation-over{color:#fca5a5}
+.po-variation-positive{color:inherit}
+.po-variation-negative{color:#fca5a5}
+.po-variation-savebar{position:sticky;bottom:0;z-index:20;display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:12px 0 0;padding:10px 14px;border:1px solid rgba(148,163,184,.3);border-radius:6px;background:var(--panel,#14191d)}
+.po-variation-savebar--dirty{border-color:#f4bd62}
+.po-variation-savebar--failed{border-color:#f87171;background:rgba(127,29,29,.35)}
+.po-variation-savebar__status{flex:1 1 320px;margin:0}
+.po-variation-savebar--dirty .po-variation-savebar__status{color:var(--po-warning-text,#f4bd62);font-weight:600}
+.po-variation-savebar .po-variation-saved-summary{margin:0;padding:0}
+.po-variation-savebar__actions{display:flex;align-items:center;gap:8px;margin-left:auto}
+.po-variation-savebar__actions .po-btn-primary:disabled{opacity:.4;cursor:not-allowed;box-shadow:none;filter:grayscale(.6)}
+.po-variation-more{margin-top:12px}
+.po-variation-more>summary{cursor:pointer;color:var(--po-link,#94d6c4)}
+@media (max-width: 900px){.po-cert-position--compact .po-cert-position__primary{grid-template-columns:repeat(3,minmax(0,1fr))}.po-variation-combine{display:block}}

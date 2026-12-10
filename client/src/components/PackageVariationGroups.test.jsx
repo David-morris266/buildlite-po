@@ -1144,6 +1144,20 @@ describe('multi-code variation grouping panel', () => {
     { variationAccountItemId: 'va-2', previousCertified: 0, authority: { effectiveVoAuthority: 5000 }, assessment: null },
   ];
 
+  // Approved certificate usability design (10 Dec 2026): the table's discreet allocation selector opens
+  // this form with the chosen alternative method; the contractor breakdown default is entered inline.
+  it('opens the in-table group form with an alternative allocation method preselected', async () => {
+    mocks.list.mockResolvedValue({ groupingAvailable: true, multiCodeAccount: true, costCodes: s19Codes, groups: [s19] });
+    const tableHost = document.createElement('div'); document.body.appendChild(tableHost);
+    const props = { certificate: { id: 'cert-2', certificateNumber: 2, status: 'draft' }, groupsInTable: true, formHosts: { s19: tableHost }, certificateRows: s19Rows, onActiveGroupChange: vi.fn(), onChanged: vi.fn() };
+    await render(props);
+    await render({ ...props, openRequest: { groupId: 's19', basis: 'qs_allocation', nonce: 'open-qs' } });
+    await act(async () => { const claim = tableHost.querySelector('[aria-label="Contractor claim"]'); Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(claim, '4000'); claim.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(tableHost.querySelector('[aria-label="Allocation basis"]').value).toBe('qs_allocation');
+    expect(mocks.save).not.toHaveBeenCalled();
+    tableHost.remove();
+  });
+
   it('Valhalla S0019 Certificate 2: the group entry opens in the Variations table host — one VO01 claim £4,000 allocated 1,500 / 2,500; the saved £1,500 is shown and only the new £2,500 is sent', async () => {
     mocks.list.mockResolvedValue({ groupingAvailable: true, multiCodeAccount: true, costCodes: s19Codes, groups: [s19] });
     mocks.save.mockResolvedValue({ groupId: 's19', groupReference: 'CV-0001', groupVersion: 5, created: false });
