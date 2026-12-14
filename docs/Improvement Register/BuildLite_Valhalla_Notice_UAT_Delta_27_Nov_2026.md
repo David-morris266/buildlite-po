@@ -3255,3 +3255,13 @@ The v1.1 workbook remains the prioritised backlog. As before, it is not edited b
 2. Natural commercial terminology has no dedicated register ID. It is carried under CERT-002 and CERT-004 until the next register version assigns one, if the Product Owner wishes.
 3. The local test database `schema_migrations` ledger records only 001 to 037, although objects through 079 are present (non-blocking; recorded separately above).
 4. `CURRENT_STATE.md` and `PROJECT_SPINE.md` had no checkpoint for the 10 to 14 December work until this closeout. They are updated with this record.
+
+## 14 December 2026: Master Improvement Register v1.2 consolidation (Product Owner accepted)
+
+- **Workbook.** [`BuildLite_Master_Improvement_Register_v1_2.xlsx`](BuildLite_Master_Improvement_Register_v1_2.xlsx), consolidated from v1.1 and this supplement through 14 December 2026. Accepted by the Product Owner after workbook review, 14 December 2026. v1.1 is retained unchanged as historical evidence.
+- **IDs.** All 98 v1.1 IDs preserved; no new IDs. New findings are recorded under existing IDs; the Master Register gains "v1.1 status" and "Change since v1.1" columns, and a "Changes from v1.1" sheet lists every changed position.
+- **Status changes.** UX-016 Deliberately deferred → Partially implemented (completed functionality: persistent per-user light/dark theme, released in `0f7f7c0`; outstanding refinement only: light-theme contrast; priority 4 → 5). TEST-003 Outstanding → Partially implemented (harness guard isolation delivered; ledger discrepancy and baseline failures outstanding). All other statuses unchanged; evidence and outstanding scope updated for PO-001, VA-001, CERT-002, CERT-004, TEST-002, CE-003, FB-004, CE-002, UX-007, BRAND-002 and DEV-001.
+- **Sequencing.** CE-003 is next (Development Sequence step 1; first in the Outstanding Programme). UX-007 remains a commercial launch blocker; Wave C3 remains paused; deferred items remain deferred.
+- **Retained.** The 14 December reconciliation mappings above (including terminology under CERT-002/CERT-004); the retained 7 December observations and PO-001 hosted usability findings (a) to (e) of 2 December, carried for future UAT.
+- **Discrepancy 1 above is resolved** by v1.2. Discrepancy 2 is recorded as v1.2 Decisions Required #13; discrepancy 3 as #16.
+- Documentation only. No application change, migration or deployment.

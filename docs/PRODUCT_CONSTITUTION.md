@@ -372,6 +372,7 @@ BL-038B implements the CE model / override / audit. BL-038C implements the close
 - PO-001 reached a successful hosted Valhalla UAT checkpoint on release `0f7f7c0` (frontier 079).
 - The Product Owner set **CE-003** (responsibility, contra-charges and commercial recovery) as the next development priority. The approved interactive variation and recovery prototype establishes the intended certificate experience.
 - Not commenced. Commercial policy in sections 1, 4 and 6 is unchanged. Detail: the `CURRENT_STATE.md` current checkpoint and the dated UAT supplement.
+- The prioritised backlog is the Master Improvement Register v1.2, accepted by the Product Owner on 14 December 2026, which identifies CE-003 as next. Wave C3 remains paused; UX-007 remains a commercial launch blocker; deferred items remain deferred. v1.1 is historical.
 
 ### Previous sequencing - 1 December 2026
 

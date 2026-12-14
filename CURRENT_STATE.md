@@ -20,7 +20,8 @@ Read this section first. Earlier checkpoints below are historical except where t
   - 5001: change exposure £3,500, EFC £796,181.69. Formal VO treatment on 3380 and 3410 is unchanged and correct.
   - A successful checkpoint, not exhaustive acceptance of every variation or notice scenario. Detail and arithmetic: UAT supplement, 14 December 2026 hosted checkpoint.
 - **Unchanged.** Valhalla's contractual activation and both notice dispatch suspensions; existing Locked certificates and locked CVR snapshots; the Site Start Budget and Projected Adjustments. Rollback to `068a935` remains excluded.
-- **Outstanding (carried under existing Master Improvement Register v1.1 IDs; see the supplement's 14 December reconciliation):**
+- **Master Improvement Register v1.2.** The current prioritised backlog is the [Master Improvement Register v1.2](docs/Improvement%20Register/BuildLite_Master_Improvement_Register_v1_2.xlsx), consolidated from v1.1 and the dated UAT supplement through 14 December 2026 and **accepted by the Product Owner on 14 December 2026**. All 98 IDs preserved; no new IDs. Status changes: UX-016 Deliberately deferred → Partially implemented (per-user light/dark theme delivered; light-theme contrast refinement outstanding, now cosmetic priority); TEST-003 Outstanding → Partially implemented (test-harness guard isolation delivered; ledger discrepancy and baseline failures outstanding). CE-003 is identified as next. UX-007 remains Outstanding as a commercial launch blocker; Wave C3 remains paused; deferred items remain deferred. v1.1 is retained unchanged as historical evidence.
+- **Outstanding (carried under existing Master Improvement Register IDs, recorded in v1.2; see its "Changes from v1.1" and Supplement Findings Map sheets):**
   - paperless certificate review from Payment Approval (CERT-004);
   - simplified submitted and approved certificate presentation (CERT-002);
   - natural commercial terminology (CERT-002/CERT-004);
@@ -29,7 +30,7 @@ Read this section first. Earlier checkpoints below are historical except where t
   - local test database migration ledger discrepancy (TEST-003, non-blocking);
   - further independent variation scenario testing (TEST-002/VA-001);
   - the retained 7 December observations.
-- **Unresolved documentation discrepancies.** The v1.1 workbook does not yet reflect the 10 to 14 December releases or the UX-016 status change (v1.2 consolidation awaits Product Owner approval). Terminology has no dedicated register ID.
+- **Open register points (v1.2 Decisions Required).** Natural terminology stays mapped to CERT-002/CERT-004 with no dedicated ID (#13); development status editing is a candidate (#14); the PO-001 hosted usability findings (a) to (e) of 2 December are carried in PO-001 pending confirmation in future UAT.
 - **Next development priority.** **CE-003: responsibility, contra-charges and commercial recovery.** The approved interactive variation and recovery prototype establishes the intended certificate experience. Not commenced; start only with explicit slice approval, from the current `buildlite-V1-1` head.
 
 ## Previous checkpoint - 9 December 2026 (S0019 grouped variation certification: Codex final GO, committed, awaiting manual release)

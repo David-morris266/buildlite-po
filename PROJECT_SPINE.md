@@ -12,7 +12,8 @@ Read this section first; dated sections below are historical. Status detail is i
   - test database guard isolation.
   - Codex final GO.
 - **Hosted checkpoint passed:** S0019 Payment Certificate 2 (Brookfield Drainage Ltd, Welford Road), gross £112,106.66, net £109,303.99. The CVR reconciles: certified +£112,106.66, EFC +£3,500 on 5001. Not exhaustive acceptance of every variation or notice scenario.
-- **Outstanding:** carried under existing Master Improvement Register v1.1 IDs (supplement, 14 December reconciliation). Includes Payment Approval certificate review, certificate presentation, terminology, light-theme refinement, governed save-evidence recovery, the test-ledger discrepancy and further variation scenario testing.
+- **Backlog:** Master Improvement Register v1.2 (`docs/Improvement Register/BuildLite_Master_Improvement_Register_v1_2.xlsx`), accepted by the Product Owner 14 December 2026; v1.1 retained as history.
+- **Outstanding:** carried under existing Master Improvement Register IDs, recorded in v1.2. Includes Payment Approval certificate review, certificate presentation, terminology, light-theme refinement, governed save-evidence recovery, the test-ledger discrepancy and further variation scenario testing.
 - **Unchanged:** Valhalla's activation and both notice dispatch suspensions; Locked certificates and CVR snapshots.
 - **Next:** **CE-003**, responsibility, contra-charges and commercial recovery. The approved variation and recovery prototype is the target experience. Not commenced. Start new assignments from the current `buildlite-V1-1` head.
 
