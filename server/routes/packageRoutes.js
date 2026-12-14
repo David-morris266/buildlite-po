@@ -95,7 +95,15 @@ router.get('/:packageId/account-cost-codes', requirePermission(PERMISSIONS.COMME
       developmentCodes = (await require('../services/developmentEstablishedCostCodes').establishedCodes(pool, active.id, dev?.development_id))
         .map((code) => ({ costCodeId: code.costCodeId, code: code.code, label: code.label, active: true }));
     }
-    return res.json({ contract: account.contract, multiCode: account.multiCode, codes: account.codes, developmentCodes });
+    // Variations may use any active, unique company cost code, package codes first (PO decision, 14 Dec 2026).
+    // `codes` stays the account's own codes, which recovery attribution uses.
+    let variationCodes = [];
+    if (account.contract) {
+      const pkg = (await pool.query('SELECT id, development_id, cost_code, identity_basis FROM packages WHERE client_id=$1 AND id=$2', [active.id, req.params.packageId])).rows[0];
+      if (pkg) variationCodes = (await require('../services/variationCostCodeGovernance').availableCodes(pool, active.id, pkg))
+        .map((code) => ({ costCodeId: code.costCodeId, code: code.costCode, label: code.description ? `${code.costCode} — ${code.description}` : code.costCode, description: code.description, active: true, orderLine: code.onPackageOrder }));
+    }
+    return res.json({ contract: account.contract, multiCode: account.multiCode, codes: account.codes, developmentCodes, variationCodes });
   } catch (error) {
     return res.status(500).json({ message: 'Failed to load the subcontract account cost codes.' });
   }

@@ -407,13 +407,13 @@ describe('multi-code variation grouping panel', () => {
     expect(el('Raise Variation Order CV-0027')).toBeNull();
   });
 
-  it('shows a governed-onboarding refusal from the server without losing the entry', async () => {
-    mocks.save.mockRejectedValue(Object.assign(new Error('Cost code 5590 is not yet part of this development. Add it to the development\'s CVR cost codes (governed onboarding).'), { status: 409, code: 'cost-code-onboarding-required' }));
+  it('shows a server cost-code refusal without losing the entry', async () => {
+    mocks.save.mockRejectedValue(Object.assign(new Error('Cost code 5590 is inactive in Company Cost Codes. A Cost Code administrator must reactivate it before a variation can be attributed to it.'), { status: 409, code: 'cost-code-inactive' }));
     await render();
     await newVariation();
     await setValue('Line 2 cost code', 'cc-5590');
     await click(button('Save variation'));
-    expect(host.querySelector('[role="alert"]').textContent).toContain('not yet part of this development');
+    expect(host.querySelector('[role="alert"]').textContent).toContain('is inactive in Company Cost Codes');
     expect(el('Line 2 cost code').value).toBe('cc-5590');
   });
 

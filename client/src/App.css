@@ -11,7 +11,7 @@
 
 /* --- Card look for the form --- */
 .po-form-container{
-  background:#fff;
+  background:var(--lt-overlay, #fff);
   border:1px solid #e5e7eb;
   border-radius:10px;
   padding:16px;
@@ -110,7 +110,7 @@
 
 /* --- Form card --- */
 .po-form-container{
-  background: #fff;
+  background: var(--lt-overlay, #fff);
   border: 1px solid #e5e7eb;
   border-radius: 10px;
   padding: 16px;
@@ -318,7 +318,7 @@
   left: 0; right: 0; top: calc(100% + 4px);
   max-height: 260px;
   overflow: auto;
-  background: #fff;
+  background: var(--lt-overlay, #fff);
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   box-shadow: 0 10px 25px rgba(0,0,0,0.08);
@@ -335,7 +335,7 @@
 .ccs-code { font-weight: 600; color: #0f172a; }
 .ccs-label { color: #334155; font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ccs-pill {
-  background: #eef2ff; color: #4f46e5;
+  background: #eef2ff; color: var(--lt-info, #4f46e5);
   padding: 2px 6px; border-radius: 999px; font-size: 12px;
 }
 /* BuildLite dark panels around columns */
@@ -346,8 +346,8 @@
 }
 
 .po-col {
-  background: var(--panel, #111);
-  border: 1px solid var(--border, #222);
+  background: var(--lt-surface, var(--panel, #111));
+  border: 1px solid var(--border, var(--lt-border, #222));
   border-radius: 8px;
   padding: 12px;
 }

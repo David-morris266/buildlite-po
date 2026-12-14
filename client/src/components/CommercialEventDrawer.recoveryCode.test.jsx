@@ -80,10 +80,23 @@ describe('Commercial Event drawer recovery cost code (multi-code account)', () =
     fetchMock.mockImplementation(async (url) => (String(url).includes('/account-cost-codes') ? respond({ contract: true, multiCode: true, codes, developmentCodes }) : respond({ items: [] })));
     const change = { ...recovery, relationshipType: null, id: 'ce-v1', eventType: 'variation', responsibility: 'employer', financialTreatment: 'contractAmendment', description: 'Instructed change', value: 4000 };
     await render({ mode: 'edit', event: change });
-    const select = [...host.querySelectorAll('label')].find((label) => label.textContent.includes('Cost code (this development)'))?.querySelector('select');
+    const select = [...host.querySelectorAll('label')].find((label) => label.textContent.includes('Cost code (company cost codes)'))?.querySelector('select');
     expect(select).toBeTruthy();
     expect(select.value).toBe('');
     expect([...select.options].map((option) => option.textContent)).toEqual(['Select the cost code this event belongs to…', '5510 — Roads', '5520 — Sewers', '5590 — Fencing']);
+  });
+
+  it('offers a non-recovery event every active company cost code where the server provides them (PO, 14 Dec 2026)', async () => {
+    const variationCodes = [...codes.map((code) => ({ ...code, orderLine: true })), { costCodeId: 'c7', code: '5810', label: '5810 — Traffic management', active: true, orderLine: false }];
+    fetchMock.mockImplementation(async (url) => (String(url).includes('/account-cost-codes') ? respond({ contract: true, multiCode: true, codes, developmentCodes: codes, variationCodes }) : respond({ items: [] })));
+    const change = { ...recovery, relationshipType: null, id: 'ce-v2', eventType: 'variation', responsibility: 'employer', financialTreatment: 'contractAmendment', description: 'Instructed change', value: 4000 };
+    await render({ mode: 'edit', event: change });
+    const select = [...host.querySelectorAll('label')].find((label) => label.textContent.includes('Cost code (company cost codes)'))?.querySelector('select');
+    expect([...select.options].map((option) => option.textContent)).toContain('5810 — Traffic management');
+    act(() => root.unmount()); root = createRoot(host);
+    await render({ mode: 'edit', event: recovery });
+    const recoverySelect = [...host.querySelectorAll('label')].find((label) => label.textContent.includes('Recovery cost code'))?.querySelector('select');
+    expect([...recoverySelect.options].map((option) => option.textContent)).not.toContain('5810 — Traffic management');
   });
 
   it('lets a Draft recovery be edited to select its code, but not a submitted one', async () => {

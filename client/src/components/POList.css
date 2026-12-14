@@ -1,8 +1,8 @@
 /* --- BuildLite Dark Theme for POList --- */
 .po-list-container {
-  background: var(--panel, #111);
+  background: var(--lt-surface, var(--panel, #111));
   color: var(--text, #fff);
-  border: 1px solid var(--border, #222);
+  border: 1px solid var(--border, var(--lt-border, #222));
   border-radius: 8px;
   padding: 12px;
 }
@@ -10,9 +10,9 @@
 .search-input {
   width: 100%;
   margin: 8px 0 12px;
-  background: var(--panel, #111);
+  background: var(--lt-surface, var(--panel, #111));
   color: var(--text, #fff);
-  border: 1px solid var(--border, #222);
+  border: 1px solid var(--border, var(--lt-border, #222));
   border-radius: 6px;
   padding: 8px;
 }
@@ -25,23 +25,23 @@
 
 .po-table th,
 .po-table td {
-  border-top: 1px solid var(--border, #222);
+  border-top: 1px solid var(--border, var(--lt-border, #222));
   padding: 8px;
 }
 
 .po-table thead th {
-  background: #151515;
+  background: var(--lt-surface, #151515);
   color: var(--accent, #39ff14);
   text-align: left;
 }
 
 .po-table tbody tr:hover {
-  background: #121212;
+  background: var(--lt-surface, #121212);
 }
 
 .delete-btn {
   background: #ff4d4f;
-  color: #fff;
+  color: var(--lt-fg-strong, #fff);
   border: none;
   border-radius: 6px;
   padding: 6px 10px;
@@ -71,8 +71,8 @@
 
 .po-list-btn-secondary {
   background: transparent;
-  color: #e5e7eb;
-  border: 1px solid #374151;
+  color: var(--lt-fg-strong, #e5e7eb);
+  border: 1px solid var(--lt-border, #374151);
   border-radius: 8px;
   padding: 8px 14px;
   font-weight: 600;
@@ -100,25 +100,25 @@
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #96a0a6;
+  color: var(--lt-fg-muted, #96a0a6);
 }
 
 .po-review-approve-panel__title {
   margin: 0 0 6px;
   font-size: 1.05rem;
   font-weight: 700;
-  color: #e5e7eb;
+  color: var(--lt-fg-strong, #e5e7eb);
 }
 
 .po-review-approve-panel__detail {
   margin: 0 0 12px;
   font-size: 14px;
   line-height: 1.45;
-  color: #96a0a6;
+  color: var(--lt-fg-muted, #96a0a6);
 }
 
 .po-review-approve-panel__detail strong {
-  color: #7cff6b;
+  color: var(--lt-positive, #7cff6b);
 }
 
 .po-review-approve-panel__actions {
@@ -139,25 +139,25 @@
 .po-list-feedback--success {
   border: 1px solid rgba(124, 255, 107, 0.28);
   background: rgba(124, 255, 107, 0.08);
-  color: #d8e1e7;
+  color: var(--lt-fg-strong, #d8e1e7);
 }
 
 .po-list-feedback--warning {
   border: 1px solid rgba(255, 209, 102, 0.35);
   background: rgba(255, 209, 102, 0.08);
-  color: #d8e1e7;
+  color: var(--lt-fg-strong, #d8e1e7);
 }
 
 .po-list-feedback--error {
   border: 1px solid rgba(255, 92, 119, 0.35);
   background: rgba(255, 92, 119, 0.08);
-  color: #ffb4c0;
+  color: var(--lt-negative, #ffb4c0);
 }
 
 .po-list-feedback--info {
   border: 1px solid rgba(96, 165, 250, 0.28);
   background: rgba(96, 165, 250, 0.08);
-  color: #9fd0ff;
+  color: var(--lt-info, #9fd0ff);
 }
 
 .po-list-feedback__dismiss {
@@ -168,9 +168,9 @@
   height: 28px;
   padding: 0;
   border-radius: 999px;
-  border: 1px solid #374151;
+  border: 1px solid var(--lt-border, #374151);
   background: transparent;
-  color: #96a0a6;
+  color: var(--lt-fg-muted, #96a0a6);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
@@ -180,7 +180,7 @@
   display: block;
   margin-top: 4px;
   font-size: 0.75rem;
-  color: #fbbf24;
+  color: var(--lt-warning, #fbbf24);
 }
 
 

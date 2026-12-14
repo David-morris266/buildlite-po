@@ -276,7 +276,8 @@ export default function CommercialEventDrawer({
   // development's established codes. Single-code and legacy accounts are unchanged.
   const isRecoveryCodeForm = isRecoverableDeductionForm || isRecoveryEvent;
   const requiresRecoveryCodeSelection = accountCodes.multiCode;
-  const selectableCodes = isRecoveryCodeForm ? accountCodes.codes : (accountCodes.developmentCodes || []);
+  // Recoveries use the account's own codes; other events any active, unique company code (PO, 14 Dec 2026).
+  const selectableCodes = isRecoveryCodeForm ? accountCodes.codes : ((accountCodes.variationCodes || []).length ? accountCodes.variationCodes : (accountCodes.developmentCodes || []));
   const recoveryCodeConfirmed = drawerEvent?.costCodeSelection?.provenance === 'explicit' && Boolean(drawerEvent?.costCode);
   const submissionNeedsCode = accountCodes.multiCode && !recoveryCodeConfirmed;
   const editable =
@@ -359,7 +360,7 @@ export default function CommercialEventDrawer({
     if (!open || !accountPackageId) { setAccountCodes({ multiCode: false, codes: [], developmentCodes: [], loaded: false, error: '' }); return undefined; }
     let active = true;
     getAccountCostCodes(accountPackageId)
-      .then((result) => { if (active) setAccountCodes({ multiCode: result.multiCode, codes: result.codes || [], developmentCodes: result.developmentCodes || [], loaded: true, error: '' }); })
+      .then((result) => { if (active) setAccountCodes({ multiCode: result.multiCode, codes: result.codes || [], developmentCodes: result.developmentCodes || [], variationCodes: result.variationCodes || [], loaded: true, error: '' }); })
       .catch(() => { if (active) setAccountCodes({ multiCode: false, codes: [], developmentCodes: [], loaded: true, error: 'The subcontract account cost codes could not be loaded.' }); });
     return () => { active = false; };
   }, [open, accountPackageId]);
@@ -1084,7 +1085,7 @@ export default function CommercialEventDrawer({
 
                 {requiresRecoveryCodeSelection ? (
                   <label className="po-ce-drawer__field po-ce-drawer__field--wide">
-                    <span>{isRecoveryCodeForm ? 'Recovery cost code (this subcontract account)' : 'Cost code (this development)'}</span>
+                    <span>{isRecoveryCodeForm ? 'Recovery cost code (this subcontract account)' : 'Cost code (company cost codes)'}</span>
                     <select
                       value={form.recoveryCostCode}
                       disabled={!editable}
@@ -1262,7 +1263,7 @@ export default function CommercialEventDrawer({
                     <dt>{isRecoveryEvent || isRecoverableDeductionFinancialTreatment(drawerEvent) ? 'Recovery cost code' : 'Cost code'}</dt>
                     <dd>
                       {recoveryCodeConfirmed
-                        ? ([...accountCodes.codes, ...(accountCodes.developmentCodes || [])].find((code) => code.code === drawerEvent.costCode)?.label || drawerEvent.costCode)
+                        ? ([...accountCodes.codes, ...(accountCodes.variationCodes || []), ...(accountCodes.developmentCodes || [])].find((code) => code.code === drawerEvent.costCode)?.label || drawerEvent.costCode)
                         : (
                           <span role="note">
                             {isCommercialEventEditable(drawerEvent.status)

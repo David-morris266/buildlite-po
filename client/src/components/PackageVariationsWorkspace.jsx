@@ -270,7 +270,7 @@ export default function PackageVariationsWorkspace({
           ? <label><span>Cost code{codeRequired ? '' : ' (order code by default)'}</span><select aria-label="Independent variation cost code" className="input" value={independentVariation.costCodeId} onChange={event => setIndependentVariation(value => ({ ...value, costCodeId: event.target.value }))}>
             <option value="">{codeRequired ? 'Select cost code' : `${orderCodes[0]?.costCode || 'Order code'}`}</option>
             <optgroup label="On this order">{orderCodes.map(code => <option key={code.costCodeId} value={code.costCodeId}>{code.costCode}{code.description ? ` — ${code.description}` : ''}</option>)}</optgroup>
-            <optgroup label="Other cost codes established in this development">{grouping.costCodes.filter(code => !code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{code.costCode}{code.description ? ` — ${code.description}` : ''}</option>)}</optgroup>
+            <optgroup label="Other company cost codes">{grouping.costCodes.filter(code => !code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{code.costCode}{code.description ? ` — ${code.description}` : ''}</option>)}</optgroup>
           </select></label>
           : <label><span>Package cost code</span><input aria-label="Independent variation package cost code" className="input" value={pkg?.costCode || order?.costCode || ''} readOnly /></label>}
         <label><span>Reason / assessment basis</span><textarea rows="3" aria-label="Independent variation reason" className="input" value={independentVariation.reason} onChange={event => setIndependentVariation(value => ({ ...value, reason: event.target.value }))} /></label>

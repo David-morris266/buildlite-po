@@ -244,6 +244,11 @@ describe('PaymentCertificateDetail workflow feedback', () => {
     expect(document.body.textContent).toContain('Stage 3 variation workspace');
     // PO-001 Slice 7B (Product Owner decision D): approved recoveries are included in the Draft here.
     expect(document.body.textContent).toContain('Editable recovery deductions');
+    // Approved blank-sheet design (11 Dec 2026): the certificate summary follows the variations and recoveries.
+    const statement = document.querySelector('[aria-label="Certificate summary"]');
+    expect([...statement.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Ordered works this certificate', 'Variations this certificate', 'Gross this certificate', 'Less retention', 'Net payment this certificate']);
+
+    expect(statement.textContent).not.toContain('Recoveries');
     expect(document.body.textContent).not.toContain('Existing certificate functionality will be brought into this stage in the next controlled slice.');
     expect(document.body.textContent).toContain('Subcontractor Application');
     expect(document.body.textContent).toContain('Valuation grid');

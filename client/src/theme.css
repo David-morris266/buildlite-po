@@ -43,6 +43,6 @@ th, td {
   padding: 8px;
 }
 th {
-  background: #151515;
+  background: var(--lt-surface, #151515);
   color: var(--accent);
 }

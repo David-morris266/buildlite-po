@@ -405,7 +405,7 @@ export default function PackageVariationGroups({ packageId, canCreate = false, r
           <label><span>Cost code {(group?.lines.length || 0) + index + 1}</span><select className="input" aria-label={`Line ${(group?.lines.length || 0) + index + 1} cost code`} value={line.costCodeId} onChange={e => updateLine(line.key, { costCodeId: e.target.value })}>
             <option value="">Select cost code</option>
             <optgroup label="On this order">{state.costCodes.filter(code => code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{codeLabel.get(String(code.costCodeId))}</option>)}</optgroup>
-            <optgroup label="Other cost codes established in this development">{state.costCodes.filter(code => !code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{codeLabel.get(String(code.costCodeId))}</option>)}</optgroup>
+            <optgroup label="Other company cost codes">{state.costCodes.filter(code => !code.onPackageOrder).map(code => <option key={code.costCodeId} value={code.costCodeId}>{codeLabel.get(String(code.costCodeId))}</option>)}</optgroup>
           </select></label>
           <label><span>QS forecast (blank = pending)</span><input className="input" type="number" step="0.01" aria-label={`Line ${(group?.lines.length || 0) + index + 1} QS forecast`} value={line.qsForecast} onChange={e => updateLine(line.key, { qsForecast: e.target.value })} /></label>
           <button type="button" className="po-cert-workspace__link" onClick={() => setForm(current => ({ ...current, newLines: current.newLines.filter(entry => entry.key !== line.key), proposal: null, proposalDecision: null }))}>Remove</button>

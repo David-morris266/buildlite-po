@@ -374,13 +374,15 @@ if (!isDbConfigured()) {
     }
   });
 
-  test('S6 / S8: a zero-budget development code needs governed onboarding; EFC 25,000 stays 25,000 after certifying 10,000 under PA', async () => {
+  // PO decision 14 Dec 2026: any active company code, with no development-membership prerequisite.
+  test('S6 / S8: an active company code outside the order and the development budget is accepted directly; the CVR picks it up at zero budget; EFC 25,000 stays 25,000 after certifying 10,000 under PA', async () => {
     const fixture = await groundworks();
-    const refused = await vaCreate(fixture.packageId, { description: 'Attenuation tank', qsForecast: 25000, costCodeId: await codeId('5590') });
-    assert.equal(refused.status, 409);
-    assert.match(refused.body.message, /5590 is not yet part of this development\. Add it to the development's CVR cost codes/);
-    assert.equal((await counts(fixture.packageId)).items, 0, 'nothing saved');
-    await onboardCode(fixture.development.id, '5590');
+    const establishment = async () => Number((await pool.query("SELECT (SELECT COUNT(*) FROM development_budget_event_lines WHERE client_id=$1 AND development_id=$2 AND cost_code_id=$3)+(SELECT COUNT(*) FROM cvr_cost_code_inputs i JOIN cvr_periods p ON p.id=i.period_id WHERE i.client_id=$1 AND p.development_id=$2 AND lower(i.cost_code_key)='5590') n", [clientId, fixture.development.id, await codeId('5590')])).rows[0].n);
+    assert.equal(await establishment(), 0, '5590 is outside the development: no budget line and no CVR membership');
+    const withoutTank = Object.fromEntries(Object.entries(BUDGET_BY_CODE).filter(([code]) => code !== '5590'));
+    const groupingCodes = (await groupList(fixture.packageId)).costCodes;
+    assert.ok(groupingCodes.some((code) => code.costCode === '5590' && !code.onPackageOrder), 'offered among the other company cost codes');
+    assert.ok(groupingCodes.findIndex((code) => !code.onPackageOrder) > groupingCodes.findLastIndex((code) => code.onPackageOrder), 'package order codes listed first');
 
     const roads = await vaCreate(fixture.packageId, { description: 'Extra road widening', qsForecast: 12000, costCodeId: await codeId('5510') });
     const sewers = await vaCreate(fixture.packageId, { description: 'Sewer diversion', qsForecast: 8500, costCodeId: await codeId('5520') });
@@ -388,9 +390,13 @@ if (!isDbConfigured()) {
     assert.equal(tank.status, 201, JSON.stringify(tank.body));
     assert.equal(tank.body.item.reference, 'VA-0003');
     assert.equal(tank.body.item.costCode, '5590');
+    assert.equal(tank.body.item.costCodeId, await codeId('5590'), 'canonical identity kept');
     assert.ok(roads.body.item && sewers.body.item);
+    assert.equal(await establishment(), 0, 'no budget or CVR membership is created by the variation');
 
-    const p02 = await cvr(fixture.development);
+    const p02 = await cvr(fixture.development, { budgets: withoutTank });
+    assert.ok(p02['5590'], 'the unbudgeted code has its own CVR row');
+    assert.ok([null, 0].includes(p02['5590'].originalBudget), 'with no budget recorded for it');
     assert.deepEqual(efc(p02, ['5590']), expectedFor('S6').efc);
     const total = Object.values(p02).reduce((sum, row) => sum + Math.round(row.finalForecast * 100), 0) / 100;
     assert.equal(total, expectedFor('S8').p02);
@@ -406,8 +412,9 @@ if (!isDbConfigured()) {
     await approveWithAuthority(fixture.packageId, cert.id, [{ assessmentId: assessment.id, newCommercialAuthority: 10000, exceptionalAuthorityDecision: 'approve', exceptionalAuthorityReason: 'Verified tank base; instruction outstanding', basis: 'Current', supportUsages: [] }]);
     const projection = await require('../services/variationAccountAuthorityRepository').getProjection(clientId, tank.body.item.id, auth());
     assert.equal(projection.effectivePaymentAuthority, 10000);
-    const after = await cvr(fixture.development);
+    const after = await cvr(fixture.development, { budgets: withoutTank });
     assert.deepEqual(efc(after, ['5590']), expectedFor('S6').efcAfterCertifying10000);
+    assert.equal(await establishment(), 0, 'certification does not create budget or membership either');
     assert.equal(after['5590'].certified, 10000);
 
     // The locked certificate attributes the VA assessment to 5590 from item-level evidence.
@@ -598,14 +605,14 @@ if (!isDbConfigured()) {
   test('S26: any failure rolls the whole group save back; stale and concurrent saves are refused', async () => {
     const fixture = await groundworks();
     const empty = await counts(fixture.packageId);
-    // Second line on a code outside the development: nothing at all is saved.
+    // Second line on a code that is not a Company Cost Code of this tenant: nothing at all is saved.
     const onboarding = await groupSave({
-      packageId: fixture.packageId, description: 'CV with an un-onboarded code', reason: 'QS assessment',
-      lines: [{ key: 'roads', costCodeId: await codeId('5510'), qsForecast: 6500 }, { key: 'tank', costCodeId: await codeId('5590'), qsForecast: 1000 }],
+      packageId: fixture.packageId, description: 'CV with an unknown code', reason: 'QS assessment',
+      lines: [{ key: 'roads', costCodeId: await codeId('5510'), qsForecast: 6500 }, { key: 'tank', costCodeId: randomUUID(), qsForecast: 1000 }],
       claim: { contractorClaim: 7500 }, allocation: { basis: 'contractor_breakdown', lines: [{ ref: 'new:roads', value: 6500 }, { ref: 'new:tank', value: 1000 }] },
     });
-    assert.equal(onboarding.status, 409);
-    assert.equal(onboarding.body.code, 'cost-code-onboarding-required');
+    assert.equal(onboarding.status, 400);
+    assert.equal(onboarding.body.code, 'cost-code-unknown');
     assert.deepEqual(await counts(fixture.packageId), empty, 'no partial group, line, claim, allocation, receipt or consumed reference');
 
     // Unreconciled allocation.
@@ -686,12 +693,80 @@ if (!isDbConfigured()) {
       allocation: { claimId: group.currentClaim.id, basis: 'qs_allocation', reason: 'Per contractor breakdown sheet', lines: [{ ref: group.lines[0].id, value: 6500 }, { ref: group.lines[1].id, value: 12000 }] } });
     assert.equal(manual.status, 200, JSON.stringify(manual.body));
     assert.equal((await counts(fixture.packageId)).assessments, 0);
-    // A zero assessment requires an explicit rejection/no-draw decision (existing semantics).
+    // A nil release is recorded as "no current draw" (approved two-section account); a rejection stays an explicit, reasoned decision.
     const cert = await draftCertificate(fixture.packageId);
-    const blankZero = await groupSave({ packageId: fixture.packageId, groupId: group.id, expectedVersion: manual.body.groupVersion, certificateId: cert.id, assessments: [{ ref: group.lines[0].id, currentAssessment: 0, basis: 'Nothing due' }] });
-    assert.equal(blankZero.status, 400);
-    const rejected = await groupSave({ packageId: fixture.packageId, groupId: group.id, expectedVersion: manual.body.groupVersion, certificateId: cert.id, assessments: [{ ref: group.lines[0].id, currentAssessment: 0, decision: 'rejected', basis: 'Not instructed' }] });
+    const blankZero = await groupSave({ packageId: fixture.packageId, groupId: group.id, expectedVersion: manual.body.groupVersion, certificateId: cert.id, assessments: [{ ref: group.lines[0].id, currentAssessment: 0 }] });
+    assert.equal(blankZero.status, 200, JSON.stringify(blankZero.body));
+    assert.equal((await pool.query('SELECT assessment_decision d FROM package_variation_account_certificate_assessments WHERE id=$1', [blankZero.body.assessments[0].assessmentId])).rows[0].d, 'no_current_draw');
+    const unexplainedRejection = await groupSave({ packageId: fixture.packageId, groupId: group.id, expectedVersion: blankZero.body.groupVersion, certificateId: cert.id, assessments: [{ ref: group.lines[0].id, currentAssessment: 0, decision: 'rejected' }] });
+    assert.equal(unexplainedRejection.status, 400, JSON.stringify(unexplainedRejection.body));
+    const rejected = await groupSave({ packageId: fixture.packageId, groupId: group.id, expectedVersion: blankZero.body.groupVersion, certificateId: cert.id, assessments: [{ ref: group.lines[0].id, currentAssessment: 0, decision: 'rejected', basis: 'Not instructed' }] });
     assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+  });
+
+  // Approved two-section variation account (Product Owner, 11 Dec 2026): unformalised expenditure is
+  // released only against an established QS assessed value, recorded with the certification through
+  // forecast history; the valuation reason belongs to an assessed value that differs from the claim;
+  // a routine partial release needs no reason; negative adjustments still do. Grouped and register saves alike.
+  test('Two-section account (11 Dec 2026): assessed value before release, valuation reason, routine releases without reasons, nothing saved on refusal', async () => {
+    const fixture = await groundworks();
+    const cert = await draftCertificate(fixture.packageId);
+    const before = await counts(fixture.packageId);
+    const codeIdSync = { a: await codeId('5510'), b: await codeId('5530') };
+    const body = (extra) => ({ packageId: fixture.packageId, description: 'Prelims additions', contractorReference: 'SI4', reason: 'Contractor breakdown',
+      lines: [{ key: 'a', costCodeId: codeIdSync.a }, { key: 'b', costCodeId: codeIdSync.b }],
+      claim: { contractorClaim: 4000, certificateId: cert.id }, allocation: { basis: 'contractor_breakdown', lines: [{ ref: 'new:a', value: 1500 }, { ref: 'new:b', value: 2500 }] },
+      certificateId: cert.id, assessments: [{ ref: 'new:a', currentAssessment: 1500 }, { ref: 'new:b', currentAssessment: 1000 }], ...extra });
+    const unvalued = await groupSave(body({}));
+    assert.equal(unvalued.status, 400, JSON.stringify(unvalued.body));
+    assert.match(unvalued.body.error || unvalued.body.message || '', /Assess line 1 \(VA-\d+\)'s overall value before releasing payment against it\. Nothing has been saved\./);
+    assert.deepEqual(await counts(fixture.packageId), before, 'nothing is saved');
+    const valuations = (basis) => [{ ref: 'new:a', contractorValue: 1500, qsAssessedValue: 1500 }, { ref: 'new:b', contractorValue: 2500, qsAssessedValue: 2000, basis }];
+    const unexplained = await groupSave(body({ valuations: valuations('') }));
+    assert.equal(unexplained.status, 400, JSON.stringify(unexplained.body));
+    assert.match(unexplained.body.error || unexplained.body.message || '', /Record a reason for line 2 \(VA-\d+\)'s assessed value: the assessed value differs from the contractor’s claim\. Nothing has been saved\./);
+    assert.deepEqual(await counts(fixture.packageId), before, 'nothing is saved');
+    // Line 2 releases 1,000 of its 2,000 assessed value: a routine partial release, no certification reason.
+    const saved = await groupSave(body({ valuations: valuations('Scaffold part complete') }));
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+    const lineA = saved.body.lines.find((line) => line.ref === 'new:a').variationAccountItemId;
+    const lineB = saved.body.lines.find((line) => line.ref === 'new:b').variationAccountItemId;
+    const history = (await pool.query('SELECT variation_account_item_id id, new_qs_forecast v, reason FROM package_variation_account_forecast_history WHERE variation_account_item_id=ANY($1::uuid[]) ORDER BY created_at', [[lineA, lineB]])).rows;
+    assert.deepEqual(history.map((row) => [row.id === lineA ? 'a' : 'b', Number(row.v), row.reason]).sort(), [['a', 1500, 'Agreed as claimed'], ['b', 2000, 'Scaffold part complete']]);
+    const contractor = (await pool.query('SELECT id, current_contractor_value v, forecast_status s FROM package_variation_account_items WHERE id=ANY($1::uuid[])', [[lineA, lineB]])).rows;
+    assert.deepEqual(contractor.map((row) => [row.id === lineA ? 'a' : 'b', Number(row.v), row.s]).sort(), [['a', 1500, 'assessed'], ['b', 2500, 'assessed']]);
+    // Certifying above the assessed value is still refused by the existing ceiling.
+    const over = await groupSave({ packageId: fixture.packageId, groupId: saved.body.groupId, expectedVersion: saved.body.groupVersion, certificateId: cert.id, assessments: [{ ref: lineB, currentAssessment: 2100 }] });
+    assert.equal(over.status, 409, JSON.stringify(over.body));
+    assert.match(over.body.error || over.body.message || '', /exceeds the current assessed QS Forecast/);
+    // A deliberate negative adjustment still needs a reason.
+    const negative = await groupSave({ packageId: fixture.packageId, groupId: saved.body.groupId, expectedVersion: saved.body.groupVersion, certificateId: cert.id, assessments: [{ ref: lineA, currentAssessment: -100 }] });
+    assert.equal(negative.status, 400, JSON.stringify(negative.body));
+    assert.match(negative.body.error || negative.body.message || '', /it reduces the amount previously certified/);
+
+    // Register (single-code) save: the same rules.
+    const app1 = await application(fixture.packageId, cert.id);
+    let register = await request(vaApp()).get(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`);
+    const single = (extra) => request(vaApp()).post(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`).send({ requestId: randomUUID(), applicationId: app1.id, expectedToken: register.body.baseToken, description: 'Labourer', contractorReference: 'SI2', claimToDate: 600, contractorValue: 600, costCodeId: codeIdSync.a, ...extra });
+    const noValue = await single({ thisCertificate: 300 });
+    assert.equal(noValue.status, 400, JSON.stringify(noValue.body));
+    assert.match(noValue.body.error || noValue.body.message || '', /overall value before releasing payment/);
+    const noReason = await single({ thisCertificate: 300, qsAssessedValue: 300 });
+    assert.equal(noReason.status, 400, JSON.stringify(noReason.body));
+    assert.match(noReason.body.error || noReason.body.message || '', /assessed value: the assessed value differs from the contractor’s claim/);
+    const withReason = await single({ thisCertificate: 300, qsAssessedValue: 300, valuationBasis: 'Only one day to be paid - No formal instruction given' });
+    assert.ok([200, 201].includes(withReason.status), JSON.stringify(withReason.body));
+    register = await request(vaApp()).get(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`);
+    const row = register.body.rows.find((r) => r.variationAccountItemId === withReason.body.variationAccountItemId);
+    assert.equal(row.costCodeId, codeIdSync.a, 'the register row carries its cost code');
+    assert.equal(row.section, 'application');
+    assert.equal(row.qsForecast, 300);
+    assert.equal(row.contractorValue ?? row.contractorPosition ?? 600, 600);
+    assert.equal(row.valuationBasis, 'Only one day to be paid - No formal instruction given');
+    assert.equal(row.assessment.currentAssessment, 300);
+    // A revised application with the release unchanged is routine: no certification reason.
+    const carriedSingle = await request(vaApp()).post(`/api/packages/${fixture.packageId}/certificates/${cert.id}/cumulative-variations`).send({ requestId: randomUUID(), applicationId: app1.id, variationAccountItemId: row.variationAccountItemId, expectedToken: row.token, description: row.description, claimToDate: 450, claimAmendmentReason: 'Revised application', thisCertificate: 300 });
+    assert.equal(carriedSingle.status, 200, JSON.stringify(carriedSingle.body));
   });
 
   // ------------------------------------------------------------------ S27
@@ -1999,7 +2074,7 @@ if (!isDbConfigured()) {
     await setActivation(true);
   });
 
-  test('Slice 7B PO decisions B/C: submission and approval need governed attribution on a multi-code account; non-recovery events use development codes; single-code is unchanged', async () => {
+  test('Slice 7B PO decisions B/C: submission and approval need governed attribution on a multi-code account; non-recovery events use any active company code; single-code is unchanged', async () => {
     const fixture = await groundworks();
     const submit = (event) => request(app).post(`/api/commercial-events/${event.id}/submit`).send({});
     const contractChange = (body = {}) => request(app).post('/api/commercial-events').send({ developmentId: fixture.development.id, packageId: fixture.orderKey, eventType: 'variation', category: 'design', responsibility: 'employer', description: 'Instructed change', value: 4000, financialTreatment: 'contractAmendment', ...body });
@@ -2013,14 +2088,19 @@ if (!isDbConfigured()) {
     assert.equal(refused.status, 409, JSON.stringify(refused.body));
     assert.equal(refused.body.code, 'commercial-event-cost-code-required');
     assert.match(refused.body.message, /select the development cost code it belongs to/);
-    // A code not established in the development is refused on create and edit (Slice 7A rule).
+    // PO decision 14 Dec 2026: an active company code outside the development is accepted on create and
+    // edit with no onboarding (superseding the Slice 7A rule) — not the narrower recovery account rule.
     const outside = await contractChange({ selectCostCode: '5590' });
-    assert.equal(outside.status, 409, JSON.stringify(outside.body));
-    assert.equal(outside.body.code, 'commercial-event-cost-code-not-established');
-    const outsideEdit = await cePut(uncoded.body, { selectCostCode: '5590' });
-    assert.equal(outsideEdit.status, 409, JSON.stringify(outsideEdit.body));
-    // Any development-established code is accepted — not the narrower recovery account rule.
-    await onboardCode(fixture.development.id, '5590');
+    assert.equal(outside.status, 201, JSON.stringify(outside.body));
+    const ceAccount = await request(app).get(`/api/packages/${fixture.packageId}/account-cost-codes`);
+    assert.ok(ceAccount.body.variationCodes.some((code) => code.code === '5590' && !code.orderLine), 'offered with the other company cost codes');
+    assert.ok(!ceAccount.body.codes.some((code) => code.code === '5590'), 'recovery codes stay the account codes');
+    // An inactive code is still refused, and nothing is saved.
+    const inactive = (await pool.query("INSERT INTO cost_codes (client_id, code, description, is_active) VALUES ($1, $2, 'Retired code', false) RETURNING id", [clientId, `IX${Date.now()}`])).rows[0];
+    const retired = await cePut(uncoded.body, { selectCostCode: (await pool.query('SELECT code FROM cost_codes WHERE id=$1', [inactive.id])).rows[0].code });
+    await pool.query('DELETE FROM cost_codes WHERE id=$1', [inactive.id]);
+    assert.equal(retired.status, 400, JSON.stringify(retired.body));
+    assert.match(retired.body.message, /is not an active cost code/);
     const established = await cePut(uncoded.body, { selectCostCode: label('5590') });
     assert.equal(established.status, 200, JSON.stringify(established.body));
     assert.deepEqual([established.body.costCodeSelection.provenance, established.body.costCodeSelection.costCodeKey], ['explicit', '5590']);
@@ -2040,9 +2120,11 @@ if (!isDbConfigured()) {
     const approved = await request(app).post(`/api/commercial-events/${submitted.body.id}/approve`).send({});
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
 
-    // Account-cost-codes exposes the development codes for the non-recovery picker.
+    // The non-recovery picker offers every active company code; approving an event on 5590 never
+    // silently adds 5590 to the development's established codes (no budget or CVR membership).
     const account = await request(app).get(`/api/packages/${fixture.packageId}/account-cost-codes`);
-    assert.ok(account.body.developmentCodes.some((code) => code.code === '5590'));
+    assert.ok(account.body.variationCodes.some((code) => code.code === '5590'));
+    assert.ok(!account.body.developmentCodes.some((code) => code.code === '5590'));
 
     // Single-code contractual account: unchanged — the order code is used and submission needs no selection.
     const single = await approvePo(draftPo({ development: fixture.development, supplierId: await createSupplier(), lines: [{ costCode: label('5510'), amount: 20000, description: 'Kerbs' }] }));

@@ -5,6 +5,7 @@ const path = require("path");
 const { randomUUID } = require("crypto");
 const { pool, isDbConfigured } = require("../db");
 const { prepareIntegrationTestDatabase } = require("./integrationTestSetup");
+const { applyLegacyMigrations, snapshotDatabaseGuards, restoreDatabaseGuards, withTriggersDisabled } = require("./helpers/databaseGuardIsolation");
 const repository = require("../services/variationOrderRepository");
 
 const sql = (name) => fs.readFileSync(path.join(__dirname, "..", "migrations", name), "utf8");
@@ -16,6 +17,7 @@ let ceA;
 let ceB;
 let workflowCe;
 let migrationFixture;
+let guards;
 
 async function seedMixedLegacyMigrationFixture() {
   const client = (await pool.query(
@@ -108,15 +110,15 @@ function body(seed, overrides = {}) {
 test.before(async () => {
   if (!isDbConfigured()) return;
   await prepareIntegrationTestDatabase(pool);
+  guards = await snapshotDatabaseGuards(pool);
   for (const name of ["004_developments.sql", "005_packages.sql", "006_commercial_events.sql", "021_commercial_event_expected_liability.sql", "023_variation_orders.sql", "024_variation_order_normal_source.sql", "025_variation_order_line_ce_allocations.sql"]) {
-    await pool.query(sql(name));
+    await applyLegacyMigrations(pool, [name]);
   }
   if (!(await pool.query("SELECT 1 FROM information_schema.tables WHERE table_name='package_variation_account_items'")).rowCount) {
-    await pool.query(sql("033_package_variation_account.sql"));
+    await applyLegacyMigrations(pool, ["033_package_variation_account.sql"]);
   }
   if (!(await pool.query("SELECT 1 FROM information_schema.tables WHERE table_name='package_variation_account_authority_allocations'")).rowCount) {
-    await pool.query(sql("036_variation_account_authority_allocations.sql"));
-    await pool.query(sql("037_variation_account_substitution_corrections.sql"));
+    await applyLegacyMigrations(pool, ["036_variation_account_authority_allocations.sql", "037_variation_account_substitution_corrections.sql"]);
   }
   migrationFixture = await seedMixedLegacyMigrationFixture();
   await pool.query(sql("062_variation_order_line_cost_code_authority.sql"));
@@ -183,20 +185,20 @@ test("Migration 062 resolves exact historic lines while preserving an unresolved
 });
 
 test.after(async () => {
-  if (isDbConfigured() && clients.length) {
-    for (const table of ['package_variation_account_authority_audit','package_variation_account_authority_substitutions','package_variation_account_authority_allocations','package_variation_account_items']) {
-      await pool.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
+  try {
+    if (isDbConfigured() && clients.length) {
+      await withTriggersDisabled(pool, ['package_variation_account_authority_audit','package_variation_account_authority_substitutions','package_variation_account_authority_allocations','package_variation_account_items'], async (db) => {
+        await db.query("DELETE FROM package_variation_account_authority_audit WHERE client_id=ANY($1::uuid[])", [clients]);
+        await db.query("DELETE FROM package_variation_account_authority_substitutions WHERE client_id=ANY($1::uuid[])", [clients]);
+        await db.query("DELETE FROM package_variation_account_authority_allocations WHERE client_id=ANY($1::uuid[])", [clients]);
+        await db.query("DELETE FROM package_variation_account_items WHERE client_id=ANY($1::uuid[])", [clients]);
+        await db.query("DELETE FROM purchase_orders WHERE client_id=ANY($1::uuid[])", [clients]);
+        await db.query("DELETE FROM clients WHERE id=ANY($1::uuid[])", [clients]);
+        if (users.length) await db.query("DELETE FROM buildlite_users WHERE id=ANY($1::uuid[])", [users]);
+      });
     }
-    await pool.query("DELETE FROM package_variation_account_authority_audit WHERE client_id=ANY($1::uuid[])", [clients]);
-    await pool.query("DELETE FROM package_variation_account_authority_substitutions WHERE client_id=ANY($1::uuid[])", [clients]);
-    await pool.query("DELETE FROM package_variation_account_authority_allocations WHERE client_id=ANY($1::uuid[])", [clients]);
-    await pool.query("DELETE FROM package_variation_account_items WHERE client_id=ANY($1::uuid[])", [clients]);
-    await pool.query("DELETE FROM purchase_orders WHERE client_id=ANY($1::uuid[])", [clients]);
-    await pool.query("DELETE FROM clients WHERE id=ANY($1::uuid[])", [clients]);
-    if (users.length) await pool.query("DELETE FROM buildlite_users WHERE id=ANY($1::uuid[])", [users]);
-    for (const table of ['package_variation_account_authority_audit','package_variation_account_authority_substitutions','package_variation_account_authority_allocations','package_variation_account_items']) {
-      await pool.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
-    }
+  } finally {
+    await restoreDatabaseGuards(pool, guards);
   }
 });
 

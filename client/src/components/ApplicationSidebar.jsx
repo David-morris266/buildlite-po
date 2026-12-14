@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useBuildLitePrincipal } from '../auth/BuildLiteAuthProvider';
 import { useOptionalUnsavedChanges } from '../navigation/UnsavedChangesContext.js';
+import ThemeToggle from '../theme/ThemeToggle';
 
 const NAVIGATION_ITEMS = [
   { id: 'home', label: 'Home', icon: '\u2302' },
@@ -68,6 +69,7 @@ export default function ApplicationSidebar({ activeTab, collapsed, open, onTab, 
       <nav className="app-sidebar__nav">
         {visibleItems.map(item => <button key={item.id} type="button" className={`app-sidebar__item${activeTab === item.id ? ' app-sidebar__item--active' : ''}`} aria-label={item.label} aria-current={activeTab === item.id ? 'page' : undefined} title={collapsed ? item.label : undefined} onClick={() => selectTab(item.id)}><span className="app-sidebar__icon" aria-hidden="true">{item.icon}</span><span className="app-sidebar__label">{item.label}</span></button>)}
       </nav>
+      <ThemeToggle collapsed={collapsed} />
     </aside>
   </>;
 }

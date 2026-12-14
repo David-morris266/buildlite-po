@@ -3,12 +3,14 @@
 // PO-001 Slice 6: governed canonical cost-code attribution for Variation Account allocation lines
 // and payment-discovered items on contractual packages (design addendum §2, §11).
 //
-// A code is available to a variation when it is an ACTIVE Cost Code Master record of the tenant
-// AND it is already part of the development: a frozen financial order-line code of this package,
-// a line of the development's budget authority, or a CVR cost-code member of the development.
-// Zero-budget codes qualify through CVR membership. A code outside the development is never
-// silently admitted: the QS is directed to the governed onboarding route (CVR cost-code
-// membership). The package display code is never a substitute for a selection.
+// Product Owner decision (14 December 2026, consistent with the 7 December procurement decision):
+// the company cost-code master is the authority. A variation may use any ACTIVE, UNIQUE Cost Code
+// Master record of the tenant, including a code outside the original subcontract scope and outside
+// the development budget, with no budget, CVR membership or onboarding prerequisite (this supersedes
+// the Slice 6 development-membership rule). Expenditure on an unbudgeted code reaches the CVR through
+// its existing union of cost-code sources (zero original budget); nothing is written to the budget.
+// The basis records why the code is known to the development, as evidence only. The package display
+// code is never a substitute for a selection.
 
 const { normaliseCostCodeKey } = require('./cvrCloseFormulas');
 const { loadPackageContractLines } = require('./matrixReconciliationRepository');
@@ -50,11 +52,11 @@ async function resolveGovernedCode(db, { clientId, pkg, costCodeId, orderCodes =
   if ([...codes.values()].some((entry) => entry.costCodeKey === key)) {
     return fail(409, `Cost code ${row.code} on this package's order lines carries a different canonical record. Resolve the duplicate in Company Cost Codes.`, 'cost-code-identity-conflict');
   }
+  // The CVR attributes by code key, so a key shared by several active records is ambiguous (as for orders).
+  const sharing = (await db.query('SELECT id, code FROM cost_codes WHERE client_id=$1 AND is_active=true AND id<>$2', [clientId, row.id])).rows.filter((other) => normaliseCostCodeKey(other.code) === key);
+  if (sharing.length) return fail(409, `Cost code ${row.code} matches more than one active Company Cost Code. Resolve the duplicate in Company Cost Codes before attributing a variation to it. Nothing has been saved.`, 'cost-code-ambiguous');
   const membership = await developmentMembership(db, clientId, pkg.development_id, row);
-  if (!membership) {
-    return fail(409, `Cost code ${row.code} is not yet part of this development. Add it to the development's CVR cost codes (governed onboarding), then attribute the variation to it. Nothing has been saved.`, 'cost-code-onboarding-required');
-  }
-  return { ok: true, costCodeId: row.id, costCode: row.code, costCodeKey: key, description: row.description, basis: membership };
+  return { ok: true, costCodeId: row.id, costCode: row.code, costCodeKey: key, description: row.description, basis: membership || 'company_cost_code' };
 }
 
 // Attribution for a single new Variation Account item or payment-discovered item.
@@ -78,22 +80,19 @@ async function attributionForNewItem(db, { clientId, pkg, costCodeId }) {
   return resolveGovernedCode(db, { clientId, pkg, costCodeId, orderCodes: codes });
 }
 
-// Codes a QS may select for a package's variations (for the picker). Read-only.
+// Codes a QS may select for a package's variations (for the picker). Read-only. Every active, unique
+// Company Cost Code of the tenant, this package's order codes first, each with its description.
 async function availableCodes(db, clientId, pkg) {
   if (pkg.identity_basis !== 'contract') return [];
   const codes = await packageOrderCodes(db, clientId, pkg.id);
-  const { rows } = await db.query(`
-    SELECT DISTINCT c.id, c.code, COALESCE(c.description, c.element, '') description
-      FROM cost_codes c
-     WHERE c.client_id=$1 AND c.is_active=true AND (
-       c.id = ANY($3::uuid[])
-       OR EXISTS (SELECT 1 FROM development_budget_event_lines l WHERE l.client_id=c.client_id AND l.development_id=$2 AND l.cost_code_id=c.id)
-       OR EXISTS (SELECT 1 FROM cvr_cost_code_inputs i JOIN cvr_periods p ON p.id=i.period_id AND p.client_id=i.client_id
-                   WHERE i.client_id=c.client_id AND p.development_id=$2
-                     AND lower(regexp_replace(i.cost_code_key,'\\s','','g'))=lower(regexp_replace(c.code,'\\s','','g'))))
-     ORDER BY c.code`, [clientId, pkg.development_id, [...codes.values()].map((entry) => entry.costCodeId).filter(Boolean)]);
+  const { rows } = await db.query(`SELECT id, code, COALESCE(NULLIF(description,''), NULLIF(element,''), NULLIF(sub_heading,''), '') description, trade
+      FROM cost_codes WHERE client_id=$1 AND is_active=true`, [clientId]);
   const orderIds = new Set([...codes.values()].map((entry) => String(entry.costCodeId)));
-  return rows.map((row) => ({ costCodeId: row.id, costCode: row.code, description: row.description, onPackageOrder: orderIds.has(String(row.id)) }));
+  const perKey = new Map();
+  for (const row of rows) { const key = normaliseCostCodeKey(row.code); perKey.set(key, (perKey.get(key) || 0) + 1); }
+  return rows.filter((row) => orderIds.has(String(row.id)) || perKey.get(normaliseCostCodeKey(row.code)) === 1)
+    .map((row) => ({ costCodeId: row.id, costCode: row.code, description: [row.trade, row.description].map(text).filter(Boolean).join(' — '), onPackageOrder: orderIds.has(String(row.id)) }))
+    .sort((a, b) => (Number(b.onPackageOrder) - Number(a.onPackageOrder)) || a.costCode.localeCompare(b.costCode, 'en', { numeric: true }));
 }
 
 // PO-001 Slice 6 correction (Codex P1): linking a Commercial Event to a variation or a

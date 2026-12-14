@@ -1273,9 +1273,14 @@ async function cumulativeFixture(label){
 test('Phase 2B transaction creates one pending VA, claim and agreed assessment; replay, conflict and rejection retain evidence',async t=>{
  if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CUMULATIVE-CREATE');
  let state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);
- const input={requestId:randomUUID(),applicationId:app.id,expectedToken:state.baseToken,description:'New dayworks, no CE or VO',claimToDate:2000,assessmentToDate:2000};
+ const input={requestId:randomUUID(),applicationId:app.id,expectedToken:state.baseToken,description:'New dayworks, no CE or VO',claimToDate:2000,assessmentToDate:2000,qsAssessedValue:2000};
+ // Approved two-section account (11 Dec 2026): unformalised expenditure is released only against an
+ // established QS assessed value, recorded in the same transaction through forecast history.
+ const ungated=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,requestId:randomUUID(),qsAssessedValue:undefined},auth);assert.equal(ungated.status,400);assert.match(ungated.message,/Assess VA-\d+'s overall value before releasing payment/);
+ assert.equal((await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows.length,0,'the refused release rolls back the new variation and claim');
  const results=await Promise.all([service.save(f.ids.client,f.ids.package,f.ids.certificate,input,auth),service.save(f.ids.client,f.ids.package,f.ids.certificate,input,auth)]);assert.ok(results.every(r=>r.ok),JSON.stringify(results));assert.equal(results.filter(r=>r.replayed).length,1);
- state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.equal(state.rows.length,1);const row=state.rows[0];assert.equal(row.forecastStatus,'pending');assert.equal(row.qsForecast,null);assert.equal(row.assessment.currentAssessment,2000);assert.equal(row.assessment.basis,'Agreed cumulative application assessment');
+ state=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth);assert.equal(state.rows.length,1);const row=state.rows[0];assert.equal(row.forecastStatus,'assessed');assert.equal(row.qsForecast,2000);assert.equal(row.valuationBasis,'Agreed as claimed');assert.equal(row.section,'application');assert.equal(row.assessment.currentAssessment,2000);
+ assert.equal(Number((await pool.query('SELECT count(*) n FROM package_variation_account_forecast_history WHERE client_id=$1 AND variation_account_item_id=$2',[f.ids.client,row.variationAccountItemId])).rows[0].n),1,'one forecast history record, even with a concurrent replay');assert.equal(row.assessment.basis,'Agreed cumulative application assessment');
  assert.equal(Number((await pool.query('SELECT count(*) n FROM subcontract_payment_applications WHERE client_id=$1',[f.ids.client])).rows[0].n),1,'Stage 1 remains one overall application');
  const changed=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,description:'Different payload'},auth);assert.equal(changed.status,409);
  const stale=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,requestId:randomUUID(),variationAccountItemId:row.variationAccountItemId,expectedToken:state.baseToken},auth);assert.equal(stale.status,409);
@@ -1358,7 +1363,7 @@ test('Phase 2B rejection at cumulative zero creates a signed correction and reti
 
 test('Phase 2B recovery: committed request replay is authoritative, rechecks grants, and identical descriptions can be genuinely new',async t=>{
  if(!isDbConfigured())return t.skip();const {f,auth,app,service}=await cumulativeFixture('CUMULATIVE-RECOVERY');
- const initial=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth),request={requestId:randomUUID(),applicationId:app.id,expectedToken:initial.baseToken,description:'Same description is not identity',claimToDate:100,assessmentToDate:100};
+ const initial=await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth),request={requestId:randomUUID(),applicationId:app.id,expectedToken:initial.baseToken,description:'Same description is not identity',claimToDate:100,assessmentToDate:100,qsAssessedValue:100};
  const committed=await service.save(f.ids.client,f.ids.package,f.ids.certificate,request,auth);assert.equal(committed.ok,true,committed.message);
  // Model a committed response discarded by a gateway. A later independent HTTP
  // request carries exactly the original UUID/payload, not newly generated input.
@@ -1368,7 +1373,7 @@ test('Phase 2B recovery: committed request replay is authoritative, rechecks gra
  await assert.rejects(service.save(f.ids.client,f.ids.package,f.ids.certificate,request,{...auth,permissions:[PERMISSIONS.VARIATION_ACCOUNT_VIEW]}),{status:403});
  const revoked=await service.save(f.ids.client,f.ids.package,f.ids.certificate,request,{...auth,permissions:[PERMISSIONS.VARIATION_ACCOUNT_VIEW,PERMISSIONS.VARIATION_ACCOUNT_CREATE]});assert.equal(revoked.status,403);
  assert.equal(Number((await pool.query('SELECT count(*) n FROM subcontract_payment_application_variation_audit WHERE client_id=$1',[f.ids.client])).rows[0].n),audits);
- const existing=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0],revision={...request,requestId:randomUUID(),variationAccountItemId:existing.variationAccountItemId,expectedToken:existing.token,claimToDate:200,assessmentToDate:200,reconcileContractorPosition:true,claimAmendmentReason:'Revised contractor claim evidence'};
+ const existing=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0],revision={...request,requestId:randomUUID(),variationAccountItemId:existing.variationAccountItemId,expectedToken:existing.token,claimToDate:200,assessmentToDate:200,qsAssessedValue:200,reconcileContractorPosition:true,claimAmendmentReason:'Revised contractor claim evidence'};
  assert.equal((await service.save(f.ids.client,f.ids.package,f.ids.certificate,revision,auth)).ok,true);
  const replayWithoutClaimGrant=await service.save(f.ids.client,f.ids.package,f.ids.certificate,revision,{...auth,permissions:auth.permissions.filter(key=>key!==PERMISSIONS.VARIATION_ACCOUNT_CREATE)});
  assert.equal(replayWithoutClaimGrant.status,403,'Replay must check the original claim mutation grant even though this row now has matching saved claim evidence');
@@ -1384,8 +1389,9 @@ test('Phase 2B claim-only revision never turns previous certification into a fre
  const input={requestId:randomUUID(),applicationId:app.application.id,variationAccountItemId:a.va,expectedToken:row.token,claimToDate:8000};
  const result=await service.save(f.ids.client,f.ids.package,f.ids.certificate,input,auth);assert.equal(result.ok,true,result.message);assert.equal(result.assessment,null);
  row=(await service.read(f.ids.client,f.ids.package,f.ids.certificate,auth)).rows[0];assert.equal(row.claimToDate,8000);assert.equal(row.previousCertified,5000);assert.equal(row.assessment,null);assert.equal(row.assessmentToDate,null);
- const implicit=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,requestId:randomUUID(),expectedToken:row.token,assessmentToDate:5000},auth);assert.equal(implicit.status,400,'Different claim/no-draw is a deliberate material decision needing a reason');
- const deliberate=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,requestId:randomUUID(),expectedToken:row.token,assessmentToDate:5000,decision:'no_current_draw',basis:'Further claimed work not yet evidenced'},auth);assert.equal(deliberate.ok,true,deliberate.message);assert.equal(deliberate.assessment.currentAssessment,0);
+ const implicit=await service.save(f.ids.client,f.ids.package,f.ids.certificate,{...input,requestId:randomUUID(),expectedToken:row.token,assessmentToDate:5000},auth);
+ // Product Owner decision 5 (11 Dec 2026): nil this certificate against a larger claim is routine and needs no reason.
+ assert.equal(implicit.ok,true,implicit.message);assert.equal(implicit.assessment.currentAssessment,0);assert.equal(implicit.assessment.decision,'no_current_draw');
 });
 
 test('Phase 2B multi-line CE/VO review cannot be bypassed using a direct VO candidate',async t=>{

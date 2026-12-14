@@ -6,6 +6,7 @@ const {randomUUID}=require('node:crypto');
 const request=require('supertest');
 const {pool,isDbConfigured}=require('../db');
 const {prepareIntegrationTestDatabase}=require('./integrationTestSetup');
+const {applyLegacyMigrations,snapshotDatabaseGuards,restoreDatabaseGuards,withTriggersDisabled}=require('./helpers/databaseGuardIsolation');
 const repository=require('../services/variationAccountRepository');
 const createApp=require('../app');
 const {createTestAuthAdapter}=require('../auth/authAdapters');
@@ -15,7 +16,7 @@ const migration=name=>fs.readFileSync(path.join(__dirname,'..','migrations',name
 const migration033=migration('033_package_variation_account.sql');
 const createdClients=[];
 const createdUsers=[];
-let a,b,qsAuth,adminAuth;
+let a,b,qsAuth,adminAuth,guards;
 
 async function seed(label,roleKey='qs') {
   const client=(await pool.query('INSERT INTO clients(code,name,is_active) VALUES($1,$2,false) RETURNING *',[`VA_${label}_${randomUUID().slice(0,6)}`,`VA ${label}`])).rows[0];
@@ -42,9 +43,10 @@ test('Migration 033 is additive, leaves Migration 032 facts untouched and adds n
 test.before(async()=>{
   if(!isDbConfigured())return;
   await prepareIntegrationTestDatabase(pool);
-  for(const name of ['004_developments.sql','005_packages.sql','006_commercial_events.sql','008_package_payment_certificates.sql','023_variation_orders.sql','031_rbac_identity_foundation.sql','032_payment_certificate_source_authority.sql'])await pool.query(migration(name));
+  guards=await snapshotDatabaseGuards(pool);
+  for(const name of ['004_developments.sql','005_packages.sql','006_commercial_events.sql','008_package_payment_certificates.sql','023_variation_orders.sql','031_rbac_identity_foundation.sql','032_payment_certificate_source_authority.sql'])await applyLegacyMigrations(pool,[name]);
   const before032=Number((await pool.query('SELECT count(*) n FROM package_payment_discovered_items')).rows[0].n);
-  await pool.query(migration033);
+  await applyLegacyMigrations(pool,['033_package_variation_account.sql']);
   assert.equal(Number((await pool.query('SELECT count(*) n FROM package_payment_discovered_items')).rows[0].n),before032);
   a=await seed('A');b=await seed('B');qsAuth=a.auth;
   const adminRole=(await pool.query("SELECT id FROM roles WHERE key='admin'")).rows[0];
@@ -52,18 +54,19 @@ test.before(async()=>{
 });
 
 test.after(async()=>{
-  if(!isDbConfigured()||!createdClients.length)return;
-  for(const table of ['package_variation_account_forecast_history','package_variation_account_contractor_positions','package_variation_account_lifecycle_audit','package_variation_account_change_identity_audit','package_variation_account_payment_discovered_links','package_variation_account_items','authorization_action_audit'])await pool.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
-  await pool.query('DELETE FROM package_variation_account_payment_discovered_links WHERE client_id=ANY($1::uuid[])',[createdClients]);
-  await pool.query('DELETE FROM package_variation_account_forecast_history WHERE client_id=ANY($1::uuid[])',[createdClients]);
-  await pool.query('DELETE FROM package_variation_account_contractor_positions WHERE client_id=ANY($1::uuid[])',[createdClients]);
-  await pool.query('DELETE FROM package_variation_account_lifecycle_audit WHERE client_id=ANY($1::uuid[])',[createdClients]);
-  await pool.query('DELETE FROM package_variation_account_change_identity_audit WHERE client_id=ANY($1::uuid[])',[createdClients]);
-  await pool.query('DELETE FROM package_variation_account_items WHERE client_id=ANY($1::uuid[])',[createdClients]);
-  await pool.query('DELETE FROM authorization_action_audit WHERE client_id=ANY($1::uuid[])',[createdClients]);
-  await pool.query('DELETE FROM clients WHERE id=ANY($1::uuid[])',[createdClients]);
-  await pool.query('DELETE FROM buildlite_users WHERE id=ANY($1::uuid[])',[createdUsers]);
-  for(const table of ['package_variation_account_forecast_history','package_variation_account_contractor_positions','package_variation_account_lifecycle_audit','package_variation_account_change_identity_audit','package_variation_account_payment_discovered_links','package_variation_account_items','authorization_action_audit'])await pool.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
+  try{
+    if(isDbConfigured()&&createdClients.length)await withTriggersDisabled(pool,['package_variation_account_forecast_history','package_variation_account_contractor_positions','package_variation_account_lifecycle_audit','package_variation_account_change_identity_audit','package_variation_account_payment_discovered_links','package_variation_account_items','authorization_action_audit'],async db=>{
+    await db.query('DELETE FROM package_variation_account_payment_discovered_links WHERE client_id=ANY($1::uuid[])',[createdClients]);
+    await db.query('DELETE FROM package_variation_account_forecast_history WHERE client_id=ANY($1::uuid[])',[createdClients]);
+    await db.query('DELETE FROM package_variation_account_contractor_positions WHERE client_id=ANY($1::uuid[])',[createdClients]);
+    await db.query('DELETE FROM package_variation_account_lifecycle_audit WHERE client_id=ANY($1::uuid[])',[createdClients]);
+    await db.query('DELETE FROM package_variation_account_change_identity_audit WHERE client_id=ANY($1::uuid[])',[createdClients]);
+    await db.query('DELETE FROM package_variation_account_items WHERE client_id=ANY($1::uuid[])',[createdClients]);
+    await db.query('DELETE FROM authorization_action_audit WHERE client_id=ANY($1::uuid[])',[createdClients]);
+    await db.query('DELETE FROM clients WHERE id=ANY($1::uuid[])',[createdClients]);
+    await db.query('DELETE FROM buildlite_users WHERE id=ANY($1::uuid[])',[createdUsers]);
+    });
+  }finally{await restoreDatabaseGuards(pool,guards);}
 });
 
 test('Migration 033 applies with zero invented account/link rows and correct lean role grants',async t=>{

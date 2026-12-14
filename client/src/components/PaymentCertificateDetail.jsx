@@ -182,6 +182,27 @@ function CertificateCommercialPosition({ totals, applicationComparison, locked, 
   );
 }
 
+// Certificate summary statement (approved blank-sheet design, 11 Dec 2026): the saved certificate totals
+// read as one statement beneath the variations and recoveries. Recoveries appear only where recorded.
+function CertificateSummary({ totals, locked, savedVariations, dirty }) {
+  const state = dirty ? 'Unsaved or unverified variation entries are not included in these totals.' : totals ? (locked ? 'Locked approved certification.' : 'Saved assessment; certification follows approval.') : 'Assessment incomplete.';
+  return (
+    <section className="po-cert-summary" aria-label="Certificate summary">
+      <h3>Certificate summary</h3>
+      <p className={dirty ? 'po-cert-position__state po-cert-position__state--dirty' : 'po-cert-position__state'}>{state}</p>
+      <dl>
+        <div><dt>Ordered works this certificate</dt><dd>{totals ? formatMoneyLabel(totals.matrixGrossThisCertificate) : 'Incomplete'}</dd></div>
+        <div><dt>Variations this certificate</dt><dd>{formatMoneyLabel(totals?.commercialEventGrossThisCertificate ?? savedVariations?.savedVariationGross)}</dd></div>
+        <div className="po-cert-summary__total"><dt>Gross this certificate</dt><dd>{formatMoneyLabel(totals?.grossWorksThisCertificate)}</dd></div>
+        <div><dt>Less retention</dt><dd>{formatMoneyLabel(totals?.retention)}</dd></div>
+        {Number(totals?.recoveryDeductionSigned) ? <div><dt>Recoveries</dt><dd>{formatMoneyLabel(totals.recoveryDeductionSigned)}</dd></div> : null}
+        <div className="po-cert-summary__net"><dt>Net payment this certificate</dt><dd>{formatMoneyLabel(totals?.netPayment)}</dd></div>
+      </dl>
+      {totals ? <p className="po-cert-position__state">Previously approved {formatMoneyLabel(totals.previousCertified)} · {locked ? 'Approved cumulative certification' : 'Cumulative following approval'} {formatMoneyLabel(totals.certifiedToDate)}</p> : null}
+    </section>
+  );
+}
+
 const DRAFT_STAGES = [
   { id: 'application', label: 'Application' },
   { id: 'ordered-works', label: 'Ordered Works' },
@@ -487,6 +508,7 @@ export default function PaymentCertificateDetail({
           {/* PO-001 Slice 7B (Product Owner decision D): approved recoveries are deliberately
               included in the Draft through the existing governed commercialLines mechanism. */}
           <PaymentCertificateRecoveryDeductions orderKey={order.orderKey} order={order} certificate={certificate} editable={editable} onLinesChanged={refresh} />
+          <CertificateSummary totals={summary?.totals} locked={locked} savedVariations={savedVariations} dirty={variationDirty} />
         </div>
       ) : null}
 

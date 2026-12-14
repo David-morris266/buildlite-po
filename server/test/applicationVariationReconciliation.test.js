@@ -5,16 +5,18 @@ const path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const {pool,isDbConfigured}=require('../db');
 const {prepareIntegrationTestDatabase}=require('./integrationTestSetup');
+const {applyLegacyMigrationIfAbsent,snapshotDatabaseGuards,restoreDatabaseGuards,withTriggersDisabled}=require('./helpers/databaseGuardIsolation');
 const repo=require('../services/applicationVariationRepository');
 const va=require('../services/variationAccountRepository');
 
 const sql=name=>fs.readFileSync(path.join(__dirname,'..','migrations',name),'utf8');
-let fixture,auth,adminAuth;
+let fixture,auth,adminAuth,guards;
 
 test.before(async()=>{
   if(!isDbConfigured())return;
   await prepareIntegrationTestDatabase(pool);
-  for(const name of ['004_developments.sql','005_packages.sql','008_package_payment_certificates.sql','026_subcontract_payment_applications.sql','031_rbac_identity_foundation.sql','033_package_variation_account.sql','034_application_variation_lines.sql'])await pool.query(sql(name));
+  guards=await snapshotDatabaseGuards(pool);
+  for(const name of ['004_developments.sql','005_packages.sql','008_package_payment_certificates.sql','026_subcontract_payment_applications.sql','031_rbac_identity_foundation.sql','033_package_variation_account.sql','034_application_variation_lines.sql'])await applyLegacyMigrationIfAbsent(pool,name);
   const client=(await pool.query('INSERT INTO clients(code,name,is_active) VALUES($1,$2,false) RETURNING *',[`VA1_${randomUUID().slice(0,8)}`,'VA-1 Test'])).rows[0];
   const development=`dev-va1-${randomUUID()}`;await pool.query("INSERT INTO developments(id,client_id,job_number,development_name,status,payload) VALUES($1,$2,'VA1','VA-1','live','{}')",[development,client.id]);
   const pkg=(await pool.query("INSERT INTO packages(client_id,development_id,supplier_id,cost_code,order_key) VALUES($1,$2,'va1-supplier','4330',$3) RETURNING *",[client.id,development,`va1:${randomUUID()}`])).rows[0];
@@ -26,7 +28,7 @@ test.before(async()=>{
   auth={clientId:client.id,userId:user.id,membershipId:membership.id,providerUserId:user.provider_user_id,displayName:user.display_name,permissions};
   adminAuth={...auth,permissions:['variation_account.view']};fixture={client,development,pkg,cert,application,user};
 });
-test.after(async()=>{if(!fixture)return;for(const table of ['subcontract_payment_application_variation_audit','subcontract_payment_application_variation_lines','package_variation_account_forecast_history','package_variation_account_contractor_positions','package_variation_account_lifecycle_audit','package_variation_account_items'])await pool.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);await pool.query('DELETE FROM subcontract_payment_application_variation_audit WHERE client_id=$1',[fixture.client.id]);await pool.query('DELETE FROM subcontract_payment_application_variation_lines WHERE client_id=$1',[fixture.client.id]);await pool.query('DELETE FROM package_variation_account_forecast_history WHERE client_id=$1',[fixture.client.id]);await pool.query('DELETE FROM package_variation_account_contractor_positions WHERE client_id=$1',[fixture.client.id]);await pool.query('DELETE FROM package_variation_account_lifecycle_audit WHERE client_id=$1',[fixture.client.id]);await pool.query('DELETE FROM package_variation_account_items WHERE client_id=$1',[fixture.client.id]);await pool.query('DELETE FROM clients WHERE id=$1',[fixture.client.id]);await pool.query('DELETE FROM buildlite_users WHERE id=$1',[fixture.user.id]);});
+test.after(async()=>{try{if(fixture)await withTriggersDisabled(pool,['subcontract_payment_application_variation_audit','subcontract_payment_application_variation_lines','package_variation_account_forecast_history','package_variation_account_contractor_positions','package_variation_account_lifecycle_audit','package_variation_account_items'],async db=>{await db.query('DELETE FROM subcontract_payment_application_variation_audit WHERE client_id=$1',[fixture.client.id]);await db.query('DELETE FROM subcontract_payment_application_variation_lines WHERE client_id=$1',[fixture.client.id]);await db.query('DELETE FROM package_variation_account_forecast_history WHERE client_id=$1',[fixture.client.id]);await db.query('DELETE FROM package_variation_account_contractor_positions WHERE client_id=$1',[fixture.client.id]);await db.query('DELETE FROM package_variation_account_lifecycle_audit WHERE client_id=$1',[fixture.client.id]);await db.query('DELETE FROM package_variation_account_items WHERE client_id=$1',[fixture.client.id]);await db.query('DELETE FROM clients WHERE id=$1',[fixture.client.id]);await db.query('DELETE FROM buildlite_users WHERE id=$1',[fixture.user.id]);});}finally{await restoreDatabaseGuards(pool,guards);}});
 
 test('Migration 034 is additive and creates no invented historic lines',async t=>{if(!fixture)return t.skip();assert.equal(Number((await pool.query('SELECT count(*) n FROM subcontract_payment_application_variation_lines WHERE client_id=$1',[fixture.client.id])).rows[0].n),0);assert.doesNotMatch(sql('034_application_variation_lines.sql'),/INSERT INTO subcontract_payment_application_variation_lines\s+SELECT/i);});
 

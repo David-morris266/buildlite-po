@@ -550,6 +550,24 @@ async function saveGroup(clientId, body, auth) {
       allocationSet = await recordAllocation(db, { clientId, group, claim: target, allocation: body.allocation, lines: activeLines, lineByRef, newRefs, auth, requestId: body.requestId });
     }
 
+    // 4b. Approved two-section account (11 Dec 2026): each line's contractor overall claim and QS
+    //     assessed value, recorded through the existing forecast authority and history, in this
+    //     transaction and before any certification is checked against them.
+    const valuation = require('./variationValuation');
+    if (Array.isArray(body.valuations) && body.valuations.length) {
+      const valuedCertificate = text(body.certificateId) || claimCertificateId;
+      const certificateNumber = valuedCertificate ? (await db.query('SELECT certificate_number FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND id=$3', [clientId, packageId, valuedCertificate])).rows[0]?.certificate_number : null;
+      const valued = new Set();
+      for (const entry of body.valuations) {
+        const line = resolveRef(entry.ref, lineByRef);
+        if (valued.has(line.id)) throw failure(400, `Line ${line.variation_group_line} is valued more than once.`);
+        valued.add(line.id);
+        const locked = (await db.query('SELECT * FROM package_variation_account_items WHERE client_id=$1 AND id=$2 FOR UPDATE', [clientId, line.id])).rows[0];
+        await valuation.applyValuation(db, { clientId, item: locked, auth, contractorValue: entry.contractorValue, assessedValue: entry.qsAssessedValue, basis: entry.basis,
+          label: `line ${line.variation_group_line} (${line.variation_reference})`, context: certificateNumber ? `Payment Certificate ${certificateNumber}` : null });
+      }
+    }
+
     // 5. Optional assessments on a Draft certificate, per line, through the existing governed
     //    certificate assessment path (cumulative position, ceilings, credit attribution and
     //    certificate validation are unchanged).
@@ -558,14 +576,37 @@ async function saveGroup(clientId, body, auth) {
       const certificateId = text(body.certificateId);
       if (!ANY_UUID.test(certificateId)) throw failure(400, 'Choose the Draft certificate these assessments belong to.');
       const assessments = require('./variationAccountCertificateAssessmentRepository');
+      const reasonRule = require('./variationAssessmentReasonRule');
+      // Approved certificate design (11 Dec 2026): the same reason rule as single-code saves, applied
+      // per line against the line's share of the group's current claim (after this request's allocation).
+      const draftCertificate = (await db.query('SELECT certificate_number FROM package_payment_certificates WHERE client_id=$1 AND package_id=$2 AND id=$3', [clientId, packageId, certificateId])).rows[0];
+      const positions = await integrity.loadPositions(db, clientId, packageId);
       const seen = new Set();
       for (const entry of body.assessments) {
         const line = resolveRef(entry.ref, lineByRef);
         if (seen.has(line.id)) throw failure(400, `Line ${line.variation_group_line} is assessed more than once.`);
         seen.add(line.id);
+        let decision = entry.decision || undefined;
+        let basis = text(entry.basis);
+        if (draftCertificate && Number.isFinite(Number(entry.currentAssessment))) {
+          const previousCertified = positions.assertPosition('va', line.id, draftCertificate.certificate_number).previousCertified;
+          const fresh = (await db.query('SELECT * FROM package_variation_account_items WHERE client_id=$1 AND id=$2', [clientId, line.id])).rows[0];
+          const cumulative = Number(previousCertified) + Number(entry.currentAssessment);
+          // Unformalised expenditure is released only against an established QS assessed value.
+          await valuation.assertReleasable(db, { clientId, item: fresh, current: Number(entry.currentAssessment), auth, label: `line ${line.variation_group_line} (${line.variation_reference})` });
+          decision = decision || valuation.certificationDecision({ current: Number(entry.currentAssessment), cumulative, item: fresh });
+          // Product Owner decision 5: a routine partial release needs no reason (same rule as single-code saves).
+          const requirement = reasonRule.reasonRequirement({
+            cumulative, previousCertified, decision, value: fresh.current_qs_forecast,
+            formalVo: await reasonRule.formalVoAuthority(db, clientId, line.id, auth),
+          });
+          if (requirement && !reasonRule.hasReason(entry.basis)) throw failure(400, reasonRule.reasonRefusal(requirement, `line ${line.variation_group_line} (${line.variation_reference})`));
+          // A routine release records the system's own basis; it is never mistaken for a reason.
+          if (!basis) basis = decision === 'no_current_draw' ? 'Previous certification carried forward; no current draw' : 'Certified against the assessed value';
+        }
         const saved = await assessments.saveAssessmentInTransaction(db, clientId, packageId, certificateId, {
-          variationAccountItemId: line.id, currentAssessment: entry.currentAssessment, decision: entry.decision || undefined,
-          basis: text(entry.basis), ...(entry.creditAttribution !== undefined ? { creditAttribution: entry.creditAttribution } : {}),
+          variationAccountItemId: line.id, currentAssessment: entry.currentAssessment, decision,
+          basis, ...(entry.creditAttribution !== undefined ? { creditAttribution: entry.creditAttribution } : {}),
         }, auth);
         if (!saved.ok) throw failure(saved.status, `Line ${line.variation_group_line} (${line.variation_reference}): ${saved.message}`);
         assessed.push({ variationAccountItemId: line.id, assessmentId: saved.assessment.id, currentAssessment: saved.assessment.currentAssessment });

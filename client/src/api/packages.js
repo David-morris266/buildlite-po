@@ -130,5 +130,5 @@ export async function setContractActivation({ enabled, reason }) {
 export async function getAccountCostCodes(packageId) {
   const res = await fetch(buildUrl(`/api/packages/${encodeURIComponent(packageId)}/account-cost-codes`));
   const body = await handleJson(res);
-  return { contract: body?.contract === true, multiCode: body?.multiCode === true, codes: Array.isArray(body?.codes) ? body.codes : [], developmentCodes: Array.isArray(body?.developmentCodes) ? body.developmentCodes : [] };
+  return { contract: body?.contract === true, multiCode: body?.multiCode === true, codes: Array.isArray(body?.codes) ? body.codes : [], developmentCodes: Array.isArray(body?.developmentCodes) ? body.developmentCodes : [], variationCodes: Array.isArray(body?.variationCodes) ? body.variationCodes : [] };
 }

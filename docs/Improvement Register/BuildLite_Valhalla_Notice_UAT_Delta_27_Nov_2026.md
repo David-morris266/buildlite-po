@@ -2627,3 +2627,505 @@ Updated wording assertions cover the uncertain-retry and committed single-code m
 - this supplement.
 
 No server change and no migration; the frontier remains 079. The client depends only on the server as of `92bc496`. The Product Owner publishes the matching Netlify build manually. If `92bc496` is not yet live on Render, select it (or this commit, which has identical server code) first. Valhalla's contractual activation and both notice dispatch suspensions are preserved. No hosted writes were made.
+
+## 11 December 2026: unified variation account, assessment reason rule and application theme (PO approved V1/V2; implemented locally, uncommitted in main, awaiting review)
+
+**Product Owner decisions (11 December 2026).**
+1. Enforce the approved assessment reason rules on both server and client, preserving historical evidence and existing approval safeguards.
+2. Introduce a persistent per-user application theme preference: light is the default for new users, dark is retained. Use reusable theme tokens, not a certificate-specific theme. No wholesale redesign.
+3. Unlinked contractor application claims appear as ordinary rows in the unified variation account. Preserve original claim evidence and prevent duplicate or ambiguous matching.
+4. Defer the new recovery account until CE-003. Keep existing recovery functionality, with no placeholders or simulated deductions.
+
+The approved blank-sheet prototype (claude.ai artifact `3a49949c-0ee0-4a1c-8e85-7ff02102275f`) sets the user experience. The existing commercial engine sets the safeguards.
+
+**Assessment reason rule (server and client, same semantics).**
+- A reason is required when the cumulative assessment:
+  - reduces the amount previously certified (direction-aware, so a credit variation moving back towards zero counts as a reduction);
+  - exceeds the formal VO;
+  - differs from the contractor's claim.
+- A reason is also required for a rejection, a sign change, or a reduction of an assessment already saved on this certificate.
+- There is no carry-forward exemption: a revised claim with an unchanged assessment needs a reason.
+- Default bases are not reasons.
+- **Full** means the cumulative claim; **Nil** means the amount previously certified (nothing this period).
+- The server refuses a non-compliant save with "Record a reason for … Nothing has been saved." The rule applies per line on group saves and on single register saves. The rule lives in the new `server/services/variationAssessmentReasonRule.js`.
+- Existing saved assessments and their history are not rewritten or re-validated on load. The rule applies when an assessment is next saved.
+
+**Unified variation account (certificate Variations stage).**
+- One table: Contractor ref | Description | Cost code | Formal VO | Claimed to date | QS assessed to date (Full/Nil, F/N keys) | Previously certified | This certificate | VO balance.
+- Internal VA references appear only in the row details.
+- Rows formalised by an issued VO show that VO's reference.
+- Multi-code variations show one row per cost code, with a subtotal row.
+- **+ Add variation** adds a blank row with reference, description, cost code, claim to date, assessment to date and reason. **+ Add cost code** turns it into a multi-code variation.
+- Issued VOs and approved CEs not yet claimed appear as ordinary rows.
+- Unlinked contractor application claims appear as ordinary rows, linked through `applicationVariationLineId`. The original claim line is preserved as evidence. For a multi-code split, the per-code claims must sum to the application claim. Application claims are no longer also offered through the separate grouping route, so each claim has one entry point.
+- One Save covers all rows. Single-code rows use the cumulative path; multi-code and application rows use the governed group path.
+- The table shows a totals strip and footer, plus the saved assessment for this certificate.
+- A **Certificate summary** sits below Recoveries: ordered works, variations, gross, retention, recoveries (only when non-zero) and net this certificate, with previously approved and cumulative totals.
+- The existing recovery functionality is unchanged. No CE-003 recovery account, placeholder or simulated deduction was added.
+- Cost codes are the client's own, as returned by the account cost-code endpoint (code and label). No numbering is imposed.
+
+**Retained protections from 7ba8269.** All are retained:
+- committed-write protection until current evidence reconciles;
+- an uncertain 502/503/504 retries only the identical request, and a later definite refusal leaves the entry pending verification;
+- a confirmed write is never replayed;
+- Discard keeps pending and committed entries;
+- the unsaved-changes warning;
+- the Submit hold;
+- Combine with explicit confirmation;
+- keyboard entry and Ctrl+S.
+
+Saves across separate variations are still individual requests, not one atomic transaction. The outcome summary reports each one honestly.
+
+**Theme.**
+- Light is the default; dark is unchanged. Dark CSS was verified byte-identical after unwrapping the token pass.
+- Reusable `--bl-*` component tokens and `--lt-*` light tokens are defined under `:root[data-theme="light"]`.
+- A sidebar toggle switches theme. The preference is stored per BuildLite user in that browser's local storage and applied before sign-in from the last choice.
+- **Limitation:** there is no server-side preference (no migration was permitted), so the choice does not follow a user to another browser or device.
+- The favicon is now the BuildLite skyline symbol from the demonstration site.
+
+**S0019 PC2 recoverability.**
+- No hosted data was read or written.
+- Saved assessments are loaded as they are and are not re-validated. A local fixture of the same shape was used: a two-code VO01 with a saved £3,000 assessment (£1,500 + £1,500) and a recorded reason. That assessment and its history were retained through adding and saving further variations, then certification and the next certificate.
+- If a hosted saved line has no reason and the QS later changes it in a way the rule covers, a reason will be requested at that save.
+
+**Local browser walkthrough (guarded `buildlite_test`, fixtures removed afterwards).** Screenshots are in the worktree folder `uat-evidence-va/` (not for commit).
+- Certificate 1, light theme:
+  - existing VO01 (two codes, saved £3,000) retained;
+  - issued VO-07 assessed Full at £2,500;
+  - unlinked application claim V12 given cost code 5530 and assessed at £1,500;
+  - new single-code V15 claimed £1,200 and assessed £1,000, with a reason;
+  - new two-code V16 claimed £2,000 + £1,000 and assessed £2,000 + £800, with a reason on the differing line.
+- One Save reported "Saved 4 variations". The assessment went to £10,800, retention £540, net £10,260.
+- Dark theme: same view. The theme persisted across a reload.
+- Certificate 1 was submitted and approved. On certificate 2:
+  - previously certified showed £10,800;
+  - cumulative increases (VO01 5530 to £2,500, V15 to £1,200) saved £1,200 this certificate.
+- Cleanup left zero walkthrough developments, POs and packages. The local test database's disabled-trigger count (6) is unchanged from before the walkthrough.
+
+**Tests.**
+- Server variation suites (11 files, sequential, guarded test database): 192 passing. This includes a new reason-rule database test (group create, revised claim, register save and carried-forward basis, each refused without a reason with nothing saved) and 4 pure rule tests.
+- Focused client suites: 123 passing (Variations 42, certificate page 20, sidebar, groups and theme).
+- Broad client run: 2,746 passing, 8 failing. None of the 8 is caused by this change:
+  - 7 also fail at HEAD: RevenueWorkspace mount; order-matrix hydration import state; certificate hydration ×2; package workspace launch "Commercial Events"; Commercial Event variation-account forecast ×2.
+  - 1 is the untracked local Hawthorn recovery fixture, whose manifest is stale. It is unrelated to this change.
+- Lint: no errors. The production build succeeds.
+
+**Known limitations.**
+- Theme persistence is per browser.
+- Cross-variation saves are not atomic.
+- Source rows for issued VOs and CEs carry no cost code until saved.
+- The approval chip can wrap in the reference column at narrow widths.
+- CE-003 recovery account deferred.
+
+**Status.** Local and uncommitted in main, awaiting Product Owner and Codex review. No server schema change; the frontier remains 079. Valhalla's contractual activation and both notice dispatch suspensions are preserved. No commit, push, deployment or hosted write.
+
+## 11 December 2026: two-section variation account, valuation before release, full-width certificate (PO approved prototype; implemented locally, uncommitted in main, awaiting PO acceptance then Codex assurance)
+
+The Product Owner approved the interactive variation account prototype (claude.ai artifact `8CTf9e5U27tBCF9sz5tEhc`, built from the owner's Brookfield Drainage Excel account) and the screen-utilisation requirement. This section supersedes the reason rule recorded in the preceding 11 December section. Everything else in that section (theme, favicon, retained protections, recovery deferral to CE-003) stands.
+
+**Product Owner decisions (after commercial engine discovery).**
+1. The contractor's overall claim stays separate from the cumulative payment application. There is no duplicate entry when they are the same.
+2. Before unformalised variation expenditure is certified, it needs an established QS overall assessed value. Issued VOs need no repeated assessment.
+3. Payment Authorisations keep their basis, permissions, aggregation, cumulative authority and safeguards. No money thresholds were added.
+4. Direct current-period certification entry is the normal workflow.
+5. A routine partial release needs no reason. Reasons apply to:
+   - valuation judgements;
+   - deliberate negative adjustments;
+   - rejection;
+   - the existing authority exceptions.
+
+**Commercial model, using existing records only (no migration; the frontier stays at 079).**
+- **Contractor overall claim:** `package_variation_account_items.current_contractor_value`. Each change also adds a contractor-position history row ("not agreement of value").
+- **Payment application to date:** the application variation line `cumulative_claim`.
+- **QS assessed value:** `current_qs_forecast` with `forecast_status='assessed'`. It is written through the existing forecast authority and history (`package_variation_account_forecast_history`, with a mandatory reason). When the value equals the claim, the recorded reason is "Agreed as claimed".
+- **Certification:** the existing certificate assessment. The user enters the current-period movement (`thisCertificate`), and the cumulative is `previously certified + this certificate`. The decision is derived: assessed, no current draw, or rejected.
+- **Saving:** the overall valuation and the certification for a variation save together in one transaction.
+  - Single-code variations use the cumulative path.
+  - Multi-code and application variations use the governed group path, with `valuations[]` applied per line before the assessments.
+  - Valuation needs the existing `variation_account.forecast_edit` permission. Certification keeps `VARIATION_ACCOUNT_ASSESS`.
+- **New service:** `server/services/variationValuation.js` (`applyValuation`, `assertReleasable`, `certificationDecision`).
+- **Release gate:** a non-zero movement on a variation that is still pending and has no effective VO is refused with "Assess X's overall value before releasing payment against it. Nothing has been saved." The existing ceiling still refuses certification above the QS value or the contractor value (409).
+- **Revised reason rule** (`variationAssessmentReasonRule.js`):
+  - **Certification** needs a reason when it reduces the amount previously certified (direction-aware), exceeds the issued VO, rejects the claim, or changes sign. The "differs from claim" and "saved-draft reduction" triggers were removed. A routine partial or nil release needs no reason.
+  - **Valuation** needs a reason when the QS value differs from the claim, is nil, or has no claim to agree with.
+  - Default bases are not reasons.
+- **Payment Authority is unchanged:**
+  - uncovered expenditure is still classified per movement by the server;
+  - it is aggregated as unapproved certified gross;
+  - approval still requires `certificate.lock` plus `payment_authority.approve` and per-line exceptional authority.
+  - The client shows only server-calculated amounts.
+- **CVR is unchanged:** QS value is change exposure; only CE/VO authority is commitment; certification is cost.
+
+**Certificate Variations stage (two-section account).**
+- One continuous account, with **Issued Variation Orders** above **Application variations, not formally ordered**. Each section has a total, and there is a grand total.
+- Columns: Ref | Description | Cost code | Contractor claim | Value (VO value / QS assessed) | Previously certified | This certificate | Remaining balance (value − certified) | **Outstanding claim balance** (claim − certified; formerly "Claim exposure", same calculation) | Comments.
+- Issued VOs, including issued VOs not yet on the account, populate automatically at VO value. The only entry is this certificate.
+- For application variations, the QS enters claim, assessed value and this certificate directly.
+  - The payment application to date is shown as "Applied to date = claim", with a **Change** control for when they differ.
+  - Until the value is assessed, the row shows "Assess the value before releasing payment". The server enforces this too.
+- Shortcut keys: **B** releases the balance, **N** releases nothing this certificate, **C** assesses as claimed.
+- Comments are full-width two-line text areas. Each automatic default ("Agreed as claimed", "As issued variation order VO-xxxx") is shown as a placeholder.
+- Chips:
+  - Unsaved;
+  - Assessment pending;
+  - Formalised from application;
+  - "£x for payment approval", from the server amount. A multi-code variation shows its total across lines.
+- A payment approval panel summarises the server-classified uncovered amount.
+- **+ Add application variation** adds a new row, and **+ Add cost code** splits it into a multi-code variation.
+- Formalisation moves a variation into the VO section as one row, keeping its history. The contractor's recorded overall claim is kept beside the VO value and is not replaced by it.
+- All protections from the preceding sections are retained:
+  - committed-write verification;
+  - identical-request retry on uncertain outcomes, with no replay of confirmed writes;
+  - mismatch and discard protection;
+  - combine recovery;
+  - the unsaved-changes guard;
+  - Ctrl+S.
+
+**Screen utilisation (PO requirement, part of certificate usability acceptance).**
+- The certificate workspace now uses the full available width. The 1,200px maximum on the standard workspace and package workspace, and the 48px side padding, are removed only when an open payment certificate is present (`:has(.po-cert-detail)`). Other pages keep their widths.
+- Below 1,500px the account tightens padding and column shares. References break between parts (VA-0001 · VO-0001), never inside one.
+- The collapsible sidebar is retained. Narrower screens scroll inside the table container.
+- Measured at normal zoom:
+  - **1920×1080:** account table 1,602px wide, with no horizontal scroll in the table or the page.
+  - **1366×768:** account table 1,063px wide, with no horizontal scroll and no reference overflow; columns, descriptions and comments are readable.
+- The Payment Approval, CVR and other pages were not changed. No application-wide redesign was made.
+
+**Commercial acceptance: the owner's Excel example (local `buildlite_test`, browser).**
+- Fixture: Brookfield Drainage on order £42,000 (5210 £30,000, 5310 £10,000, 3390 £2,000).
+  - V001: issued VO £12,500, with £3,000 certified and approved on Certificate 1.
+  - V002: issued VO £7,500.
+  - SI1: application claim £300.
+- **Certificate 2:**
+  - Entries made through the browser:
+    - V001 £2,500;
+    - V002 balance (B) £7,500;
+    - SI1 cost code 5310, assessed as claimed (C), £300, "Measured and agreed";
+    - SI2 added as a new application variation: cost code 3390, claim £600, assessed £300, £300 released.
+  - The "Comment needed: value differs from claim" prompt appeared, and the comment "Only one day to be paid - No formal instruction given" was entered.
+  - Totals matched the Excel exactly: claim £20,900; value £20,600; previous £3,000; this certificate £10,600; remaining balance £7,000; outstanding claim balance £7,300.
+  - The save persisted through reload, comments included.
+  - Database checks:
+    - SI1 and SI2 hold contractor values £300 / £600 and QS values £300 / £300, with forecast history recording each comment as the reason;
+    - issued VOs stayed pending, with no repeated assessment;
+    - four certificate assessments were saved: £2,500, £7,500, £300 and £300.
+- **Payment Authority:**
+  - The Submit stage showed £10,000 supported by prior authority and £600 unapproved certified gross.
+  - The cost-code breakdown showed 3390 £300, 5210 £10,000 and 5310 £300.
+  - In the Payment Approval queue: gross £10,600, unsupported £600, net £10,070 (5% retention). Exceptional authority was required per line (VA-0003 £300, VA-0004 £300).
+  - Approved through the UI: 1 approved, 0 failed, £10,070 authorised, passed to Accounts.
+- **Formalisation:**
+  - A direct VO linked to SI2 (VO-0003, £300) was issued through the real VO workflow.
+  - On Certificate 3, SI2 appears once in the VO section as VA-0004 · VO-0003, marked "Formalised from application", with £300 previously certified.
+  - Defect found and corrected during this evidence:
+    - Problem: the claim cell showed the VO value (£300) instead of the contractor's recorded £600.
+    - Fix: VO rows now show the recorded contractor claim, falling back to the VO value only where none exists.
+    - A regression test fails without the fix.
+- **Subsequent certificate:**
+  - Certificate 3 carries forward V001 £5,500, V002 £7,500 and SI2 £300. Account previous is £13,600 (£3,000 + £10,600). Totals: claim £20,900, value £20,600.
+  - A routine partial release of £4,000 on V001 saved with no reason. It is covered by the VO, so no payment approval is needed.
+  - Remaining balance is £3,000 and outstanding claim balance £3,300.
+- **CVR reconciliation (draft CVR, Worksheet):**
+  - 3390: committed £2,300 (order £2,000 + VO-0003 £300), with no residual exposure.
+  - 5210: committed £50,000 (order £30,000 + £12,500 + £7,500).
+  - 5310: committed £10,000 plus change exposure £300 (SI1, uncommitted), so EFC is £10,300.
+  - Total EFC is £62,600. Exposure, commitment and certification stay distinct.
+
+**Representative S0019 data (local fixture of the PC2 shape).**
+- Contents:
+  - Certificate 1 approved, with multi-code VO02 (5510/5571, £1,000 + £1,000).
+  - Certificate 2 draft, holding:
+    - issued VO-07 (£2,500, not yet on the account), at the top of the VO section;
+    - multi-code VO01: 5510 claim £1,500, valued £1,500; 5530 claim £2,500, valued £2,000 with "Scaffold part complete"; £3,000 certified;
+    - unlinked application claim V12 (£1,500), shown as an ordinary row, assessment pending, with release blocked.
+- Defect found and corrected during this evidence:
+  - Problem: the VO01 chip showed £1,500 (first line only), while the certificate showed £3,000 requiring commercial approval.
+  - Fix: the group chip now totals the server-classified amounts across lines and shows £3,000.
+  - A regression test fails without the fix.
+
+**Tests.**
+- **Server, focused suites, sequential, `buildlite_test`, run before the browser harness was started:** 245 tests, 245 passed. Files:
+  - reason rule;
+  - cumulative permissions;
+  - combined approval;
+  - variation grouping;
+  - existing VA claim;
+  - application reconciliation;
+  - certificate assessment;
+  - CVR lifecycle;
+  - CVR exposure;
+  - source authority;
+  - authority allocation;
+  - PA foundation;
+  - PO-001 commercial integrity.
+
+  The server code has not changed since that run.
+- **Component:** `CumulativeCertificateVariations.test.jsx`, 18 of 18 pass, using the Brookfield Excel fixture and the S0019 grouped fixture. Lint shows 0 errors and 2 pre-existing warnings.
+- **Full client suite:** 2,721 passed, 9 failed.
+  - Eight are the known pre-existing failures, which fail identically with the previous component restored:
+    - commercialEventVariationAccountForecast ×2;
+    - PaymentCertificates certificate hydration ×2;
+    - order matrix hydration;
+    - workflowNavigationSmoke;
+    - hawthornRecoveryFixture;
+    - packageWorkspaceLaunch.
+  - The ninth, `DevelopmentWorkspace.orderMatrices.test.jsx`, is an unrelated dirty file in main. It passes 5 of 5 when run alone, so it is a load-sensitive flake.
+
+**Accepted limitations and notes.**
+- Saves across separate variations are still individual requests. The valuation and certification of one variation are atomic.
+- The theme preference is still per browser (no migration).
+- The local review harness (`po-review/` in the worktree, guarded to `buildlite_test`) is temporary. It is not to be committed and is removed after PO acceptance.
+- No hosted data was read or written. Nothing was committed, pushed or deployed.
+
+### 14 December 2026: Product Owner local review observations (item 1 decided and corrected; items 2 and 3 recorded backlog)
+
+**1. Variation cost-code eligibility (PO decision 14 December 2026; corrected, see the next section).**
+- The PO observed that the new application variation selector in the S0019-shaped fixture offers only 5510, 5530 and 5571.
+- The established commercial rule is that a variation may use any active canonical company cost code, including codes outside the original subcontract scope or the development budget.
+- Findings:
+  - The client offers only the account's own codes.
+  - The server (`variationCostCodeGovernance.resolveGovernedCode`, PO-001 Slice 6) also requires the code to be part of the development. It refuses other codes with `cost-code-onboarding-required`.
+- The PO confirmed that variations must support any active canonical company cost code. The correction is recorded in the next section.
+
+**2. Approved and locked certificate view: UX improvement requirement (recorded backlog item).**
+- The current read-only view of an approved and locked certificate is too verbose.
+- Requirement: the primary read-only view should mirror the familiar certificate assessment layout (application, assessment, difference, retention, net, and the assessment by ordered works and variations). Detailed authority evidence, approval and submission evidence, governing-terms and notice evidence, and audit history should be progressively disclosed (collapsed by default, expandable).
+- All frozen evidence and existing safeguards must be preserved. Nothing is removed or recalculated.
+- Not in the current scope. The locked certificate is not to be redesigned yet.
+
+**3. Light-theme contrast: visual refinement (recorded backlog item).**
+- Light-theme contrast issues to refine:
+  - pale amber warnings (warning chips, banners and notes) have insufficient text and background contrast;
+  - panel shadows are excessive;
+  - grey locked-certificate panels read as disabled and lower legibility.
+- Refinement should use the shared `--bl-*` / `--lt-*` theme tokens rather than page-specific overrides, check against WCAG AA text contrast, and leave the dark theme unchanged.
+- Not in the current scope.
+
+### 14 December 2026: variations may use any active company cost code (PO confirmed; corrected locally, uncommitted in main, awaiting PO acceptance then Codex assurance)
+
+This section closes observation 1 of the 14 December review.
+
+**Product Owner decision (14 December 2026).** Variations must support any active canonical company cost code, consistent with the procurement decision implemented on 7 December. That includes codes outside the original subcontract scope and outside the development budget. It supersedes the PO-001 Slice 6 development-membership rule for variations, and the Slice 7A development-established rule for non-recovery Commercial Events.
+
+**Correction.**
+- **Server (`variationCostCodeGovernance.resolveGovernedCode`).**
+  - The development-membership prerequisite (`cost-code-onboarding-required`) is removed.
+  - A code is eligible when it is an **active, unique** Company Cost Code of the tenant.
+  - Still refused:
+    - an unknown code (400 `cost-code-unknown`), which also covers other tenants' codes, so tenant isolation holds;
+    - an inactive code (409 `cost-code-inactive`);
+    - a code whose key matches more than one active record (409 `cost-code-ambiguous`; the CVR attributes by key, so this matches the order rule);
+    - a different canonical record for a code already on the order (409 `cost-code-identity-conflict`).
+  - The recorded basis is kept as evidence: `package_order_line`, `development_budget`, `cvr_membership` or the new `company_cost_code`.
+  - This one function serves every variation route:
+    - single-code new variations (cumulative and register paths);
+    - multi-code groups (new lines and existing source lines);
+    - payment-discovered items;
+    - bringing an issued VO or approved CE onto the account (`certificateVariationWorkflow`).
+- **Server (`contractAccountCostCodes.selectionOutsideDevelopment`).** Non-recovery Commercial Events on a multi-code account (create, edit, submit and approval re-check) accept any active, unique company code. Without this, an approved CE on such a code could not exist to reach the account. Recoveries keep the account's own codes (the recovery account remains deferred to CE-003).
+- **Picker data.**
+  - `availableCodes` and `GET /api/packages/:id/account-cost-codes` now return `variationCodes`: every active, unique company code, this package's order codes first, each with its description.
+  - The account's own `codes`, used for recovery attribution, are unchanged.
+- **Client.**
+  - The certificate variation account, the multi-code group editor, the package variations workspace and the Commercial Event drawer (non-recovery) offer all active company codes in two groups, **On this order** and **Other company cost codes**, each shown as code and description.
+  - The CE drawer label now reads "Cost code (company cost codes)".
+  - The recovery selector is unchanged.
+- **CVR.**
+  - Expenditure on an unbudgeted code reaches the CVR through its existing union of cost-code sources: variation exposure keys are added to the rows (`cvrCloseEngine`), at zero original budget.
+  - The variation never writes a budget line or CVR membership. The approved budget is untouched.
+- **Unchanged.**
+  - Payment Authorisations, certification ceilings, release gate and formal commitment.
+  - Historical items keep their recorded codes and evidence; nothing is re-attributed.
+
+**Tests (local `buildlite_test`, sequential, `--test-concurrency=1`).**
+- `po001VariationGrouping` 49/49, under full database guards.
+  - S6 is rewritten so that an active company code outside the order and outside the development budget is accepted directly. Throughout it, no budget line or CVR input is created for that code: before the variation is created, after it, and after certification. The code is offered after the order codes. The variation holds the canonical `costCodeId`. The CVR shows the code on its own row with no budget. EFC, Payment Authorisation approval and the frozen certificate are unchanged.
+  - S26 refuses an unknown code (400).
+  - The Commercial Event test accepts a create and an edit on an outside company code, and refuses an inactive code. Approving the event does not add the code to the development's established codes.
+  - The recovery test (outside the account is refused) is unchanged.
+- The 15 other focused suites (variation, payment-authority, certificate attribution, CVR exposure and commercial integrity) pass. The last two suites in the run disable and restore variation identity triggers by design. Afterwards the triggers and the migration 078 identity function were confirmed back in place (0 disabled; live function matches 078).
+- Client tests:
+  - new: the certificate account offers both groups and saves an outside code with its `costCodeId`; the CE drawer offers company codes for a non-recovery event but not for a recovery;
+  - full client suite 2,723 passed, with the same 9 failures as the documented baseline (8 pre-existing plus the order-matrix hydration flake, which passes alone);
+  - ESLint 0 errors.
+
+**Guard note.** During this work the local test database was found with six variation user triggers disabled and the migration 078 identity function stripped. Interrupted earlier suite runs had left them that way. They were restored before any evidence below was gathered. The 11 December browser walkthrough was then repeated under full guards, with identical figures.
+
+**Browser evidence (local review fixture, Brookfield owner Excel, under full guards).**
+- The fixture adds an active company code **5815 Temporary traffic management**. It is not on the Brookfield order and there is no budget for it.
+- Certificate 2 reproduces the 11 December figures. Variation account total £20,900.00 / £20,600.00 / £3,000.00 / £10,600.00 / £7,000.00 / £7,300.00. Payment approval £600.00 (SI1 £300.00, SI2 £300.00). Approved.
+- SI2 is formalised as VO-0003 (£300.00).
+- Certificate 3:
+  - carries every row forward;
+  - V001 has a £4,000.00 partial release with no reason required;
+  - **SI3 "Temporary traffic management for road closure"** is added under *Other company cost codes* on **5815** with a £450.00 claim, assessed as claimed and released. It is saved with canonical 5815 identity, and its £450.00 goes to payment approval;
+  - approved together with that payment approval.
+- The database shows no `development_budget_event_lines` or `cvr_cost_code_inputs` row for 5815.
+- CVR draft worksheet:
+  - **5815 Temporary traffic management** has its own row: budget none, committed £0.00, cost to complete £450.00, EFC £450.00;
+  - development EFC £63,050.00, which is the 11 December £62,600.00 plus £450.00;
+  - an unordered £300.00 on 5310 is treated the same way (EFC £10,300.00).
+
+**Status.**
+- Local and uncommitted in main (worktree copy identical), awaiting PO acceptance and then Codex assurance.
+- No migration; the frontier remains 079.
+- Valhalla's contractual activation and both notice dispatch suspensions are preserved.
+- Items 2 (locked-certificate view) and 3 (light-theme contrast) above remain recorded backlog items, with no implementation.
+- No commit, push or deployment.
+
+### 14 December 2026: Codex assurance, test-harness isolation correction (commercial implementation accepted; harness NO-GO corrected locally, uncommitted, awaiting Codex verification)
+
+Codex independently accepted the commercial implementation. The NO-GO concerned only two existing test-harness defects. Neither affects production code or production guard definitions.
+
+**Defects.**
+- `server/test/applicationVariationReconciliation.test.js`:
+  - setup re-applied migrations 033 and 034 to the migrated test database, which replaced the newer guard functions from migrations 043 and 078 (including `protect_variation_account_identity`) with their original bodies;
+  - teardown disabled user triggers on six variation tables and never re-enabled them.
+- `server/test/variationAccountCertificateAssessment.test.js`:
+  - setup re-applied 032 to 035, with the same effect;
+  - teardown disabled triggers on four tables and left them disabled.
+
+**Correction (test-only).**
+- New shared helper `server/test/helpers/databaseGuardIsolation.js`:
+  - `applyLegacyMigrationIfAbsent` applies a legacy migration only when none of its tables exist. It never re-applies one on a migrated database, and refuses a partially present schema.
+  - `snapshotDatabaseGuards` and `restoreDatabaseGuards` record every public user trigger's enabled state and every PL/pgSQL function body after test-database preparation. Afterwards they restore any difference and verify the restoration, failing loudly if it is incomplete. This runs in `test.after` inside `finally`, so it happens whether tests pass or fail.
+  - `withTriggersDisabled` performs fixture removal in a single transaction. The trigger disablement is transactional: it is re-enabled before `COMMIT`, or reverted by `ROLLBACK` if removal fails.
+- Both suites now use the helper. Their test bodies and assertions are unchanged.
+- No migration, production service or production guard definition is changed.
+
+**Local test database state found and corrected.** Before verification, six guard functions on `buildlite_test` were still the original 033 to 035 bodies, left by earlier runs of these suites:
+- `protect_variation_account_append_only`;
+- `protect_va_authority_append_only`;
+- `guard_application_variation_line_mutation`;
+- `prevent_application_variation_audit_mutation`;
+- `guard_va_certificate_assessment`;
+- `protect_va_certificate_assessment_audit`.
+
+They were restored from their exact migration 043 definitions (function statements only; local test database only).
+
+**Verification (local `buildlite_test`, sequential, `--test-concurrency=1`).**
+- A read-only verifier compares 20 guard functions, each against the body in its latest defining migration (043, 078 or 079). It also checks disabled user triggers, the migration 079 linkage trigger and other database connections.
+- Results:
+  - baseline: 20/20 match, 0 disabled, 079 trigger present, 0 other connections;
+  - `applicationVariationReconciliation` alone: 5/5 pass, then 20/20 match and 0 disabled;
+  - `variationAccountCertificateAssessment` alone: 4/4 pass, then 20/20 match and 0 disabled;
+  - both in sequence: 9/9 pass, then 20/20 match and 0 disabled;
+  - a temporary failure probe disabled a protected trigger, reverted `protect_variation_account_identity` to its 033 body, and then failed on purpose. The teardown restored both: 20/20 match, 0 disabled, identity matching 078. The probe file was removed.
+- All three migration 078 identity safeguards (`protect_variation_account_identity`, `guard_variation_account_allocation_identity`, `protect_payment_discovered_locked_fact`) and the migration 079 `guard_application_variation_group_linkage` function match their migrations.
+- The test database's `schema_migrations` ledger records only up to 037; later migrations are applied by test preparation, so the 078 and 079 checks are on the database objects themselves.
+- Trailing whitespace removed from `client/src/components/PaymentCertificateDetail.test.jsx`, line 250 (20/20 pass). `git diff --check` is clean.
+
+**Observation (not changed; outside this correction).** `variationAccountFoundation`, `variationOrderFoundation` and `variationAccountAuthorityAllocation` re-enable their triggers correctly, but still re-apply migrations 032 to 037 in setup. Running them would revert the same 043 and 078 guard functions on the test database. They were not run or modified. The same helper would correct them.
+
+**Release inventory.** The agreed inventory had 37 files:
+- 30 tracked modifications, excluding the unrelated `DevelopmentWorkspace.orderMatrices.test.jsx`, `packageIdentityMerge.js` and `Test Site 1 - Carpentry Matrix.xlsx`;
+- 7 new files: `favicon.svg`, `ThemeToggle.jsx`, `themePreference.js`, `themePreference.test.jsx`, `variationAssessmentReasonRule.js`, `variationAssessmentReasonRule.test.js`, `variationValuation.js`.
+
+This correction adds **3 files**, for a total of 40:
+- `server/test/applicationVariationReconciliation.test.js` (modified);
+- `server/test/variationAccountCertificateAssessment.test.js` (modified);
+- `server/test/helpers/databaseGuardIsolation.js` (new).
+
+`PaymentCertificateDetail.test.jsx` was already in the inventory.
+
+**Status.**
+- Local and uncommitted in main (worktree copy identical).
+- No migration; the frontier remains 079.
+- The commercial implementation is unchanged.
+- Valhalla's activation and both notice dispatch suspensions are preserved.
+- No commit, push or deployment.
+
+### 14 December 2026: test-harness isolation extended to the three further suites (Codex directed; local, uncommitted, awaiting Codex verification)
+
+**Scope.** The `databaseGuardIsolation` helper is now also applied to:
+- `server/test/variationAccountFoundation.test.js`;
+- `server/test/variationOrderFoundation.test.js`;
+- `server/test/variationAccountAuthorityAllocation.test.js`.
+
+These suites re-enabled their triggers but re-applied migrations 032 to 037 in setup. That replaced the migration 043 and 078 guard functions on the test database.
+
+**Changes (test-only; existing assertions preserved; commercial implementation unchanged).**
+- **Helper.** New `applyLegacyMigrations`:
+  - a legacy migration that creates tables is applied only when none of them exist (unchanged rule);
+  - a migration that creates no table (021, 024, 037, 062 in these suites) is applied as before only when no later migration redefines a function it defines; otherwise it is refused.
+  - Read-only checks before adopting this: 021, 024 and 062 define no function, 037's `validate_va_authority_substitution_boundary` has no later definition, and 021's two constraints are defined only by 021.
+- **Each of the three suites:**
+  - snapshots the database guards after test preparation;
+  - bootstraps through `applyLegacyMigrations`;
+  - removes fixtures through the transactional `withTriggersDisabled`;
+  - restores and verifies the guards in a `finally` block, which also runs when tests fail.
+- The variation order suite's unconditional 062 data migration and its own temporary failure trigger (dropped in its own `finally`) are unchanged.
+- Diffs remove no assertion lines.
+
+**Evidence (local `buildlite_test`, all five corrected suites in one sequential run, `--test-concurrency=1`).**
+
+| Check | Before | After |
+|---|---|---|
+| Tests | n/a | 46 / 46 pass, 0 fail |
+| Guard functions matching latest migration (043 / 078 / 079) | 20 / 20 | 20 / 20 |
+| Disabled user triggers | 0 | 0 |
+| Migration 079 `guard_application_variation_group_linkage` (function matches 079; linkage trigger enabled) | intact | intact |
+| Other database connections | 0 | 0 |
+| Row counts in 17 fixture-bearing tables (clients, users, memberships, developments, packages, purchase orders, commercial events, variation orders and lines, certificates, applications and their variation lines, variation account items, authority allocations, certificate assessments, authorisation audit, cost codes) | baseline | unchanged |
+| Public function and user trigger totals (132 / 115) | baseline | unchanged |
+
+**Release inventory (expanded).**
+- Agreed 37 files.
+- Plus 3 from the first harness correction: `applicationVariationReconciliation.test.js`, `variationAccountCertificateAssessment.test.js`, `helpers/databaseGuardIsolation.js` (new).
+- Plus 3 from this extension: `variationAccountFoundation.test.js`, `variationOrderFoundation.test.js`, `variationAccountAuthorityAllocation.test.js`.
+- **Total 43 files.** The helper file is extended in place, not added again.
+- Unrelated dirty files remain excluded: `DevelopmentWorkspace.orderMatrices.test.jsx`, `packageIdentityMerge.js`, `Test Site 1 - Carpentry Matrix.xlsx`, `hawthornRecoveryFixture.test.js`, and the untracked docs, scripts, build output and review harness.
+
+**Status.**
+- Local and uncommitted in main (worktree copy identical).
+- No migration; the frontier remains 079.
+- No hosted system touched.
+- No commit, push or deployment.
+
+### 14 December 2026: local test database migration ledger discrepancy (recorded; not corrected)
+
+- **Finding (read-only).** `schema_migrations` on the local `buildlite_test` database holds 37 rows, `001_baseline.sql` to `037_variation_account_substitution_corrections.sql`, applied 31 August to 3 September 2026. The repository has migrations to `079_application_variation_grouping.sql`; the 42 from `038_payment_authority.sql` onward are not recorded.
+- **Cause.** Their objects are present because integration test preparation (`prepareIntegrationTestDatabase` and individual suite bootstraps) applies later schema directly, without the migration runner, so the ledger is not updated.
+- **Effect.** Ledger-based checks on the test database cannot confirm 078 or 079. Assurance therefore verifies the database objects themselves: the guard function bodies against their migration definitions, and the triggers.
+- **Scope.** This affects only the local test database. It says nothing about hosted ledgers, which are governed by the release procedure.
+- **Not corrected.** No migration record has been inserted or fabricated, and no hosted database has been read or altered. Any reconciliation, for example rebuilding `buildlite_test` from the migration runner, is a separate decision for the Product Owner and Codex.
+
+### 14 December 2026: final independent assurance acceptance (Codex final GO; committed and pushed to `buildlite-V1-1`; Category A, awaiting manual deployment)
+
+**Acceptance.**
+- The Product Owner completed local acceptance.
+- Codex independently accepted the commercial implementation:
+  - the two-section variation account;
+  - QS valuation before release;
+  - the revised assessment reason rule;
+  - full-width certificate layout;
+  - variation attribution to any active company cost code.
+- Codex then confirmed **final GO** for commit and deployment after the test-harness isolation corrections to all five affected suites.
+- All commercial assurance and test-harness blockers are closed.
+
+**Non-blocking item carried forward.** The local `buildlite_test` migration ledger records only 001 to 037 (see the ledger discrepancy entry above). It affects the local test database only. It does not block release. No migration record was fabricated and no hosted database was read or altered. Reconciliation, for example rebuilding the test database through the migration runner, remains a separate future decision.
+
+**Release.**
+- 43 files committed to `buildlite-V1-1` and pushed, in the commit containing this entry.
+- Excluded:
+  - unrelated dirty files (`DevelopmentWorkspace.orderMatrices.test.jsx`, `packageIdentityMerge.js`, `hawthornRecoveryFixture.test.js`);
+  - the Carpentry workbook;
+  - review harnesses, screenshots and temporary fixtures;
+  - build output;
+  - unrelated untracked material.
+- Category A pre-release checks:
+  - production client build succeeded, built outside the repository;
+  - `git diff --check` clean;
+  - every relative import in the release resolves to a tracked or released file.
+
+**Category.** A: application only. No migration; the frontier remains **079**.
+
+**Deployment (Product Owner, manual).**
+1. In Render, manually select the release commit.
+2. Confirm `/health` is ready and the frontier is 079.
+3. Manually publish the matching Netlify build.
+4. Carry out a focused functional and visual check:
+   - certificate Variations stage (two sections, valuation before release, full width);
+   - an application variation on an active company code outside the order;
+   - the CVR row for that code.
+
+Valhalla's contractual activation and both notice dispatch suspensions are preserved. CE-003 is not commenced. Locked-certificate redesign and light-theme refinement remain backlog items.

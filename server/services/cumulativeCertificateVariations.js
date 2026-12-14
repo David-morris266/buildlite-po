@@ -6,6 +6,8 @@ const integrity=require('./variationCertificationIntegrity');
 const assessments=require('./variationAccountCertificateAssessmentRepository');
 const workflow=require('./certificateVariationWorkflow');
 const {hashCanonicalJson}=require('./canonicalJsonIntegrity');
+const reasonRule=require('./variationAssessmentReasonRule');
+const valuation=require('./variationValuation');
 const error=(status,message)=>Object.assign(new Error(message),{status});
 // PO-001 Slice 7B (Codex P1): this route also creates application claim lines, under the package lock.
 async function refuseDuplicateReference(db,clientId,applicationId,reference){const refused=await require('./applicationVariationRepository').referenceRefusal(db,clientId,applicationId,reference);if(refused)throw Object.assign(error(409,refused.message),{refusalCode:refused.code});}
@@ -37,7 +39,7 @@ function rowFor(c,item,authority){
  const pos=c.history.position('va',item.id,c.cert.certificate_number);
  const claim=matched[0]||null,previousClaim=prior?Number(prior.cumulative_claim):null;
  const conflict=matched.length>1?'Multiple current claim lines require reconciliation before editing this variation.':pos.conflict;
- return {variationAccountItemId:item.id,reference:item.variation_reference,contractorReference:item.contractor_reference||null,description:item.description,itemVersion:Number(item.version),contractorPosition:item.current_contractor_value==null?null:Number(item.current_contractor_value),qsForecast:item.current_qs_forecast==null?null:Number(item.current_qs_forecast),forecastStatus:item.forecast_status,
+ return {variationAccountItemId:item.id,reference:item.variation_reference,contractorReference:item.contractor_reference||null,description:item.description,costCode:item.cost_code||null,costCodeId:item.cost_code_id||null,itemVersion:Number(item.version),contractorPosition:item.current_contractor_value==null?null:Number(item.current_contractor_value),qsForecast:item.current_qs_forecast==null?null:Number(item.current_qs_forecast),forecastStatus:item.forecast_status,
   withdrawnDraft:!saved&&c.withdrawn.some(a=>a.variation_account_item_id===item.id),previousClaim,claimToDate:claim?Number(claim.cumulative_claim):previousClaim,claimLineId:claim?.id||null,assessment:saved||null,previousCertified:saved?.status==='locked'?saved.previousCertified:pos.previousCertified,assessmentToDate:saved?.cumulativeCertified??null,authority,conflict,
   token:token({base:c.baseToken,itemVersion:item.version,assessmentVersion:saved?.version,assessmentId:saved?.id,previousCertified:pos.previousCertified,priorClaimId:prior?.id,priorClaim:previousClaim,claims:matched.map(l=>({id:l.id,claim:l.cumulative_claim,value:l.contractor_variation_value}))})};
 }
@@ -67,6 +69,17 @@ async function read(clientId,packageId,certificateId,auth,db={query}){
     separateClaimLineId:row.claimLineId||null};
   }
  }
+ // Approved two-section account: a variation with live issued VO authority sits under Issued Variation
+ // Orders (valued at the VO, no overall assessment); every other variation is an application variation
+ // valued by its QS assessed value. A variation later formalised keeps its identity and history.
+ const bases=await valuation.latestValuationBases(db,clientId,c.items.map(i=>i.id));
+ for(const row of rows){
+  const vo=Number(row.authority?.effectiveVoAuthority||0),item=c.items.find(i=>i.id===row.variationAccountItemId);
+  row.section=vo!==0?'issued_vo':'application';row.voValue=vo!==0?vo:null;
+  const basis=bases.get(row.variationAccountItemId);row.valuationBasis=basis?.reason||null;
+  const firstVo=allocations.filter(a=>a.variation_account_item_id===row.variationAccountItemId&&a.source_type==='variation_order_line'&&a.allocation_kind!=='reversal').map(a=>new Date(a.created_at).getTime()).sort((x,y)=>x-y)[0];
+  row.formalisedFromApplication=vo!==0&&firstVo!=null&&item&&firstVo>new Date(item.created_at).getTime();
+ }
  const sources=await workflow.authorityCandidates(db,clientId,packageId);for(const source of sources){const position=c.history.position(source.sourceType==='commercial_event'?'ce':'vo',source.sourceId,c.cert.certificate_number);source.previousCertified=position.previousCertified;source.token=token({base:c.baseToken,source:source.id,value:source.currentAuthority,previousCertified:position.previousCertified});if(position.conflict){source.reviewRequired=true;source.reviewReason=position.conflict;}}
  // PO-001 Slice 7A (migration 079): a line resolved into a variation group is not unmatched; it is
  // shown against its group claim and is never offered for separate reconciliation.
@@ -81,6 +94,10 @@ async function save(clientId,packageId,certificateId,body,auth){
  const requireMutation=key=>{permission(auth,key);requiredPermissions.add(key);};
  try{
  if(body.assessmentToDate!=null&&String(body.assessmentToDate).trim()!=='')requireMutation(PERMISSIONS.VARIATION_ACCOUNT_ASSESS);
+ if(valuation.given(body.thisCertificate))requireMutation(PERMISSIONS.VARIATION_ACCOUNT_ASSESS);
+ // Approved two-section account: the contractor's overall claim and the QS assessed value are recorded
+ // with the certification, through the existing forecast authority (variation_account.forecast_edit).
+ if(valuation.given(body.contractorValue)||valuation.given(body.qsAssessedValue))requireMutation(PERMISSIONS.VARIATION_ACCOUNT_FORECAST_EDIT);
  if(!body.variationAccountItemId)requireMutation(PERMISSIONS.VARIATION_ACCOUNT_CREATE);
  if(body.reconcileContractorPosition===true)requireMutation(PERMISSIONS.VARIATION_ACCOUNT_FORECAST_EDIT);
  if(body.sourceCandidateId){requireMutation(PERMISSIONS.VARIATION_ACCOUNT_CREATE);requireMutation(PERMISSIONS.VARIATION_ACCOUNT_ASSESS);requireMutation(PERMISSIONS.VARIATION_ACCOUNT_AUTHORITY_ALLOCATE);}
@@ -112,9 +129,13 @@ async function save(clientId,packageId,certificateId,body,auth){
   // share the group's contractor reference, so a second per-line claim was refused as a duplicate).
   if(item?.variation_group_id){const refused=await require('./applicationVariationRepository').groupLineRefusal(db,clientId,item);throw Object.assign(error(409,refused.message),{refusalCode:refused.code});}
   const cumulativeClaim=amount(body.claimToDate,'Cumulative contractor claim');
-  const assess=body.assessmentToDate!=null&&String(body.assessmentToDate).trim()!=='';
+  // Direct current-period entry (approved two-section account): this certificate's movement is sent
+  // as thisCertificate and converted here against the tokenised previous certification. The legacy
+  // cumulative assessmentToDate field is still accepted.
+  const byMovement=valuation.given(body.thisCertificate);
+  const assess=byMovement||(body.assessmentToDate!=null&&String(body.assessmentToDate).trim()!=='');
   if(assess)permission(auth,PERMISSIONS.VARIATION_ACCOUNT_ASSESS);else if(Object.hasOwn(body,'assessmentToDate')&&originalRow?.assessment)throw error(400,'Use Withdraw draft assessment to remove an existing decision; blank is not a saved zero.');
-  const cumulative=assess?amount(body.assessmentToDate,'Cumulative QS assessment'):null;
+  let cumulative=assess&&!byMovement?amount(body.assessmentToDate,'Cumulative QS assessment'):null;
   const claimChanged=newItem||!originalRow.claimLineId||p(originalRow.claimToDate)!==p(cumulativeClaim);
   if(claimChanged)requireMutation(PERMISSIONS.VARIATION_ACCOUNT_CREATE);
   if(claimChanged&&originalRow?.claimLineId&&!String(body.claimAmendmentReason||'').trim())throw error(400,'Record a reason for amending the recorded application claim.');
@@ -122,7 +143,7 @@ async function save(clientId,packageId,certificateId,body,auth){
    const description=String(body.description||'').trim();if(!description)throw error(400,'Describe the new variation.');
    const pkg=(await db.query('SELECT * FROM packages WHERE client_id=$1 AND id=$2',[clientId,packageId])).rows[0];
    // Claim history has its own immutable source record; it is not a forecast.
-   const seedLine={contractor_reference:body.contractorReference||null,contractor_description:description,contractor_variation_value:cumulativeClaim,id:null};
+   const seedLine={contractor_reference:body.contractorReference||null,contractor_description:description,contractor_variation_value:valuation.given(body.contractorValue)?amount(body.contractorValue,'Contractor claim'):cumulativeClaim,id:null};
    // PO-001 Slice 7B (Codex P1): one contractor reference is one source claim per application.
    await refuseDuplicateReference(db,clientId,c.app.id,seedLine.contractor_reference);
    // Create the claim before its VA so contractor provenance references a real line.
@@ -141,7 +162,7 @@ async function save(clientId,packageId,certificateId,body,auth){
   if(!line&&originalRow.claimLineId)line=c.lines.find(l=>l.id===originalRow.claimLineId);
   const priorLine=line?{...line}:null;
   if(!line)await refuseDuplicateReference(db,clientId,c.app.id,item.contractor_reference);
-  if(!line)line=(await db.query(`INSERT INTO subcontract_payment_application_variation_lines(client_id,application_id,package_id,contractor_reference,contractor_description,contractor_variation_value,previous_claim,current_claim,cumulative_claim,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,[clientId,c.app.id,packageId,item.contractor_reference,item.description,item.current_contractor_value??cumulativeClaim,previousClaim,m(p(cumulativeClaim)-p(previousClaim)),cumulativeClaim,...actor(auth)])).rows[0];
+  if(!line)line=(await db.query(`INSERT INTO subcontract_payment_application_variation_lines(client_id,application_id,package_id,contractor_reference,contractor_description,contractor_variation_value,previous_claim,current_claim,cumulative_claim,created_by_user_id,created_by_membership_id,created_by_provider_user_id,created_by_display_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,[clientId,c.app.id,packageId,item.contractor_reference,item.description,valuation.given(body.contractorValue)?amount(body.contractorValue,'Contractor claim'):item.current_contractor_value??cumulativeClaim,previousClaim,m(p(cumulativeClaim)-p(previousClaim)),cumulativeClaim,...actor(auth)])).rows[0];
   if(claimChanged||!line.variation_account_item_id){
    line=(await db.query("UPDATE subcontract_payment_application_variation_lines SET previous_claim=$1,current_claim=$2,cumulative_claim=$3,variation_account_item_id=$4,reconciliation_state='matched',updated_at=NOW() WHERE id=$5 RETURNING *",[previousClaim,m(p(cumulativeClaim)-p(previousClaim)),cumulativeClaim,item.id,line.id])).rows[0];
   }
@@ -154,19 +175,32 @@ async function save(clientId,packageId,certificateId,body,auth){
    await db.query(`INSERT INTO package_variation_account_contractor_positions(client_id,variation_account_item_id,contractor_value,contractor_reference,source_type,source_id,reason,item_version,actor_user_id,actor_membership_id,actor_provider_user_id,actor_display_name) VALUES($1,$2,$3,$4,'application_line',$5,'Revised cumulative payment claim; not agreement of final entitlement',$6,$7,$8,$9,$10)`,[clientId,item.id,cumulativeClaim,item.contractor_reference,line.id,Number(item.version)+1,...actor(auth)]);
   }
   if(!assess&&reconcile&&originalRow?.assessment)integrity.assertCeiling({...item,current_contractor_value:cumulativeClaim},originalRow.assessmentToDate);
+  // Approved two-section account: the contractor's overall claim and the QS assessed value are recorded
+  // in this transaction, before the certification is checked against them (ceilings, release gate).
+  const valuationGiven=valuation.given(body.contractorValue)||valuation.given(body.qsAssessedValue);
+  if(valuationGiven){const locked=(await db.query('SELECT * FROM package_variation_account_items WHERE client_id=$1 AND id=$2 FOR UPDATE',[clientId,item.id])).rows[0];item=await valuation.applyValuation(db,{clientId,item:locked,auth,contractorValue:body.contractorValue,assessedValue:body.qsAssessedValue,basis:body.valuationBasis,label:item.variation_reference,context:`Payment Certificate ${c.cert.certificate_number}`});}
   let resultAssessment=null;
   if(assess){
+   if(byMovement)cumulative=m(p(previousCertified)+p(amount(body.thisCertificate,'This certificate')));
    const current=m(p(cumulative)-p(previousCertified));
-   const decision=body.decision||(current===0?(cumulative===0?'rejected':'no_current_draw'):'assessed');
+   // Unformalised expenditure is released only against an established QS assessed value.
+   await valuation.assertReleasable(db,{clientId,item,current,auth});
+   const decision=body.decision||(byMovement?valuation.certificationDecision({current,cumulative,item}):(current===0?(cumulative===0?'rejected':'no_current_draw'):'assessed'));
    let basis=String(body.basis||'').trim();
    const unchanged=originalRow?.assessment&&p(originalRow.assessmentToDate)===p(cumulative)&&originalRow.assessment.decision===decision;
-   const changedToNoDraw=decision==='no_current_draw'&&originalRow?.assessment&&p(originalRow.assessment.currentAssessment)!==0;
-   const material=!unchanged&&(changedToNoDraw||current<0||(current!==0&&previousCertified!==0&&Math.sign(current)!==Math.sign(previousCertified))||decision==='rejected'||p(cumulative)!==p(cumulativeClaim)||(originalRow?.assessment&&p(cumulative)<p(originalRow.assessmentToDate)));
-   if(material&&(!basis||['Agreed cumulative application assessment','Previous certification carried forward; no current draw','QS assessment carried forward unchanged; revised claim recorded'].includes(basis)))throw error(400,'Record a reason for the difference, rejection or signed correction.');
+   // Product Owner decision 5 (11 Dec 2026): a routine partial release needs no reason. Reasons are
+   // required for negative adjustments, sign changes, rejection and certification above the issued
+   // VO; the valuation reason is recorded with the QS assessed value (variationValuation).
+   const formalVo=await reasonRule.formalVoAuthority(db,clientId,item.id,auth);
+   const requirement=reasonRule.reasonRequirement({cumulative,previousCertified,formalVo,decision,value:item.current_qs_forecast});
+   if(requirement&&!reasonRule.hasReason(basis))throw error(400,reasonRule.reasonRefusal(requirement,item.variation_reference));
    if(unchanged&&(!basis||basis==='Agreed cumulative application assessment'))basis='QS assessment carried forward unchanged; revised claim recorded';
    if(!basis)basis=decision==='no_current_draw'?'Previous certification carried forward; no current draw':'Agreed cumulative application assessment';
    const saved=await assessments.saveAssessmentInTransaction(db,clientId,packageId,certificateId,{variationAccountItemId:item.id,applicationVariationLineId:line.id,currentAssessment:current,decision,basis,...(body.creditAttribution!==undefined?{creditAttribution:body.creditAttribution}:current===0?{creditAttribution:null}:{})},auth);
    if(!saved.ok)throw error(saved.status,saved.message);resultAssessment=saved.assessment;
+   await integrity.validateCertificate(db,clientId,packageId,c.cert,await assessments.listAssessments(clientId,packageId,certificateId,db));
+  }else if(valuationGiven){
+   // A revised value must still cover what is certified to date on this Draft.
    await integrity.validateCertificate(db,clientId,packageId,c.cert,await assessments.listAssessments(clientId,packageId,certificateId,db));
   }
   const result={variationAccountItemId:item.id,claimLineId:line.id,assessment:resultAssessment,reference:item.variation_reference};

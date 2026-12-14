@@ -14,11 +14,11 @@
 // Product Owner decisions B and C (3 December 2026): on a multi-code contractual account every
 // Commercial Event needs a deliberate governed cost-code selection before it is submitted for
 // approval (a Draft may stay incomplete). Recoveries use the account's own codes; other events use
-// the development's established codes (the existing Slice 7A eligibility rule), so legitimate
-// expenditure on another established development code is not refused. Approval re-checks it, so
+// any active, unique Company Cost Code (PO decision 14 Dec 2026, superseding the Slice 7A development-
+// established rule), so legitimate expenditure on another company code is not refused. Approval re-checks it, so
 // an approved event is never financially unattributed. Single-code and legacy packages keep their
 // established behaviour.
-const { establishedCodes } = require('./developmentEstablishedCostCodes');
+const { normaliseCostCodeKey: normaliseKey } = require('./cvrCloseFormulas');
 
 const text = (value) => String(value ?? '').trim();
 const isUuid = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text(value));
@@ -62,18 +62,22 @@ function selectionOutsideAccount(account, selection) {
   };
 }
 
-// Refusal (or null) for an explicit non-recovery selection on a multi-code account: the code must
-// be established in the development (budget line, CVR membership or an approved order code).
+// Refusal (or null) for an explicit non-recovery selection on a multi-code account. Product Owner
+// decision (14 December 2026, consistent with the 7 December procurement decision): the code must be
+// an ACTIVE, UNIQUE Company Cost Code of this tenant. Development membership (budget line, CVR
+// membership or an approved order code) is no longer a prerequisite; an unbudgeted code reaches the
+// CVR at zero original budget and nothing is written to the budget. Recoveries keep the account rule.
 async function selectionOutsideDevelopment(db, clientId, developmentId, account, selection) {
   if (!account?.multiCode || selection?.provenance !== 'explicit' || !selection.costCodeId) return null;
-  const codes = await establishedCodes(db, clientId, developmentId);
-  if (codes.some((code) => String(code.costCodeId) === String(selection.costCodeId))) return null;
-  return {
-    ok: false,
-    status: 409,
-    code: 'commercial-event-cost-code-not-established',
-    message: `Cost code ${selection.costCodeKey || ''} is not established in this development. Select one of the development's cost codes, or add the code to the development through governed cost-code onboarding first. Nothing has been saved.`.replace('code  is', 'code is'),
-  };
+  const row = (await db.query('SELECT id, code, is_active FROM cost_codes WHERE client_id=$1 AND id=$2', [clientId, selection.costCodeId])).rows[0];
+  const shown = selection.costCodeKey || row?.code || '';
+  const refuse = (message) => ({ ok: false, status: 409, code: 'commercial-event-cost-code-not-active', message: `Cost code ${shown} ${message} Nothing has been saved.` });
+  if (!row) return refuse('is not a Company Cost Code of this company. Select an active Company Cost Code.');
+  if (row.is_active !== true) return refuse('is inactive in Company Cost Codes. A Cost Code administrator must reactivate it first.');
+  const key = normaliseKey(row.code);
+  const sharing = (await db.query('SELECT code FROM cost_codes WHERE client_id=$1 AND is_active=true AND id<>$2', [clientId, row.id])).rows.some((other) => normaliseKey(other.code) === key);
+  if (sharing) return refuse('matches more than one active Company Cost Code. Resolve the duplicate in Company Cost Codes first.');
+  return null;
 }
 
 // The submission (and approval) gate. `event` is the stored Commercial Event read model.
