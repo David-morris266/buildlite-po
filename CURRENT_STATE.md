@@ -1,6 +1,38 @@
 # BuildLite Current State
 
-## Current checkpoint - 9 December 2026 (S0019 grouped variation certification: Codex final GO, committed, awaiting manual release)
+## Current checkpoint - 14 December 2026 (hosted Valhalla UAT checkpoint passed; development closeout; next priority CE-003)
+
+Read this section first. Earlier checkpoints below are historical except where this section changes them.
+
+- **Operational release.** `0f7f7c0` on `buildlite-V1-1`, deployed manually by the Product Owner (Category A, application only). Migration frontier **079**.
+  - The certificate variation account has two sections, issued VOs above application variations, with QS valuation before release, direct current-period entry, the revised assessment reason rule and "Outstanding claim balance".
+  - Full-width certificate workspace.
+  - Application-wide light/dark theme and favicon.
+  - Variations and non-recovery Commercial Events may use any active, unique company cost code, with order codes listed first. An unbudgeted code reaches the CVR at zero budget without changing the approved budget.
+  - Five variation test suites isolate and restore database guards, including on failure.
+  - Independent commercial and test-harness assurance: Codex final GO.
+- **Hosted UAT checkpoint (Product Owner).** Brookfield Drainage Ltd, S0019, Payment Certificate 2, Welford Road:
+  - ordered works £105,773.33;
+  - issued VO certification £3,000.00;
+  - new unformalised foundation extra depth variation on 5001: QS assessment £3,500, certified £3,333.33 under Exceptional Payment Authority;
+  - gross £112,106.66, retention £2,802.67, net £109,303.99; £166.67 assessed liability remains;
+  - CVR: certified £187,693.96 → £299,800.62, EFC £19,063,545.77 → £19,067,045.77 (+£3,500); budget, committed and actual unchanged;
+  - 5001: change exposure £3,500, EFC £796,181.69. Formal VO treatment on 3380 and 3410 is unchanged and correct.
+  - A successful checkpoint, not exhaustive acceptance of every variation or notice scenario. Detail and arithmetic: UAT supplement, 14 December 2026 hosted checkpoint.
+- **Unchanged.** Valhalla's contractual activation and both notice dispatch suspensions; existing Locked certificates and locked CVR snapshots; the Site Start Budget and Projected Adjustments. Rollback to `068a935` remains excluded.
+- **Outstanding (carried under existing Master Improvement Register v1.1 IDs; see the supplement's 14 December reconciliation):**
+  - paperless certificate review from Payment Approval (CERT-004);
+  - simplified submitted and approved certificate presentation (CERT-002);
+  - natural commercial terminology (CERT-002/CERT-004);
+  - light-theme contrast and visual refinements (UX-016);
+  - governed recovery of committed but unreconciled save evidence (CERT-002/UX-007);
+  - local test database migration ledger discrepancy (TEST-003, non-blocking);
+  - further independent variation scenario testing (TEST-002/VA-001);
+  - the retained 7 December observations.
+- **Unresolved documentation discrepancies.** The v1.1 workbook does not yet reflect the 10 to 14 December releases or the UX-016 status change (v1.2 consolidation awaits Product Owner approval). Terminology has no dedicated register ID.
+- **Next development priority.** **CE-003: responsibility, contra-charges and commercial recovery.** The approved interactive variation and recovery prototype establishes the intended certificate experience. Not commenced; start only with explicit slice approval, from the current `buildlite-V1-1` head.
+
+## Previous checkpoint - 9 December 2026 (S0019 grouped variation certification: Codex final GO, committed, awaiting manual release)
 
 Read this section first. The 7 December and 4 December checkpoints below remain in force except where this section changes it.
 

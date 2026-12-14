@@ -367,7 +367,13 @@ BL-038B implements the CE model / override / audit. BL-038C implements the close
 
 ## 7. Near-term sequencing
 
-### Current sequencing - 1 December 2026
+### Sequencing update - 14 December 2026
+
+- PO-001 reached a successful hosted Valhalla UAT checkpoint on release `0f7f7c0` (frontier 079).
+- The Product Owner set **CE-003** (responsibility, contra-charges and commercial recovery) as the next development priority. The approved interactive variation and recovery prototype establishes the intended certificate experience.
+- Not commenced. Commercial policy in sections 1, 4 and 6 is unchanged. Detail: the `CURRENT_STATE.md` current checkpoint and the dated UAT supplement.
+
+### Previous sequencing - 1 December 2026
 
 Authoritative current status is the "Current checkpoint" in `CURRENT_STATE.md`. This file's commercial policy (sections 1, 4 and 6) is unchanged by the sequencing below.
 

@@ -3129,3 +3129,129 @@ These suites re-enabled their triggers but re-applied migrations 032 to 037 in s
    - the CVR row for that code.
 
 Valhalla's contractual activation and both notice dispatch suspensions are preserved. CE-003 is not commenced. Locked-certificate redesign and light-theme refinement remain backlog items.
+
+### 14 December 2026: hosted Valhalla UAT observations (recorded; no implementation)
+
+Recorded from Product Owner hosted Valhalla UAT on 14 December 2026. Record only: no implementation, commit or deployment.
+
+**1. Payment Approval: paperless certificate review.**
+- **Requirement.** Each submitted certificate in Payment Approval needs a prominent **View certificate** action. It opens the exact submitted certificate in a familiar read-only layout:
+  - ordered works and matrices;
+  - the full variation account;
+  - recoveries;
+  - QS comments;
+  - supporting evidence.
+- **Return.** The approver can return to Payment Approval without losing review context or any approval comments already entered.
+- **Safeguards.** Approval permissions, submitted-version integrity and all existing authority safeguards are preserved. The view shows the submitted version; it does not recalculate it or open a later draft.
+- **Not wanted.** The full certificate is not duplicated within the routine Payment Approval screen. That screen stays focused on the approval decision.
+
+**2. User-facing terminology.**
+- **Requirement.** Replace developer-oriented terms with natural UK housebuilding commercial language. Examples:
+
+| Current | Proposed |
+|---|---|
+| Human Commercial Reason | Reason for approval |
+| Unsupported | Requires additional authority |
+| Immutable commercial record | Approved certificate |
+| Frozen assessment breakdown | Approved assessment breakdown |
+| Frozen certificate position | Position at certification |
+
+- **Scope.** Wording only. The underlying technical meanings, data, audit evidence and safeguards are unchanged.
+
+**Coordination.**
+- Both items are to be coordinated with the recorded locked-certificate presentation improvement (14 December 2026 local review observations, item 2).
+- The read-only certificate view for Payment Approval and the approved or locked certificate view should share one familiar layout and one vocabulary, so the approver and the QS see the same certificate presentation.
+
+**Status.** Recorded backlog items with no implementation. No commit or deployment.
+
+## 14 December 2026: hosted Valhalla UAT checkpoint and development closeout (successful hosted checkpoint; Product Owner)
+
+**Release.**
+- Operational release `0f7f7c0` on `buildlite-V1-1`, deployed manually by the Product Owner (Category A). Migration frontier **079**.
+- Implemented:
+  - the revised two-section variation account, with QS valuation before release;
+  - the full-width certificate workspace;
+  - the application-wide light and dark theme, and the favicon;
+  - company-wide variation cost-code selection.
+- Independent commercial and test-harness assurance completed (Codex final GO; see the final independent assurance entry above).
+
+**Hosted acceptance (Product Owner, independent).** Brookfield Drainage Ltd, S0019, Payment Certificate 2, Welford Road.
+
+| Element | Amount |
+|---|---:|
+| Ordered works | £105,773.33 |
+| Existing issued VO certification | £3,000.00 |
+| New unformalised foundation extra depth variation, cost code 5001: QS overall assessment £3,500.00, certified | £3,333.33 |
+| Exceptional Payment Authority | £3,333.33 |
+| Gross certificate | £112,106.66 |
+| Retention | £2,802.67 |
+| Net payment | £109,303.99 |
+| Remaining assessed liability on the new variation | £166.67 |
+
+**Hosted CVR reconciliation.**
+
+| Measure | Before PC2 | After PC2 |
+|---|---:|---:|
+| Budget | £18,317,952.49 | £18,317,952.49 |
+| Committed | £7,633,702.84 | £7,633,702.84 |
+| Certified | £187,693.96 | £299,800.62 |
+| Actual | £10,161.34 | £10,161.34 |
+| EFC | £19,063,545.77 | £19,067,045.77 |
+| Variance | -£745,593.28 | -£749,093.28 |
+
+- **Cost code 5001:**
+  - budget £792,681.69;
+  - committed £780,791.46;
+  - uncommitted £11,890.23;
+  - change exposure £3,500.00;
+  - EFC £796,181.69.
+- **Existing formal VO treatment remains correct:**
+  - 3380 Road Cleaning: £2,500 commitment, zero change exposure, EFC £30,000;
+  - 3410 Skips: £5,000 commitment, zero change exposure, EFC £67,500.
+
+**Arithmetic check (documentation, from the reported figures).**
+- Certificate:
+  - gross £105,773.33 + £3,000.00 + £3,333.33 = £112,106.66;
+  - retention at 2.5% = £2,802.67;
+  - net £112,106.66 − £2,802.67 = £109,303.99;
+  - remaining assessed liability £3,500.00 − £3,333.33 = £166.67.
+- CVR:
+  - certified moves by £112,106.66, equal to the gross certificate;
+  - EFC and variance each move by £3,500.00, equal to the new variation's QS assessment;
+  - budget, committed and actual are unchanged.
+- Cost code 5001:
+  - committed £780,791.46 + uncommitted £11,890.23 = budget £792,681.69;
+  - budget + change exposure £3,500.00 = EFC £796,181.69.
+
+The Product Owner's hosted screenshots support the financial reconciliation; they are held by the Product Owner and not stored in the repository.
+
+**Scope of acceptance.** This is a successful hosted UAT checkpoint. It is not exhaustive acceptance of every variation or notice scenario. Further independent variation scenario testing remains outstanding. Valhalla's contractual activation and both notice dispatch suspensions are unchanged.
+
+**Next development priority.**
+- **CE-003: responsibility, contra-charges and commercial recovery** (Product Owner, 14 December 2026).
+- The approved interactive variation and recovery prototype establishes the intended certificate experience.
+- Implementation has not commenced; it starts only with explicit approval of a slice.
+
+### 14 December 2026: reconciliation with the Master Improvement Register v1.1
+
+The v1.1 workbook remains the prioritised backlog. As before, it is not edited by this record: no IDs are added, renumbered or removed. Outstanding items from this supplement are carried under existing IDs as follows, for consolidation at the next register version.
+
+| Outstanding item (supplement section) | Register ID(s) | Disposition carried forward |
+|---|---|---|
+| Paperless certificate review from Payment Approval (14 Dec hosted observations, item 1) | CERT-004; related UX-001, CERT-002 | Outstanding. View certificate read-only from Payment Approval; return without losing review context or comments. |
+| Simplified submitted and approved certificate presentation (14 Dec local review, item 2) | CERT-002; related CERT-006 | Outstanding. Familiar read-only layout with progressive disclosure of evidence; shared with the Payment Approval view. |
+| Natural commercial terminology (14 Dec hosted observations, item 2) | CERT-002, CERT-004; related CVR-003 | Outstanding. Wording only; meanings and safeguards unchanged. No dedicated register ID exists (see discrepancies). |
+| Light-theme contrast and visual refinements (14 Dec local review, item 3) | UX-016; related UX-005, UX-006 | UX-016 v1.1 "Deliberately deferred" is superseded in fact: the application-wide light/dark theme is released (`0f7f7c0`) and in hosted use. Contrast, shadow and locked-panel legibility refinement outstanding. |
+| Favicon | BRAND-002 | Released in `0f7f7c0`. |
+| Governed recovery of committed but unreconciled save evidence (10 Dec compact certificate acceptance) | CERT-002; related UX-007, VA-001 | Outstanding. Audited recovery action instead of reliance on a page reload. |
+| Company-wide variation cost-code selection; two-section variation account (11 to 14 Dec) | PO-001, VA-001 | Released in `0f7f7c0`; hosted checkpoint passed (S0019 PC2). PO-001 and VA-001 stay partially implemented pending further scenario testing. |
+| Further independent variation scenario testing | TEST-002, VA-001 | Outstanding. |
+| Local test database migration ledger discrepancy (14 Dec) | TEST-003; related OPS-001 | Outstanding, non-blocking, local test database only. |
+| Responsibility, contra-charges and commercial recovery | CE-003 | Outstanding (launch requirement). **Next development priority**; not commenced. |
+| Retained observations from 7 Dec: Raise VO on fully formalised variations; VO PDF output; house type in the certificate grid; "Unknown Development" package header; bulk plot selection | As recorded in the 7 December checkpoints | Unchanged; still outstanding. |
+
+**Unresolved discrepancies (recorded, not resolved here).**
+1. The v1.1 workbook does not yet record the 10 to 14 December releases, the UX-016 status change or the items above. Its Read Me still describes PO-001 as the next major workstream. Consolidation into a v1.2 workbook is a separate documentation task for Product Owner approval.
+2. Natural commercial terminology has no dedicated register ID. It is carried under CERT-002 and CERT-004 until the next register version assigns one, if the Product Owner wishes.
+3. The local test database `schema_migrations` ledger records only 001 to 037, although objects through 079 are present (non-blocking; recorded separately above).
+4. `CURRENT_STATE.md` and `PROJECT_SPINE.md` had no checkpoint for the 10 to 14 December work until this closeout. They are updated with this record.

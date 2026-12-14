@@ -1,6 +1,22 @@
 # BuildLite Project Spine
 
-## Current checkpoint - 9 December 2026 (S0019 grouped variation certification)
+## Current checkpoint - 14 December 2026 (hosted Valhalla UAT checkpoint; next priority CE-003)
+
+Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint.
+
+- **Release:** `0f7f7c0` on `buildlite-V1-1`, deployed manually (Category A; frontier 079). It contains:
+  - the two-section variation account with valuation before release;
+  - the full-width certificate workspace;
+  - the light/dark theme and favicon;
+  - company-wide variation cost-code selection;
+  - test database guard isolation.
+  - Codex final GO.
+- **Hosted checkpoint passed:** S0019 Payment Certificate 2 (Brookfield Drainage Ltd, Welford Road), gross £112,106.66, net £109,303.99. The CVR reconciles: certified +£112,106.66, EFC +£3,500 on 5001. Not exhaustive acceptance of every variation or notice scenario.
+- **Outstanding:** carried under existing Master Improvement Register v1.1 IDs (supplement, 14 December reconciliation). Includes Payment Approval certificate review, certificate presentation, terminology, light-theme refinement, governed save-evidence recovery, the test-ledger discrepancy and further variation scenario testing.
+- **Unchanged:** Valhalla's activation and both notice dispatch suspensions; Locked certificates and CVR snapshots.
+- **Next:** **CE-003**, responsibility, contra-charges and commercial recovery. The approved variation and recovery prototype is the target experience. Not commenced. Start new assignments from the current `buildlite-V1-1` head.
+
+## Previous checkpoint - 9 December 2026 (S0019 grouped variation certification)
 
 Read this section first; dated sections below are historical. Status detail is in the `CURRENT_STATE.md` current checkpoint.
 
