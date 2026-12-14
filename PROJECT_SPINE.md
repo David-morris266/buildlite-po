@@ -259,27 +259,7 @@ Management Reporting
 
 ## Development Principles
 
-1. Existing working functionality must not be rewritten unless specifically instructed.
-
-2. New modules must integrate with existing modules.
-
-3. Purchase Orders remain the foundation of the platform.
-
-4. Cost-code **identity** is client-owned and must be controlled as a Master. BuildLite must not impose its own numbering chart.
-
-5. Measurement Schedules remain flexible.
-
-6. Approved commitments drive **System Forecast**. They do not, by themselves, equal expected outturn.
-
-7. Potential liabilities remain visible before approval.
-
-8. QS expected-liability treatment and other forecast adjustments remain visible, auditable, and must not rewrite the underlying fact. **HD-001 resolved:** submitted CE expected liability defaults to full submitted value and feeds **Final Forecast**, not System Forecast. **HD-038-2:** Final Forecast = System Forecast + CE Expected Liability + Commercial Adjustment. **BL-038C BANKED** at `b036bc9`; human UAT + forensic PASS.
-
-9. Commercial Governance overrides convenience.
-
-10. Auditability is mandatory.
-
-11. Client cost-code identity is authoritative. BuildLite classification is metadata. Test Site 1 `5231` / `5400` are UAT examples, not a mandatory chart.
+Incorporated 14 December 2026 into the governing documents, to avoid a competing list. Product, commercial and experience principles: `docs/PRODUCT_CONSTITUTION.md` §1, §1A and §4A (including Purchase Orders as the foundation, flexible measurement schedules, potential liabilities visible before approval, auditable judgement that never rewrites the fact, client-owned cost-code identity, and governance never weakened for convenience). Working method (no rewriting working functionality unless instructed; new modules integrate with existing modules): `AGENTS.md`.
 
 ---
 

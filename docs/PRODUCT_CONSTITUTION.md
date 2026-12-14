@@ -2,11 +2,11 @@
 
 > Release policy settled 26 November 2026: [Technical Operations Manual section 8](operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md#8-build-test-deployment-and-rollback) is the single A/B/C release procedure. Use proportionate migration assurance, preserve financial/security invariants and explicit action authority; historical checklists do not add routine restore gates.
 
-**Purpose:** Durable product intent and deferred-decision register for future development sessions. Read this **before planning a product slice**.
+**Purpose:** The governing commercial authority: durable product intent, product experience principles, commercial foundations, terminology and the human-decision and deferred register. Read this **before planning a product slice**.
 
 **Not:** a status log, a rewrite of the external Master Documentation, or a substitute for banked code.
 
-**Companion files:** `CURRENT_STATE.md` (what is banked now) · `PROJECT_SPINE.md` (development principles) · `docs/DATABASE.md` (schema/runbook).
+**Companion files:** `CURRENT_STATE.md` (repository restart authority: what is banked, deployed and next) · `PROJECT_SPINE.md` (programme checkpoints) · `AGENTS.md` (working method: roles, development sequence, verification) · `docs/operations/BUILDLITE_TECHNICAL_OPERATIONS_MANUAL.md` (release and operational safety) · `docs/DATABASE.md` (schema/runbook) · Master Improvement Register (backlog with stable IDs).
 
 **Baseline when this file was created:** HEAD `b34ea608b1547548422c87e5a87994f4b0d9be33` — `BL-034B - Add Simple Selling Costs proposal` on `buildlite-V1-1`.
 
@@ -56,6 +56,26 @@ These principles sit above slice sequencing. Later banked code implements them; 
 
 ---
 
+## 1A. Product experience principles
+
+Adopted 14 December 2026 from Doc 43A v2.0 (see §3). These principles apply §1 to everyday use. Working method and verification are in `AGENTS.md`.
+
+1. **Commercial workflow before technical architecture.** Every feature answers a commercial question. Define the QS or approver task and its acceptance before choosing the technical design. Do not build features only because other systems have them; BuildLite is not COINS or accounting software.
+2. **Excel is the usability benchmark** (§1.3). Spreadsheet efficiency with database control and integrity: inline monetary entry, familiar keyboard movement, meaningful cost-code and supplier descriptions, logical grouping, visible totals and an obvious save action. Avoid drawer-per-code workflows; use a drawer only where a deliberate adjustment or audit explanation warrants it. Do not shrink readable text merely to fit a table.
+3. **Five-second test.** Each screen makes clear where the user is, the commercial position and the next action. Remove duplicate summaries and unnecessary instructions. Use progressive disclosure for history and exceptions, never to hide mandatory routine inputs.
+4. **Full-width, desktop-first, mobile-capable.** Commercial working tables use the full available landscape workspace, without unnecessary maximum widths, horizontal scrolling or excessive padding at normal desktop resolutions. On smaller screens, support graceful scrolling with identity columns kept visible where practical. Permissions, not device type, decide what a user can do.
+5. **Light theme by default.** Light is the default for new users and dark is an optional per-user preference (Product Owner decision, 11 December 2026). Use reusable semantic theme tokens, readable contrast, restrained shadows and colour, and respect reduced-motion preferences. Colour conveys meaningful status but is never the only indicator. The BuildLite charcoal and emerald identity is retained.
+6. **Governance by exception.** Controls are never weakened for convenience (commercial governance overrides convenience), but they work quietly in routine workflows and surface only as actionable exceptions. Keep internal IDs, matching mechanisms and technical relationships out of routine screens. Confirmed writes awaiting verification stay protected; never misrepresent stale totals or replay a completed write.
+7. **Natural UK housebuilding commercial language.** User-facing text uses the terms a QS, Commercial Manager or Commercial Director would use, not developer or database terms (§9). Wording changes never change calculation definitions, data, audit evidence or authority.
+8. **Usable without coaching.** A routine task that needs coaching is a usability finding, not a training success. Independent hosted UAT by the Product Owner must be possible without developer guidance.
+9. **Transparency over adjustment.** Explain significant exceptions with auditable evidence rather than concealing them through automatic adjustments. Explanations (for example the future Commercial Journals, PC-011) never rewrite budgets, commitments, certificates or ledger values.
+10. **Reporting gives insight.** Dashboards answer profitability, movement, risk and approval questions quickly. Reports explain what changed, why, and what needs action. Do not reproduce accounting reports unless BuildLite adds commercial value.
+11. **Visual references are not delivery evidence.** The public demo (a separate static project) and approved prototypes are design references only. They do not establish operational functionality or hosted acceptance.
+
+Future ideas (cash flow, tendering, supplier portal, assistant capabilities and similar) belong in the Improvement Register. Mentioning them here or in Doc 43A does not set priority.
+
+---
+
 ## 2. Product identity
 
 BuildLite is a **commercial-control layer** for SME housebuilders and residential developers. It is **not** an accounting package, payroll system, CIS system, or Sage/Xero/COINS Financials replacement.
@@ -87,8 +107,8 @@ Do not invent missing links merely to complete this diagram. Status of each stag
 | Rank | Source | Role |
 |------|--------|------|
 | **A** | Banked repo code, tests, and database behaviour | **Implementation truth.** What the product actually does. |
-| **B** | `CURRENT_STATE.md` / `PROJECT_SPINE.md` | **Current programme truth.** Slice status, UAT guards, “do not touch P04”. |
-| **C** | This file (`docs/PRODUCT_CONSTITUTION.md`) | **Durable intent + deferred-decision register.** Survives chats and external Word docs. |
+| **B** | `CURRENT_STATE.md` / `PROJECT_SPINE.md` | **Current programme truth.** `CURRENT_STATE.md` is the repository restart authority. Slice status, UAT guards, “do not touch P04”. |
+| **C** | This file (`docs/PRODUCT_CONSTITUTION.md`), with `AGENTS.md` for working method | **Governing commercial authority, durable intent and deferred-decision register.** Survives chats and external Word docs. `AGENTS.md` governs roles, development sequence and verification; the Technical Operations Manual governs release. |
 | **D** | External folder `BuildLite Master Documentation` (sibling of this repo) | **Original design authority / historical constitution.** Docs 17–67, Design Authority v1.1, etc. |
 | **E** | Old chats, recovery audits, canvases, uncommitted notes | **Evidence/context only**, unless promoted into A–C. |
 
@@ -98,6 +118,7 @@ Do not invent missing links merely to complete this diagram. Status of each stag
 2. Where A/B and D **conflict**, do **not** silently pick a winner. Record the conflict here (Human Decision or Deferred Register) until a human settles it and the settling slice updates this file.
 3. The Master Documentation folder is **stale after Doc 67 / July 2026 Doc 49** for Prelims, Selling Costs, reporting-month, and later CVR work. Those designs live in the repo. Do not treat June 2026 gap analyses as current.
 4. Rank A (banked code) is **implementation truth**. It does **not** close an explicitly parked human decision in this file. Only an explicit owner settlement in Rank C closes it (Founding Principle 12). HD-001 was the example: approved-only System Forecast was implementation, not a settlement of expected liability.
+5. **Doc 43A v2.0 (Product vision, commercial and UX principles) and Doc 50 v2.0 (AI development and assurance protocol)**, proposed masters dated 11 December 2026, were adopted by the Product Owner on 14 December 2026. Their enduring content now lives in §1A, §4A and §9 of this file and in `AGENTS.md` (roles, development sequence, evidence). The Word documents are adopted historical sources (rank D). Where they differ, this file and `AGENTS.md` govern. Doc 43A v1.0, Doc 50 v1.0 and Doc 59 are superseded historical sources.
 
 External Master Docs cited below in plain text: Doc 18, Doc 39, Doc 42, Doc 43 / 43A, Doc 45, Doc 47, Doc 48, Doc 67, Design Authority v1.1.
 
@@ -105,23 +126,28 @@ External Master Docs cited below in plain text: Doc 18, Doc 39, Doc 42, Doc 43 /
 
 ## 4. Current commercial backbone
 
-Orientation only. Detail and UAT evidence stay in `CURRENT_STATE.md`.
+Orientation only, refreshed 14 December 2026 against the repository at `b23b01d` (migration frontier 079) and Master Improvement Register v1.2. **Implemented** means present in the banked code. It does not by itself mean hosted acceptance: acceptance status is in the Register and the dated UAT supplement, and restart status is in `CURRENT_STATE.md`. Register IDs are in brackets.
 
-| Area | Implementation (concise) |
-|------|--------------------------|
-| Developments / Plot Master | Server-backed developments; plots and sales lifecycle dates on `developments.payload`. Typed `development_programme` exists beside payload dates. |
-| Cost Code Master / classification | Server master when `VITE_COST_CODE_SERVER_AUTHORITY` is ON (repo default OFF). **Identity is the client's own code.** Semantic groups (PRELIMS / SELLING / …) are purpose metadata, not a BuildLite numbering chart. Test Site 1 **5231** / **5400** are UAT examples. Commercial Structure catalog still browser-local (HD-011). |
-| Purchase Orders | Working Postgres JSON POs; PDF; archive; types include subcontract / materials / plant. |
-| Packages / measurement / certificates | Materialised on subcontract PO approval; order matrix; V1 certs with historic freeze. Legacy `payment_certificates` table is **not** the V1 engine. |
-| Commercial Events | Server-authoritative variations, recoveries, contra. Pending/draft exist as workflow facts. **HD-001 resolved:** submitted contract-value CEs are potential liability; QS expected-liability treatment (default = full **submitted** value, **derived**) feeds **Final Forecast**, not System Forecast. **HD-038-1:** Draft CEs do **not** contribute Expected Liability. **BL-038B BANKED:** treatment/override/audit model exists on the CE. **BL-038C BANKED:** Expected is live and additive in Final Forecast only. |
-| CVR | Draft → Submit → Approve & Lock; immutable snapshots (v2 includes Revenue; **BL-038E schema v3 freezes CE Expected + provenance**); QS accrual + commercial adjustment; carry-forward. **System Forecast** = approved commitment / budget / actual hierarchy. **Live authoritative Final Forecast:** System + CE Expected + Commercial Adjustment. Do not use accrual as CE expected liability. BL-038E implementation, human UAT, and forensic verification pass. |
-| Revenue | Strategy + private plot Secured lifecycle + live/v2 GP. `recognitionPolicy=exchange` stored only (HD-009). HA/package revenue, extras, scenario forecasting not live. |
-| Prelims | Templates, site setup, TIME/LUMP_SUM, Review, **Adopt into Draft CVR** (replacement adjustment). Unresolved lines excluded, not £0. Missing Draft lines can be **Added to CVR** via 037A; Adopt still will not create rows. |
-| Selling Costs | **BL-034D banked** at `6d11491`. Simple % × live Forecast Revenue; proposal until deliberate Adopt; Test Site 1 destination **5400** classified SELLING / STANDARD_CVR (recommendation, not a mandatory chart); 5405 forbidden as Simple destination. **HD-002 resolved** (target-final / replacement-adjustment). **HD-008 resolved.** Detailed unstarted. Engine Adopt ceremony must **not** be generalised to every CE (HD-001). |
-| Ledger | CSV import; COINS/Sage/Xero **column templates**; fingerprint de-dupe; reversal not delete. Not live accounting APIs. |
-| Administration | Shell exists. Company/structure/behaviour largely localStorage. Users and Approval Settings are **placeholders** (Doc 47). |
-| Assistant | Rule recommendations (certs, CEs); local dispositions; not an LLM product. |
-| Auth / tenancy | Mock `localStorage` identity; one global active client; unauthenticated API. Acceptable for controlled internal UAT per Doc 67; not for hosted multi-user SaaS. |
+| Area | Implemented | Partially implemented or limited | Future / not built |
+|------|-------------|----------------------------------|--------------------|
+| Identity, tenancy and access | Clerk sign-in; Postgres users, tenant memberships and invitations; permission keys enforced by route and service guards; authorisation audit; tenant-scoped commercial data; server-side company settings and branding | Some administration and setup drafts remain browser-local; denied attempts are not audited in BuildLite; membership clarity (ADM-002); hosted safety configuration checks (OPS-003); shared tenancy (TEN-001) | — |
+| Developments, plots and budgets | Server developments with plots and sales lifecycle dates; development programme; Land Appraisal, Development Budget and Site Start Budget | Development status cannot be edited after creation (candidate); programme date dependency (PRE-001) | Governed development retirement (DEV-001) |
+| Cost codes | Server Cost Code Master and classification (production is always server authority); client-owned identity; server-side Commercial Structure; any active, unique company code for procurement and variations | HD-011 (Commercial Structure vs `reporting_group`) remains recorded as open | — |
+| Purchase orders and packages | Server POs (subcontract, materials, plant); tenant-scoped server-allocated numbers (PO-003); approvals and PO PDF; packages materialised on subcontract approval; multi-cost-code orders and client contractual package identity (PO-001 Slices 0–7B) | PO-001 residual observations; PDF branding (PO-002); lump-sum packages (PO-004) | Governed PO void and tombstone (PO-006); dedicated Material/Plant workspaces (HD-005) |
+| Valuation and certificates | Order matrices with measured, monetary and percentage valuation and mixed methods; cumulative-entitlement rounding; five-stage payment assessment; multi-code certificate attribution; certificate register; locking with frozen evidence; payment certificate PDF | Assessment UX, presentation and approval review (CERT-002, CERT-004, CERT-006); retention release (RET-001); hosted document acceptance (OPS-006) | Contractor application document evidence (CERT-007) |
+| Variations and Commercial Events | Server Commercial Events (variations, recoveries, contra) with expected-liability treatment (HD-001, HD-038); two-section Variation Account with valuation before release; direct and multi-code Variation Orders; Commercial Events optional | Variation Account completeness (VA-001); governed VO cost-code inheritance (CE-002) | Proactive responsibility identification and the certificate recovery account (CE-003, next priority) |
+| Payment authority and release | Server-calculated uncovered expenditure, aggregation and cumulative Payment Authority; Exceptional Payment Authority; payment release; credit retirement at Lock | Commercial-only exceptional authority without cash is an accepted limitation (VA-001) | — |
+| Contractual notices | Payment Notice workflow, outbox and service evidence; Payment Notice PDF; Pay Less Notice document type | Both notice dispatch suspensions remain active; late-notice control (CERT-003); notice workflow evidence (CERT-008); notice/payment boundary (ACC-002) | Pay Less decision workflow and exceptional pre-approval notice authority (CERT-009, Slice 4) |
+| CVR | Draft → Submit → Approve & Lock with immutable snapshots; System Forecast; CE Expected Liability; Projected Adjustment; EFC; Site Start benchmark and reporting months; formal variation exposure; Worksheet Excel export; forecast onboarding import; action-level RBAC | Locked CVR Summary PDF (CVR-008); movement explanation (CVR-007); terminology, including remaining "Current Budget" labels (CVR-003); navigation (CVR-004); portfolio view is cost-only (REP-001) | — |
+| Revenue | Revenue strategy, private plot Secured lifecycle and live gross profit | `recognitionPolicy=exchange` stored only (HD-009) | HA/package revenue, customer extras and scenario forecasting |
+| Prelims and Selling Costs | Prelims templates, setup, review and Adopt into Draft CVR; Simple Selling Costs proposal, review and Adopt (HD-002 replacement adjustment) | Template adoption UX (PRE-002) | Detailed Selling Costs (PC-004, SELL-001) |
+| Ledger | Server ledger; CSV import with COINS, Sage and Xero column templates; fingerprint de-duplication; reversal rather than deletion | Incremental monthly imports (LED-001); exception workflow (LED-002) | Cumulative extract policy (LED-003); live accounting integrations and export (ACC-001, PC-016) |
+| Commercial Journals | — | — | Future (PC-011) |
+| Assistant | Rule-based commercial assistant recommendations | Authoritative assistant (AI-001) | Guided actions (AI-002); no LLM product |
+| Home and presentation | Home dashboard; left-hand navigation; per-user light/dark theme (light default) | Light-theme contrast refinement (UX-016); presentation consistency items; editor-level unsaved-changes protection, with reliable shared protection outstanding (UX-007, commercial launch blocker; Wave C3 paused) | — |
+| Cash flow, tendering, supplier portal | — | — | Deferred (CASH-001, CASH-002, TEND-001, PORT-001) |
+
+**Settled rules carried from the previous §4:** unresolved Prelims lines are excluded, not treated as £0; Prelims Adopt does not create CVR rows (missing Draft lines are added through 037A); accrual is never used as CE expected liability; the legacy `payment_certificates` table is not the V1 certificate engine; the Selling Costs Adopt ceremony is not generalised to every CE (HD-001).
 
 **Test Site 1 guards (do not casually violate):** P04 remains Draft; no P05; do not lock P04; do not switch `5231` to TIME; do not Adopt UAT-CC-001.
 
@@ -129,7 +155,46 @@ Orientation only. Detail and UAT evidence stay in `CURRENT_STATE.md`.
 
 ---
 
+## 4A. Commercial foundations: forecast, procurement, variations, certificates and recovery
+
+Adopted 14 December 2026 from Doc 43A v2.0 (see §3), consistent with §1 and §6. These are durable rules, not delivery claims; §4 and the Improvement Register record status. Calculation definitions and authority in §1, §4 and §6 are unchanged.
+
+**Sources of truth.** Budgets come from governed budget records; commitments from authorised orders and formal variations; certified amounts from approved certificates; actual costs from ledger evidence; revenue from governed plot or summary revenue records. Certification is distinct from actual payment. Server authority, authenticated actors, tenant isolation and frozen approved evidence are mandatory.
+
+**CVR and forecast.**
+- The Land Purchase Appraisal is immutable and the Site Start Budget is the fixed benchmark. There is no rolling "Current Budget" or P00.
+- Monthly CVRs use sequential P numbers and later closed reporting months, with movement measured against the previous locked period, including skipped months.
+- **The QS owns the EFC** (Estimated Final Cost, the user-facing Final Forecast), including auditable Projected Adjustments. The System Forecast stays fact-based and is supporting evidence. The identity is unchanged: Final Forecast (EFC) = System Forecast + CE Expected Liability + Commercial Adjustment (shown to users as Projected Adjustment).
+- Preserve cost-to-complete, revenue, profit and margin reconciliation.
+
+**Revenue and plots.** New developments start with revenue unestablished, never invented £/ft² assumptions. Summary revenue, explicit pricing assumptions or imported plot forecasts establish revenue authority. Distinguish forecast selling prices from contractual lifecycle evidence. Plot identity is shared across modules and extended, not duplicated.
+
+**Procurement.** Purchase Orders remain the foundation of the platform. PO numbers are server-allocated, tenant- and order-type-specific, and never reused once committed. Preserve approved order evidence, client-owned cost codes and governed multi-code allocation. Procurement and variations may use any active, unique company cost code (Product Owner decisions, 7 and 14 December 2026). Plot works are identifiable by plot. Measurement schedules remain flexible.
+
+**Commercial Events and recovery.** Commercial Events are optional, proactive risk records. They are not a prerequisite for a claim or a Variation Order. When additional liability arises, identify responsibility and any potential recovery. Distinguish potential, disputed, agreed, authorised and deducted recovery, and avoid premature or duplicated recognition. Liability and recovery are recorded separately. This proactive recovery philosophy is delivered through CE-003.
+
+**Variation account (approved commercial model).**
+- One continuous account per contractual package: issued VOs populate the upper section automatically and application variations appear below in the same account. An issued VO's value is established, so routine progress certification does not require reassessment.
+- New unformalised claims are added inline with visible cost-code selection and a meaningful description.
+- Keep these as distinct facts: overall contractor claim, cumulative payment application, QS assessed overall value, formal commitment, previous certification and current-period release. Avoid duplicate entry where claim and application coincide.
+- Establish the assessed value before releasing unformalised expenditure. Direct current-period entry is the normal workflow; BuildLite converts it to cumulative values internally.
+- Balances: remaining assessed liability = assessed value − cumulative certification; outstanding claim balance = claim − cumulative certification; unresolved claim difference = claim − assessed value. These are not interchangeable with CVR exposure.
+- A routine partial release needs no reason merely for being partial. Valuation differences, deliberate reductions and authority exceptions need appropriate evidence. Full, balance and nil actions respect previous certification and authority.
+- Formalisation keeps identity, history and certification without duplicated exposure.
+- Recovery deductions belong in a separate, simple account within the certificate, delivered with CE-003. The approved interactive variation and recovery prototype is the target experience; it is not evidence of hosted acceptance.
+
+**Payment authority and notices.**
+- QS assessment is neither formal commitment nor payment approval. Assessment, approval and forecast judgement permissions are not interchangeable.
+- Preserve the existing Payment Authority safeguards: server-calculated uncovered expenditure, aggregation, cumulative authority, Exceptional Payment Authority, permissions and locking.
+- No new monetary thresholds without explicit Product Owner approval.
+- Preserve contractual Payment Notice and Pay Less Notice requirements, including authority, deadlines and service evidence.
+- Retain accepted ordered-works matrices and measured, monetary and percentage assessment. Distinguish provisional figures from verified saved evidence.
+
+---
+
 ## 5. Durable deferred / parked register
+
+**Status note (14 December 2026).** Rows below record status as last settled. Current delivery status is §4 and the Improvement Register. Several are superseded in part by later delivery: PC-014 (Payment Notice built; Pay Less workflow outstanding, CERT-009), PC-018, PC-019 and PC-021 (authentication, RBAC and hosted authority configuration now exist; recovery drill evidence outstanding, OPS-009), PC-020 (Commercial Structure is server-side) and PC-023 (payment certificate PDF now generated). The rows are kept unchanged as history.
 
 ### Variation-only payment certificates — owner-authorised 17 November 2026
 
@@ -423,3 +488,32 @@ Every future slice that **parks** functionality, **changes product intent**, **c
 - `CURRENT_STATE.md` remains the implementation / UAT status log.
 - This file remains the durable intent / decision register.
 - Promote important chat/audit findings here if they must survive; otherwise they are rank E.
+
+
+---
+
+## 9. Commercial terminology
+
+Adopted 14 December 2026 (§1A.7). User-facing text uses the preferred term. The internal or calculation term stays in code, data and technical documents; renaming a label never changes a definition, data, audit evidence or authority. Where a screen still shows an avoided term, correcting it is a register item, not a product decision.
+
+| Preferred user-facing term | Meaning and internal or calculation term | Avoid in user-facing text |
+|---|---|---|
+| EFC (Estimated Final Cost) | The QS's forecast of final cost; Final Forecast = System Forecast + CE Expected Liability + Commercial Adjustment | — |
+| Projected Adjustment | Auditable QS judgement within the EFC; internally Commercial Adjustment | "Commercial Adjustment" as a separate screen label |
+| System Forecast | Fact-based forecast from approved commitment, budget and actual; supporting evidence | — |
+| Site Start Budget | The fixed benchmark budget at site start | "Current Budget" (still on some CVR screens; CVR-003) |
+| Land Purchase Appraisal | The immutable acquisition appraisal | — |
+| Expected liability | QS treatment of a submitted Commercial Event within the EFC (HD-001, HD-038) | — |
+| Issued VO | A formal Variation Order; its value is established commitment | — |
+| Application variation | A variation claimed in a payment application but not yet formalised | — |
+| Contractor claim; payment application; QS assessment; certified; current-period release | Distinct certificate facts (§4A) | Using any of these interchangeably |
+| Remaining assessed liability; outstanding claim balance; unresolved claim difference | Certificate balances as defined in §4A | Presenting them as CVR exposure |
+| Payment Authority; Exceptional Payment Authority | Governed authority to release uncovered expenditure | — |
+| Recovery; contra-charge | Amounts recoverable from a responsible party (CE-003) | — |
+| Reason for approval | Recorded approver reason | Human Commercial Reason |
+| Requires additional authority | Release not covered by existing authority | Unsupported |
+| Approved certificate | Locked, frozen certificate record | Immutable commercial record |
+| Approved assessment breakdown | Frozen assessment breakdown at approval | Frozen assessment breakdown |
+| Position at certification | Frozen certificate position | Frozen certificate position |
+
+The last five rows are the target wording from hosted UAT on 14 December 2026. Implementing them is outstanding under CERT-002 and CERT-004. Add new terms here as they are settled; do not keep competing glossaries elsewhere.

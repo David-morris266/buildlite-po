@@ -55,9 +55,9 @@ This manual covers technical operations. It does not replace these documents:
 
 | Document | Authority for |
 |---|---|
-| `AGENTS.md` | Shared developer instructions, reading hierarchy and operating boundaries for any human or AI working in the repo (`CLAUDE.md` imports it) |
-| `docs/PRODUCT_CONSTITUTION.md` | Product intent, settled decisions and the deferred register |
-| `CURRENT_STATE.md` | Implementation and UAT status log. The newest entries are at the top |
+| `AGENTS.md` | Shared developer instructions: reading hierarchy, roles, development sequence, verification and operating boundaries for any human or AI working in the repo (`CLAUDE.md` imports it) |
+| `docs/PRODUCT_CONSTITUTION.md` | Governing commercial authority: product intent and experience principles, commercial foundations, terminology, settled decisions and the deferred register |
+| `CURRENT_STATE.md` | Repository restart authority; implementation and UAT status log. The newest entries are at the top |
 | `docs/DATABASE.md` | Persistence boundary and per-table history |
 
 Section 8 is the single authoritative release procedure, settled by the Product Owner on 26 November 2026. Other governing documents reference it rather than maintain separate checklists. Earlier release logs, handovers and print exports are historical evidence, not additional release gates. Product and security invariants still apply.
@@ -188,14 +188,7 @@ PostgreSQL 18 (Render-managed)
 ### 2.4 Development workflow (current practice) [O]
 
 - All work happens on `buildlite-V1-1`. `main` was last committed in February 2026, is 236 commits behind `f959d6a`, and is **not** the release branch [V].
-- Work is organised into named "slices" (for example `GP-PILOT-09A`). Each slice moves through these stages:
-  1. read-only preflight
-  2. implementation
-  3. focused tests
-  4. independent review
-  5. human UAT where needed
-  6. controlled commit ("bank") with explicit approval
-  7. push and deploy only within explicit release authority (section 8); one approval may cover both
+- Work is organised into named slices. Roles and the development sequence (discovery; interactive prototype and Product Owner acceptance; implementation with Product Owner local acceptance; independent assurance; release and independent hosted UAT) are defined in `AGENTS.md`. Commit, push and deployment follow section 8 within explicit release authority.
 - Never stage unrelated dirty files, UAT material, forensic scripts, build output or env files (`AGENTS.md`).
 - There are **no git tags** and **no CI** (`.github/` is absent) [V]. Deployments are tracked only by commit SHAs recorded in `CURRENT_STATE.md`.
 
